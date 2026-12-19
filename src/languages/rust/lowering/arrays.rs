@@ -75,24 +75,6 @@ impl Context<'_> {
         Ok((pointer, element))
     }
 
-    pub(super) fn declare_array(
-        &mut self,
-        name: &MirLocalId,
-        element: &Type,
-        length: u64,
-        initializer: &E,
-    ) -> Result<ProgramStatement, String> {
-        let element = scalar_type(element)?.to_kernel_type();
-        let layout = array_layout(element, length)?;
-        self.local_arrays.insert(name.clone());
-        self.arrays.insert(name.clone(), (length, element, false));
-        Ok(program_seq(
-            // Fresh storage supplies transferable authority for helper calls.
-            program_begin_aggregate_construction(self.binding(name)?, layout),
-            self.assign_array(self.array_pointer(name)?, element, length, initializer)?,
-        ))
-    }
-
     pub(super) fn assign_array(
         &mut self,
         target: ProgramExpression,

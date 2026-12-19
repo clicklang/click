@@ -1,6 +1,4 @@
-use super::schema::{
-    Expression as E, Function, MirCallee, MirLocalId, Record, RustExport, Statement as S, Type,
-};
+use super::schema::{Expression as E, Function, MirCallee, MirLocalId, Record, RustExport, Type};
 mod arrays;
 mod chunks;
 mod enumerate;
@@ -1180,12 +1178,14 @@ fn lower_function(
             declaration.with_positional_parameters()
         });
     }
-    // Reserve the compiler's explicit MIR call IDs before allocating any
-    // additional results for calls and operand evaluation.
-    let next_result_step = f
-        .mir
+    if !f.body.is_empty() {
+        return Err("Rust function must select exactly one body representation".into());
+    }
+    let mir = f.mir.as_ref().ok_or("missing Rust MIR body")?;
+    // Reserve explicit MIR call IDs before allocating additional results.
+    let next_result_step = mir
+        .blocks
         .iter()
-        .flat_map(|mir| &mir.blocks)
         .filter_map(|block| match &block.terminator {
             super::schema::MirTerminator::Call { result, .. } => *result,
             _ => None,
@@ -1197,73 +1197,69 @@ fn lower_function(
     // A source name bound more than once is one declaration per binding,
     // spelled as the source spells it; MIR's local order is the
     // declaration order, so a proof's `word` is the innermost live one.
-    let bindings = f
-        .mir
+    let bindings = mir
+        .locals
         .iter()
-        .flat_map(|mir| {
-            mir.locals
-                .iter()
-                .enumerate()
-                .filter_map(|(ordinal, local)| {
-                    let id = if local.name == mir.return_place {
-                        let id = LocalBindingId::return_place(owner.clone());
-                        if let Ok(ty) = value_program_type(&local.value_type) {
+        .enumerate()
+        .filter_map(|(ordinal, local)| {
+            let id = if local.name == mir.return_place {
+                let id = LocalBindingId::return_place(owner.clone());
+                if let Ok(ty) = value_program_type(&local.value_type) {
+                    id.initialize_program_type(ty);
+                }
+                id
+            } else if let Some(&ordinal) = mir.compound_literals.get(&local.name) {
+                let id = LocalBindingId::compound_literal(owner.clone(), ordinal);
+                match &local.value_type {
+                    Type::Array { element, length } => {
+                        arrays::initialize_binding(&id, element, *length)?;
+                    }
+                    Type::Record { name } => id.initialize_struct_name(name),
+                    _ => return None,
+                }
+                id
+            } else if let Some(&ordinal) = mir.borrowed_scalars.get(&local.name) {
+                LocalBindingId::temporary(owner.clone(), ordinal)
+            } else if matches!(local.name, MirLocalId::Compiler(_))
+                && matches!(
+                    local.value_type,
+                    Type::Tuple { .. } | Type::ByteSlice { .. } | Type::ScalarSlice { .. }
+                )
+                && !mir.spellings.contains_key(&local.name)
+            {
+                // A tuple or slice the source does not name, as the
+                // pair a `split_at` returns before it is taken apart,
+                // or the slice a call returns to a method called on
+                // it in place, `s.as_bytes().len()`. Its value raises
+                // as the call's result, `R.result`.
+                let ordinal = u32::try_from(ordinal).ok()?;
+                LocalBindingId::tuple_temporary(owner.clone(), ordinal)
+            } else {
+                let spelling = mir.spellings.get(&local.name).cloned();
+                // A compiler flag can be assigned and tested in
+                // different MIR blocks without a source name.
+                let compiler_flag = matches!(local.name, MirLocalId::Compiler(_))
+                    && matches!(local.value_type, Type::Bool);
+                if spelling.is_none() && !compiler_flag {
+                    return None;
+                }
+                let ordinal = u32::try_from(ordinal).ok()?;
+                LocalBindingId::new(owner.clone(), false, ordinal, spelling)
+            };
+            if id.program_type().is_none() && id.struct_name().is_none() {
+                match &local.value_type {
+                    Type::Array { element, length } => {
+                        let _ = arrays::initialize_binding(&id, element, *length);
+                    }
+                    Type::Record { name } => id.initialize_struct_name(name),
+                    other => {
+                        if let Ok(ty) = value_program_type(other) {
                             id.initialize_program_type(ty);
                         }
-                        id
-                    } else if let Some(&ordinal) = mir.compound_literals.get(&local.name) {
-                        let id = LocalBindingId::compound_literal(owner.clone(), ordinal);
-                        match &local.value_type {
-                            Type::Array { element, length } => {
-                                arrays::initialize_binding(&id, element, *length)?;
-                            }
-                            Type::Record { name } => id.initialize_struct_name(name),
-                            _ => return None,
-                        }
-                        id
-                    } else if let Some(&ordinal) = mir.borrowed_scalars.get(&local.name) {
-                        LocalBindingId::temporary(owner.clone(), ordinal)
-                    } else if matches!(local.name, MirLocalId::Compiler(_))
-                        && matches!(
-                            local.value_type,
-                            Type::Tuple { .. } | Type::ByteSlice { .. } | Type::ScalarSlice { .. }
-                        )
-                        && !mir.spellings.contains_key(&local.name)
-                    {
-                        // A tuple or slice the source does not name, as the
-                        // pair a `split_at` returns before it is taken apart,
-                        // or the slice a call returns to a method called on
-                        // it in place, `s.as_bytes().len()`. Its value raises
-                        // as the call's result, `R.result`.
-                        let ordinal = u32::try_from(ordinal).ok()?;
-                        LocalBindingId::tuple_temporary(owner.clone(), ordinal)
-                    } else {
-                        let spelling = mir.spellings.get(&local.name).cloned();
-                        // A compiler flag can be assigned and tested in
-                        // different MIR blocks without a source name.
-                        let compiler_flag = matches!(local.name, MirLocalId::Compiler(_))
-                            && matches!(local.value_type, Type::Bool);
-                        if spelling.is_none() && !compiler_flag {
-                            return None;
-                        }
-                        let ordinal = u32::try_from(ordinal).ok()?;
-                        LocalBindingId::new(owner.clone(), false, ordinal, spelling)
-                    };
-                    if id.program_type().is_none() && id.struct_name().is_none() {
-                        match &local.value_type {
-                            Type::Array { element, length } => {
-                                let _ = arrays::initialize_binding(&id, element, *length);
-                            }
-                            Type::Record { name } => id.initialize_struct_name(name),
-                            other => {
-                                if let Ok(ty) = value_program_type(other) {
-                                    id.initialize_program_type(ty);
-                                }
-                            }
-                        }
                     }
-                    Some((local.name.clone(), BindingName::from(id)))
-                })
+                }
+            }
+            Some((local.name.clone(), BindingName::from(id)))
         })
         .collect();
     let mut cx = Context {
@@ -1296,49 +1292,43 @@ fn lower_function(
         step_pointee_layouts: std::cell::RefCell::new(BTreeMap::new()),
         loop_iterators: Vec::new(),
         locals,
-        return_type,
         layouts,
         records,
         functions,
     };
-    let (body, source_sites) = match &f.mir {
-        Some(mir) if f.body.is_empty() => {
-            let lowered = moves::lower(&mut cx, f, mir, &owner)?;
-            let regions = lowered
-                .binding_calls
-                .into_iter()
-                .collect::<BTreeMap<_, _>>();
-            let mut object_bindings = Vec::new();
-            for binding in &mir.object_bindings {
-                let Some(&call) = regions.get(&binding.call) else {
-                    continue;
-                };
-                let region = |block| {
-                    regions
-                        .get(&block)
-                        .copied()
-                        .ok_or("Rust object binding lost its call region")
-                };
-                let super::schema::MirTerminator::Call {
-                    function: MirCallee::Binding { binding: contract },
-                    ..
-                } = &mir.blocks[binding.acquire].terminator
-                else {
-                    return Err("Rust object binding lost its acquisition".into());
-                };
-                object_bindings.push(crate::languages::interface::ObjectBindingRegions {
-                    argument: binding.argument,
-                    binding: contract.clone(),
-                    call,
-                    acquire: region(binding.acquire)?,
-                    release: region(binding.release)?,
-                });
-            }
-            (lowered.statement, Some((lowered.sites, object_bindings)))
-        }
-        Some(_) => return Err("Rust function must select exactly one body representation".into()),
-        None => (cx.body(&f.body)?, None),
-    };
+    let lowered = moves::lower(&mut cx, f, mir, &owner)?;
+    let regions = lowered
+        .binding_calls
+        .into_iter()
+        .collect::<BTreeMap<_, _>>();
+    let mut object_bindings = Vec::new();
+    for binding in &mir.object_bindings {
+        let Some(&call) = regions.get(&binding.call) else {
+            continue;
+        };
+        let region = |block| {
+            regions
+                .get(&block)
+                .copied()
+                .ok_or("Rust object binding lost its call region")
+        };
+        let super::schema::MirTerminator::Call {
+            function: MirCallee::Binding { binding: contract },
+            ..
+        } = &mir.blocks[binding.acquire].terminator
+        else {
+            return Err("Rust object binding lost its acquisition".into());
+        };
+        object_bindings.push(crate::languages::interface::ObjectBindingRegions {
+            argument: binding.argument,
+            binding: contract.clone(),
+            call,
+            acquire: region(binding.acquire)?,
+            release: region(binding.release)?,
+        });
+    }
+    let body = lowered.statement;
+    let regions = lowered.sites;
     let loop_iterators = std::mem::take(&mut cx.loop_iterators);
     let step_pointee_layouts = cx.step_pointee_layouts.take();
     let mut kernel = program_function(
@@ -1351,23 +1341,17 @@ fn lower_function(
     if let Some((_, layout)) = return_layout {
         kernel = kernel.with_return_aggregate_layout(layout.to_kernel_aggregate_layout());
     }
-    let local_records = f
-        .mir
-        .as_ref()
-        .map(|mir| {
-            mir.locals
-                .iter()
-                .filter_map(|local| match &local.value_type {
-                    Type::Record { name } => Some(
-                        cx.binding(&local.name)
-                            .map(|binding| (binding, name.clone())),
-                    ),
-                    _ => None,
-                })
-                .collect::<Result<_, _>>()
+    let local_records = mir
+        .locals
+        .iter()
+        .filter_map(|local| match &local.value_type {
+            Type::Record { name } => Some(
+                cx.binding(&local.name)
+                    .map(|binding| (binding, name.clone())),
+            ),
+            _ => None,
         })
-        .transpose()?
-        .unwrap_or_default();
+        .collect::<Result<_, _>>()?;
     let mut lowered = ImportedFunction::external(return_type, f.name.clone(), parameters)
         .with_local_struct_values(local_records)
         .with_step_pointee_layouts(step_pointee_layouts)
@@ -1375,17 +1359,13 @@ fn lower_function(
         .with_closure_captures(f.captures)
         .with_trait_interface(f.implements.clone())
         .with_loop_iterators(loop_iterators)
-        .with_spelled_local_types(spelled_local_types(f));
-    // Only MIR lowering supplies a map from kernel regions to source sites.
-    // A structured body must not claim to supply an empty map for its regions.
-    if let Some((regions, object_bindings)) = source_sites {
-        lowered = lowered.with_source_sites(crate::languages::interface::SourceSites {
+        .with_spelled_local_types(spelled_local_types(mir))
+        .with_source_sites(crate::languages::interface::SourceSites {
             paths: f.sites.clone(),
             regions,
             object_bindings,
             declarations: std::mem::take(&mut cx.declaration_sites),
         });
-    }
     if let Some((name, layout)) = return_layout {
         lowered = lowered.with_struct_return(name.clone(), layout.clone());
     }
@@ -1395,10 +1375,7 @@ fn lower_function(
 /// alone: a source name bound once, which is no repeated name's and no
 /// parameter's: a slice's wide pointer type, a fixed scalar array's type, or
 /// a scalar's type. A local of another type has none.
-fn spelled_local_types(f: &super::schema::Function) -> BTreeMap<String, ProgramType> {
-    let Some(mir) = &f.mir else {
-        return BTreeMap::new();
-    };
+fn spelled_local_types(mir: &super::schema::MirBody) -> BTreeMap<String, ProgramType> {
     mir.locals
         .iter()
         .filter(|local| !mir.spellings.contains_key(&local.name) && local.name != mir.return_place)
@@ -1471,7 +1448,6 @@ struct Context<'a> {
     /// The iterator each loop advances, by loop index in preorder.
     loop_iterators: Vec<Option<crate::languages::interface::RustLoopIterator>>,
     locals: BTreeSet<MirLocalId>,
-    return_type: InterfaceType,
     layouts: &'a BTreeMap<String, RecordLayout>,
     records: &'a BTreeMap<&'a str, &'a Record>,
     functions: &'a BTreeMap<&'a str, &'a Function>,
@@ -1606,187 +1582,6 @@ impl<'ctx> Context<'ctx> {
         ))
     }
 
-    fn body(&mut self, body: &[S]) -> Result<ProgramStatement, String> {
-        let mut result = program_skip();
-        for s in body {
-            result = program_seq(result, self.statement(s)?);
-        }
-        Ok(result)
-    }
-    fn statement(&mut self, s: &S) -> Result<ProgramStatement, String> {
-        match s {
-            S::Declare { place, initializer } => {
-                if let Type::Reference { mutable, .. } = &place.value_type {
-                    self.references.insert(place.name.clone(), !mutable);
-                }
-                if !self.locals.insert(place.name.clone()) {
-                    return Err("duplicate Rust local identity".into());
-                }
-                if let Type::Array { element, length } = &place.value_type {
-                    return self.declare_array(&place.name, element, *length, initializer);
-                }
-                if let Type::ByteSlice { mutable } = &place.value_type {
-                    let (pointer, length) = self.slice_parts(initializer)?;
-                    self.slices.insert(place.name.clone(), !mutable);
-                    return Ok(program_seq(
-                        self.declare_slice(&place.name, BYTE_SLICE, !mutable)?,
-                        program_assign(
-                            self.binding(&place.name)?,
-                            slice_value(pointer, ProgramType::UInt8Pointer, length, !mutable),
-                        ),
-                    ));
-                }
-                if let Type::Reference { mutable, pointee } = &place.value_type
-                    && let Type::Array { element, length } = pointee.as_ref()
-                {
-                    let (pointer, source_element) = self.array_source(
-                        initializer,
-                        *length,
-                        || Ok(scalar_type(element)?.to_kernel_type()),
-                        "fixed array local disagrees with initializer",
-                    )?;
-                    let t = scalar_type(&place.value_type)?.to_kernel_type();
-                    self.arrays
-                        .insert(place.name.clone(), (*length, source_element, !mutable));
-                    return Ok(program_seq(
-                        program_declare_with_all_qualifiers(
-                            self.binding(&place.name)?,
-                            t,
-                            false,
-                            false,
-                            false,
-                            !mutable,
-                        ),
-                        program_assign(
-                            self.binding(&place.name)?,
-                            reference_view(pointer, t, false, !mutable),
-                        ),
-                    ));
-                }
-                let t = scalar_type(&place.value_type)?;
-                if t == InterfaceType::Void {
-                    return Err("unit locals outside Rust slice".into());
-                }
-                let constant = matches!(place.value_type, Type::Reference { mutable: false, .. });
-                let declaration = program_declare_with_all_qualifiers(
-                    self.binding(&place.name)?,
-                    t.to_kernel_type(),
-                    false,
-                    false,
-                    false,
-                    constant,
-                );
-                let assign = self.assign(&place.name, initializer)?;
-                Ok(program_seq(declaration, assign))
-            }
-            S::Assign {
-                target: E::Local { name },
-                value,
-            } => self.assign(name, value),
-            S::Assign { target, value } => {
-                if let E::Deref {
-                    value_type: Type::Array { element, length },
-                    ..
-                } = target
-                {
-                    let (checks, pointer) = self.prepared_address(target)?;
-                    return Ok(program_seq(
-                        checks,
-                        self.assign_array(
-                            pointer,
-                            scalar_type(element)?.to_kernel_type(),
-                            *length,
-                            value,
-                        )?,
-                    ));
-                }
-                self.assign_place(target, value)
-            }
-            S::While { condition, body } => {
-                fn simple_guard(expression: &E) -> bool {
-                    match expression {
-                        E::Integer { .. }
-                        | E::UnsignedInteger { .. }
-                        | E::SignedInteger { .. }
-                        | E::UsizeInteger { .. }
-                        | E::Boolean { .. }
-                        | E::Local { .. }
-                        | E::SliceLength { .. } => true,
-                        E::Not { value } | E::Cast { value, .. } | E::IntegerFrom { value, .. } => {
-                            simple_guard(value)
-                        }
-                        E::Binary {
-                            operator,
-                            left,
-                            right,
-                            ..
-                        } => {
-                            matches!(
-                                operator.as_str(),
-                                "eq" | "ne" | "lt" | "le" | "gt" | "ge" | "and" | "or"
-                            ) && simple_guard(left)
-                                && simple_guard(right)
-                        }
-                        _ => false,
-                    }
-                }
-                if !simple_guard(condition) {
-                    return Err("Rust while conditions currently require scalar comparisons without calls, indexing or arithmetic".into());
-                }
-                Ok(program_while(
-                    branch_condition(self.expr(condition)?),
-                    Vec::new(),
-                    self.body(body)?,
-                ))
-            }
-            S::If {
-                condition,
-                then_body,
-                else_body,
-            } => {
-                let (checks, condition) = self.prepared_expr(condition)?;
-                Ok(program_seq(
-                    checks,
-                    program_if(
-                        branch_condition(condition),
-                        self.body(then_body)?,
-                        self.body(else_body)?,
-                    ),
-                ))
-            }
-            S::Return {
-                value:
-                    Some(E::Call {
-                        function,
-                        arguments,
-                    }),
-            } => {
-                let (checks, arguments) =
-                    self.prepared_arguments(self.callee(function)?, arguments)?;
-                let (call, value) = self.call_value(function, arguments);
-                Ok(program_seq(
-                    checks,
-                    program_seq(call, program_return(value)),
-                ))
-            }
-            S::Return { value: Some(value) } => {
-                let (checks, value) = self.prepared_expr(value)?;
-                Ok(program_seq(checks, program_return(value)))
-            }
-            S::Return { value: None } if self.return_type == InterfaceType::Void => {
-                Ok(program_return(program_void_value()))
-            }
-            S::Return { value: None } => Err("missing Rust return value".into()),
-            S::Call {
-                function,
-                arguments,
-            } => {
-                let (checks, arguments) =
-                    self.prepared_arguments(self.callee(function)?, arguments)?;
-                Ok(program_seq(checks, program_call(function, arguments)))
-            }
-        }
-    }
     fn assign(&mut self, name: &MirLocalId, e: &E) -> Result<ProgramStatement, String> {
         if !self.locals.contains(name) {
             return Err(format!("unknown Rust local `{name}`"));

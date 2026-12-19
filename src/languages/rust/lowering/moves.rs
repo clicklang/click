@@ -2015,22 +2015,20 @@ mod tests {
                 let mut unrelated = record.clone();
                 unrelated.name = format!("Unrelated{i}");
                 export.records.push(unrelated);
-                export.functions.push(Function {
-                    sites: Vec::new(),
-                    name: format!("unrelated{i}"),
-                    return_type: Type::I32,
-                    parameters: vec![],
-                    body: vec![super::super::S::Return {
-                        value: Some(E::Integer { value: 0 }),
+                let mut unrelated = crate::languages::rust::test_support::mir_function(
+                    &format!("unrelated{i}"),
+                    vec![],
+                    vec![],
+                    vec![crate::languages::rust::schema::MirBlock {
+                        statements: vec![],
+                        terminator: T::ReturnValue {
+                            value: E::Integer { value: 0 },
+                        },
+                        terminator_site: None,
                     }],
-                    mir: None,
-                    external: false,
-                    captures: 0,
-                    implements: None,
-                    instance_of: None,
-                    core_method: None,
-                    span: span.clone(),
-                });
+                );
+                unrelated.return_type = Type::I32;
+                export.functions.push(unrelated);
             }
             let (lowered, _) = super::super::lower(&export).unwrap();
             assert_eq!(lowered.len(), size + 1);
@@ -2115,7 +2113,6 @@ mod tests {
                 step_pointee_layouts: std::cell::RefCell::new(BTreeMap::new()),
                 loop_iterators: Vec::new(),
                 locals: BTreeSet::new(),
-                return_type: InterfaceType::Void,
                 layouts: &layouts,
                 records: &records,
                 functions: &functions,
