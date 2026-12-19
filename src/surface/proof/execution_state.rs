@@ -692,6 +692,11 @@ pub(super) fn append_surface_step_to_leaves(steps: &mut Vec<ProofStep>, step: Pr
 // clone temporaries belong only at leaves, not in every recursive frame.
 #[inline(never)]
 fn push_surface_step(steps: &mut Vec<ProofStep>, step: &ProofStep) {
+    // Nested terminal matches can route several private suffixes to the
+    // same leaf. Only the first marker switches that leaf to its contract.
+    if matches!(step, ProofStep::Finish) && matches!(steps.last(), Some(ProofStep::Finish)) {
+        return;
+    }
     steps.push(step.clone());
 }
 
@@ -2467,6 +2472,21 @@ impl DeferredPostExecutionTactic {
 #[cfg(test)]
 mod proof_fact_store_tests {
     use super::*;
+
+    #[test]
+    fn nested_return_routes_share_one_finish_at_the_leaf() {
+        let mut steps = vec![ProofStep::Finish];
+        append_surface_tactics_by_leaf(
+            &mut steps,
+            &[vec![ProofTactic::Finish, ProofTactic::CloseByFact]],
+            None,
+        )
+        .unwrap();
+        assert!(matches!(
+            steps.as_slice(),
+            [ProofStep::Finish, ProofStep::CloseByFact]
+        ));
+    }
 
     #[test]
     fn outcome_suffix_placement_skips_pruned_arms_in_linear_work() {
