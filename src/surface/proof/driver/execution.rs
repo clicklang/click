@@ -4572,13 +4572,16 @@ fn advance_live_region<'a, 'n>(
                 if branch_prefix
                     && expanded_steps.is_none()
                     && let Some(entries) = proof_at_if.frontier_branch_entries(condition)?
+                    && let (split, record) = proof_at_if.split_focused_execution_branch()?
+                    // Expansion leaves an infeasible arm empty. Only a live
+                    // edge has branch-entry operations to account for.
                     && [then_branch.as_ref(), else_branch.as_ref()]
                         .into_iter()
                         .zip(entries)
-                        .all(|(arm, count)| has_branch_entry_steps(arm, count))
+                        .zip([true, false])
+                        .all(|((arm, count), side)| record.arm_id(side).is_none() || has_branch_entry_steps(arm, count))
                 {
                     let owner = if nested { owner } else { proof_at_if.clone() };
-                    let (split, record) = proof_at_if.split_focused_execution_branch()?;
                     if ensuring.is_none()
                         && let Some(take_then) = record.sole_feasible_arm()
                     {
