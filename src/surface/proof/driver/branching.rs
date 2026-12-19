@@ -928,6 +928,43 @@ pub(in crate::surface::proof) enum ExecutionNext<'n> {
     Complete,
 }
 
+/// A departing arm leaves checked evidence behind. The surviving
+/// frontier runs the remaining siblings at this depth. Finalize the joins
+/// inside out only after that sequence has completed successfully.
+pub(in crate::surface::proof) struct PendingJoins<J>(Vec<J>);
+
+impl<J> PendingJoins<J> {
+    pub(in crate::surface::proof) fn retain(&mut self, join: J) {
+        self.0.push(join);
+    }
+}
+
+pub(in crate::surface::proof) fn interpret_joined_sequence<'n, E, D, J, C>(
+    proof: E,
+    region: &'n InternalProofNode,
+    context: &mut C,
+    refuted: impl Fn(&E) -> bool,
+    mut advance: impl FnMut(
+        E,
+        &'n InternalProofNode,
+        &mut PendingJoins<J>,
+        &mut C,
+    ) -> Result<Result<(E, ExecutionNext<'n>), D>, ClickError>,
+    mut complete: impl FnMut(E, J, &mut C) -> Result<Result<E, D>, ClickError>,
+) -> Result<Result<E, D>, ClickError> {
+    let mut pending = PendingJoins(Vec::new());
+    let mut result = interpret_execution_sequence(proof, region, refuted, |proof, node| {
+        advance(proof, node, &mut pending, context)
+    })?;
+    for join in pending.0.into_iter().rev() {
+        result = match result {
+            Ok(proof) => complete(proof, join, context)?,
+            Err(reason) => return Ok(Err(reason)),
+        };
+    }
+    Ok(result)
+}
+
 /// Most nodes fall through to their sibling. A split may consume the suffix
 /// or transfer control to a remaining arm at this same stack depth. Replacing
 /// the iterator discards the old suffix, so it cannot be scheduled twice.

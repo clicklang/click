@@ -472,8 +472,13 @@ tactics and splits in loop maintenance.
 An expanded C branch is recognized from the current frontier, condition
 and arm operations. A branch entry into an empty C arm requires two
 steps. A shorter prefix can still introduce an ordinary logical case.
-A selected arm can run inline and return to its siblings. Pending joins
-for sequential early returns do not increase the region nesting depth.
+A selected arm can run inline and return to its siblings. When only part of
+a split continues, the interpreter joins the surviving arms and runs
+the remaining tactics once at the same nesting depth. It retains the
+finished arms as pending joins and completes them inside out after the
+suffix succeeds. This applies to ordinary and expanded branches, call
+outcomes, proof cases, and constructor matches. A resource scope still
+restores its body before control passes to its enclosing sequence.
 
 A resource scope preserves the continuation of its body. If every arm
 of a live split returns or calls `finish()`, closing the resource cannot
