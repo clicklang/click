@@ -1126,140 +1126,106 @@ pub(in crate::surface::proof) enum CheckedSplit<'n, S, J> {
     },
 }
 
-pub(in crate::surface::proof) enum ExecutionNext<'n> {
-    Sibling,
-    Enter(&'n InternalProofNode),
-    /// A selected expanded arm executes at the same level as its siblings.
-    Inline(&'n InternalProofNode),
-    Complete,
+/// The context interprets one operation. A child receives its own cursor.
+/// The interpreter alone keeps (and eventually advances) the parent's cursor.
+pub(in crate::surface::proof) enum ExecutionStep<'n, S, J> {
+    Applied(S),
+    Stopped(S),
+    /// Expanded entry steps already selected an edge. Its remaining body
+    /// belongs to the same sequence and has no independent end operation.
+    Selected(S, &'n InternalProofNode),
+    /// A preceding arm left. Check the remaining arm iteratively and then
+    /// complete the local join before taking another sibling.
+    Arm {
+        state: S,
+        body: &'n InternalProofNode,
+        join: J,
+        consumed_entry: bool,
+    },
 }
 
-/// A departing arm leaves checked evidence behind. The surviving
-/// frontier runs the remaining siblings at this depth. Finalize the joins
-/// inside out only after that sequence has completed successfully.
-pub(in crate::surface::proof) struct PendingJoins<J>(Vec<J>);
-
-impl<J> PendingJoins<J> {
-    pub(in crate::surface::proof) fn new() -> Self {
-        Self(Vec::new())
-    }
-
-    fn resolve<E, D>(
-        &mut self,
-        mut proof: E,
-        mut complete: impl FnMut(E, J) -> Result<Result<E, D>, ClickError>,
-    ) -> Result<Result<E, D>, ClickError> {
-        while let Some(join) = self.0.pop() {
-            proof = match complete(proof, join)? {
-                Ok(proof) => proof,
-                Err(reason) => return Ok(Err(reason)),
-            };
-        }
-        Ok(Ok(proof))
-    }
-
-    /// Only an immediate join can publish a fact delta into a resource
-    /// scope. A survivor still belongs to its own proof lineage.
-    pub(in crate::surface::proof) fn accept<'n, S, E>(
-        &mut self,
-        parent: E,
-        split: CheckedSplit<'n, S, J>,
-        publish: impl FnOnce(E, S) -> Result<E, ClickError>,
-        carry: impl FnOnce(E, S) -> E,
-        enter: impl FnOnce(bool),
-    ) -> Result<(E, ExecutionNext<'n>), ClickError> {
-        Ok(match split {
-            CheckedSplit::Joined(state) => (publish(parent, state)?, ExecutionNext::Sibling),
-            CheckedSplit::Refuted(state) => (publish(parent, state)?, ExecutionNext::Complete),
-            CheckedSplit::LastArm {
-                state,
-                join,
-                arm,
-                consumed_entry,
-            } => {
-                self.retain(join);
-                enter(consumed_entry);
-                (carry(parent, state), ExecutionNext::Enter(arm))
-            }
-        })
-    }
-
-    fn retain(&mut self, join: J) {
-        self.0.push(join);
-    }
+/// An active arm holds its own goal, skip position for a certified entry,
+/// and, at the function level, the outcome collector.
+pub(in crate::surface::proof) struct LiveFrame<O, T, F> {
+    pub(in crate::surface::proof) cursor: LiveArm<O, T>,
+    pub(in crate::surface::proof) skip_first: bool,
+    pub(in crate::surface::proof) function: Option<F>,
 }
 
-pub(in crate::surface::proof) fn interpret_joined_sequence<'n, E, D, J, C>(
-    proof: E,
+/// End operations return to exactly the stored parent. A finishing arm can
+/// itself have children. The number of *following* siblings is irrelevant
+/// to that transfer, and a chain of final arms consumes no Rust call stack.
+pub(in crate::surface::proof) fn interpret_execution_sequence<'n, S, O: Copy, T: Copy, F, J, D>(
+    state: S,
+    frame: LiveFrame<O, T, F>,
     region: &'n InternalProofNode,
-    context: &mut C,
-    refuted: impl Fn(&E) -> bool,
+    arm_evidence: T,
+    refuted: impl Fn(&S) -> bool,
     mut advance: impl FnMut(
-        E,
+        S,
         &'n InternalProofNode,
-        &mut PendingJoins<J>,
-        &mut C,
-    ) -> Result<Result<(E, ExecutionNext<'n>), D>, ClickError>,
-    mut complete: impl FnMut(E, J, &mut C) -> Result<Result<E, D>, ClickError>,
-) -> Result<Result<E, D>, ClickError> {
-    let mut pending = PendingJoins::new();
-    let proof = match interpret_execution_sequence(proof, region, refuted, |proof, node| {
-        advance(proof, node, &mut pending, context)
-    })? {
-        Ok(proof) => proof,
-        Err(reason) => return Ok(Err(reason)),
-    };
-    pending.resolve(proof, |proof, join| complete(proof, join, context))
-}
-
-/// Most nodes fall through to their sibling. A split may consume the suffix
-/// or transfer control to a remaining arm at this same stack depth. Replacing
-/// the iterator discards the old suffix, so it cannot be scheduled twice.
-fn interpret_execution_sequence<'n, E, D>(
-    proof: E,
-    region: &'n InternalProofNode,
-    refuted: impl Fn(&E) -> bool,
-    mut advance: impl FnMut(
-        E,
-        &'n InternalProofNode,
-    ) -> Result<Result<(E, ExecutionNext<'n>), D>, ClickError>,
-) -> Result<Result<E, D>, ClickError> {
+        &mut LiveFrame<O, T, F>,
+    ) -> Result<Result<ExecutionStep<'n, S, J>, D>, ClickError>,
+    mut complete: impl FnMut(S, J) -> Result<S, ClickError>,
+) -> Result<Result<S, D>, ClickError> {
     let result = try_interpret_sequence(
-        (region_nodes(region), Vec::new()),
-        proof,
-        |(nodes, pending)| {
-            let mut node = nodes.next()?;
-            while matches!(node, InternalProofNode::Done) {
-                let Some(siblings) = pending.pop() else { break };
-                *nodes = siblings;
-                node = nodes.next()?;
+        (region_nodes(region), frame, Vec::new()),
+        state,
+        |(nodes, _, _)| nodes.next(),
+        |(mut nodes, mut frame, mut pending), state, node| {
+            // Only a selected expansion can end without an arm boundary.
+            let at_end = matches!(node, InternalProofNode::Done);
+            if at_end && matches!(pending.last(), Some((_, None))) {
+                let (parent, _) = pending.pop().expect("selected expansion");
+                return Ok(ArmResult::continuing((parent, frame, pending), state));
             }
-            Some(node)
-        },
-        |(mut nodes, mut pending), proof, node| {
-            let (proof, next) = match advance(proof, node) {
-                Ok(Ok(checked)) => checked,
-                Ok(Err(reason)) => return Err(Ok(reason)),
-                Err(error) => return Err(Err(error)),
-            };
-            match next {
-                ExecutionNext::Enter(arm) => nodes = region_nodes(arm),
-                ExecutionNext::Inline(arm) => {
-                    pending.push(nodes);
-                    nodes = region_nodes(arm);
+            let checked = advance(state, node, &mut frame).map_err(Err)?.map_err(Ok)?;
+            let mut stopped = at_end;
+            let mut state = match checked {
+                ExecutionStep::Applied(state) => state,
+                ExecutionStep::Stopped(state) => {
+                    stopped = true;
+                    state
                 }
-                _ => {}
-            }
-            if refuted(&proof) {
-                return Ok(ArmResult::continuing((nodes, pending), proof).refute());
-            }
-            let complete = matches!(next, ExecutionNext::Complete);
-            if complete && let Some(siblings) = pending.pop() {
+                ExecutionStep::Selected(state, body) => {
+                    pending.push((nodes, None));
+                    nodes = region_nodes(body);
+                    state
+                }
+                ExecutionStep::Arm {
+                    state,
+                    body,
+                    join,
+                    consumed_entry,
+                } => {
+                    let child = LiveFrame {
+                        cursor: frame.cursor.child(arm_evidence),
+                        skip_first: consumed_entry,
+                        function: None,
+                    };
+                    pending.push((nodes, Some((frame, join))));
+                    nodes = region_nodes(body);
+                    frame = child;
+                    state
+                }
+            };
+            while stopped || refuted(&state) {
+                let Some((siblings, parent)) = pending.pop() else {
+                    let end = ArmResult::continuing((nodes, frame, pending), state);
+                    return Ok(if refuted(&end.evidence) {
+                        end.refute()
+                    } else {
+                        end.finish()
+                    });
+                };
                 nodes = siblings;
-            } else if complete {
-                return Ok(ArmResult::continuing((nodes, pending), proof).finish());
+                if let Some((outer, join)) = parent {
+                    state = complete(state, join).map_err(Err)?;
+                    frame = outer;
+                    stopped = false;
+                }
             }
-            Ok(ArmResult::continuing((nodes, pending), proof))
+            Ok(ArmResult::continuing((nodes, frame, pending), state))
         },
     );
     match result {
