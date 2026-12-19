@@ -3002,7 +3002,7 @@ impl<L: Clone, P: Clone, O: Clone, S: Clone>
             let facts = branch.state.facts.with_fact(fact.clone());
             let mut core = execution.core.clone();
             assert!(core.record_proof_case_arm(partition.clone(), arm_index, facts.clone()));
-            core.retain_step_case(fact);
+            core.retain_frontier_case(fact, &facts);
             ProofBranch::new(
                 ProofObligation::Frontier(frontier.clone()),
                 ProofBranchState {
@@ -3174,7 +3174,7 @@ impl<L: Clone, P: Clone, O: Clone, S: Clone>
             return Err("match witness scope or case premise is invalid");
         }
         if let Some(fact) = dispatch {
-            execution.core.retain_step_case(fact);
+            execution.core.retain_frontier_case(fact, &facts);
         }
         let mut successor = branch.clone();
         successor.state.facts = facts;

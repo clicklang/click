@@ -1876,6 +1876,138 @@ mod tests {
     }
 
     #[test]
+    fn suspended_arms_keep_one_cursor_through_nested_scopes() {
+        use crate::surface::proof::ProofContinuation;
+        fn script(sites: &[usize]) -> InternalProofNode {
+            sites
+                .iter()
+                .rev()
+                .fold(InternalProofNode::Done, |rest, &site| {
+                    InternalProofNode::Linear {
+                        tactics: vec![IndexedTactic {
+                            index: site,
+                            source_index: site,
+                            tactic: ProofTactic::Step,
+                        }],
+                        continuation: ProofContinuation::new(rest),
+                    }
+                })
+        }
+        // A suspended last arm runs a selected expansion inside two scopes.
+        // Exercise it both with and without a sibling after the split.
+        for suffix in [false, true] {
+            let root = script(if suffix { &[1, 8] } else { &[1] });
+            let arm = script(&[2, 7]);
+            let outer = script(&[3, 6]);
+            let inner = script(&[4]);
+            let selected = script(&[5]);
+            let frame = LiveFrame {
+                cursor: LiveArm::function(Some(42), None),
+                skip_first: false,
+                function: Some(()),
+                depth: 0,
+                scopes: None,
+            };
+            let events = interpret_execution_sequence(
+                Vec::new(),
+                frame,
+                &root,
+                (),
+                |_| false,
+                |mut log, node, frame| {
+                    let InternalProofNode::Linear { tactics, .. } = node else {
+                        return Ok(Ok::<_, ()>(ExecutionStep::Stopped(log)));
+                    };
+                    let site = tactics[0].source_index;
+                    log.push(site);
+                    Ok(Ok(match site {
+                        1 => ExecutionStep::Arm {
+                            state: log,
+                            join: 11,
+                            body: &arm,
+                            consumed_entry: true,
+                        },
+                        2 | 3 => {
+                            assert_eq!(frame.skip_first, site == 2);
+                            ExecutionStep::Scope {
+                                state: log,
+                                body: if site == 2 { &outer } else { &inner },
+                                boundary: site,
+                                join: 10 + site,
+                            }
+                        }
+                        4 => ExecutionStep::Selected(log, &selected),
+                        5 => {
+                            assert_eq!(frame.depth, 2);
+                            assert_eq!(frame.cursor.finish(), Some((Some(42), ())));
+                            ExecutionStep::Applied(log)
+                        }
+                        6 | 7 => {
+                            assert_eq!(frame.cursor.finish(), None);
+                            assert_eq!(frame.cursor.owner(), None);
+                            ExecutionStep::Applied(log)
+                        }
+                        8 => {
+                            assert_eq!(frame.function, Some(()));
+                            assert_eq!(frame.cursor.owner(), Some(42));
+                            ExecutionStep::Applied(log)
+                        }
+                        _ => unreachable!(),
+                    }))
+                },
+                |mut log, boundary, _| {
+                    log.push(boundary);
+                    Ok(log)
+                },
+            )
+            .unwrap()
+            .unwrap();
+            let mut expected = vec![1, 2, 3, 4, 5, 13, 6, 12, 7, 11];
+            if suffix {
+                expected.push(8);
+            }
+            assert_eq!(events, expected);
+        }
+    }
+
+    #[test]
+    fn guard_hands_off_at_the_written_transfer() {
+        let guard = [
+            ProofTactic::CloseByFact,
+            ProofTactic::Finish,
+            ProofTactic::Step,
+        ];
+        let (prefix, transfer) =
+            interpret_guard_sequence(Vec::new(), &guard, 39, |mut visits, site, _| {
+                visits.push(site);
+                Ok(visits)
+            })
+            .unwrap();
+        assert_eq!(prefix, [39]);
+        let (suffix, site) = transfer.unwrap().resume(&guard);
+        assert_eq!(site, 40);
+        assert!(matches!(suffix, [ProofTactic::Step]));
+    }
+
+    #[test]
+    fn a_return_route_takes_only_the_edges_its_partition_checked() {
+        let edges = [
+            ReturnEdge::Arm(7, 0),
+            ReturnEdge::Join(11),
+            ReturnEdge::Arm(16, 1),
+        ];
+        let mut live = ReturnPath::new(true, &edges, ());
+        assert!(live.take_arm(16).is_err());
+        assert_eq!(live.take_arm(7), Ok(Some((0, true))));
+        assert_eq!(live.take_join(11), Ok(true));
+        assert!(live.complete().is_err());
+        let mut private = ReturnPath::new(false, &edges, ());
+        assert_eq!(private.take_join(7), Ok(false));
+        assert_eq!(private.take_arm(16), Ok(None));
+        assert_eq!(private.complete(), Ok(None));
+    }
+
+    #[test]
     fn completion_belongs_to_the_enclosing_goal() {
         let mut function = LiveArm::function(None::<()>, None::<()>);
         let mut iteration = LiveArm::iteration(None::<()>, None::<()>);

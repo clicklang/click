@@ -8713,8 +8713,20 @@ impl ExecutionProofCore {
         self.evidence_source = None;
     }
 
-    /// Called only after the kernel admitted this logical frontier case.
-    pub(in crate::kernel::proof) fn retain_step_case(&mut self, fact: Proposition) {
+    /// Keep the completion context in step with each checked case.
+    /// The next logical fork can then share this prefix even when no C
+    /// statement has run yet. Otherwise every returning sibling folds the
+    /// preceding cases into its own context at its first statement.
+    pub(in crate::kernel::proof) fn retain_frontier_case(
+        &mut self,
+        fact: Proposition,
+        facts: &PureFactStore,
+    ) {
+        self.retain_step_case(fact);
+        self.advance_path_context(facts.assumptions());
+    }
+
+    fn retain_step_case(&mut self, fact: Proposition) {
         self.publication_case_facts.ensure_indexed();
         self.publication_case_facts
             .push(ExecutionPureFact::new(fact));
