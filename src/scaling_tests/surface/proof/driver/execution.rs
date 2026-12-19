@@ -775,6 +775,11 @@ fn scoped_private_exit_checks_each_assertion_once() {
 fn resource_scope_checks_the_outer_suffix_once() {
     let binary = "x != 0 or x == 0";
     for (coverage, split, assertion) in [
+        (
+            "x == 1 or x != 1",
+            "if x == 0 { step(); } else {} cases { x == 1 => { step(); } x != 1 => {} }",
+            "x != 0 and x != 1",
+        ),
         (binary, "if x == 0 { step(); } else {}", "x != 0"),
         (binary, "if x == 0 { finish(); step(); } else {}", "x != 0"),
         (

@@ -4,74 +4,27 @@ use crate::surface::ClickError;
 use crate::surface::proof::{IndexedTactic, InternalProofNode, Proof, ProofTactic};
 use std::ops::ControlFlow;
 
-/// Pending lexical continuations, shared by all arms at a split. Each
-/// boundary borrows its parent, so entering a scope is constant work.
-pub(in crate::surface::proof) struct ContinuationStack<'s, B, K> {
-    next: &'s K,
-    parent: Option<(&'s B, &'s Self)>,
-}
+/// Only departing paths need to walk all enclosing scopes. A survivor
+/// crosses each boundary when the interpreter reaches its lexical end.
+pub(in crate::surface::proof) struct RestorationStack<'s, B>(Option<(&'s B, &'s Self)>);
 
-impl<'s, B, K> ContinuationStack<'s, B, K> {
-    pub(in crate::surface::proof) fn outer(next: &'s K) -> Self {
-        Self { next, parent: None }
+impl<'s, B> RestorationStack<'s, B> {
+    pub(in crate::surface::proof) fn outer() -> Self {
+        Self(None)
     }
-
-    pub(in crate::surface::proof) fn push(&'s self, boundary: &'s B, next: &'s K) -> Self {
-        Self {
-            next,
-            parent: Some((boundary, self)),
-        }
+    pub(in crate::surface::proof) fn push(&'s self, boundary: &'s B) -> Self {
+        Self(Some((boundary, self)))
     }
-
-    /// A private departure crosses every boundary without running suffixes.
     pub(in crate::surface::proof) fn depart<S, X>(
         &'s self,
         boundary: &'s B,
-        state: S,
-        restore: impl FnMut(S, &B) -> Result<S, X>,
-    ) -> Result<S, X> {
-        self.walk(boundary, state, None, restore, |_, _, _| {
-            unreachable!("departing arm resumed")
-        })
-    }
-
-    /// A nested split can take the remaining stack so its caller cannot
-    /// resume that continuation a second time.
-    pub(in crate::surface::proof) fn resume<S, X>(
-        &'s self,
-        boundary: &'s B,
-        state: S,
-        local: &K,
-        restore: impl FnMut(S, &B) -> Result<S, X>,
-        run: impl FnMut(S, &K, &mut Option<(&'s B, &'s Self)>) -> Result<S, X>,
-    ) -> Result<S, X> {
-        self.walk(boundary, state, Some(local), restore, run)
-    }
-
-    fn walk<S, X>(
-        &'s self,
-        boundary: &'s B,
         mut state: S,
-        local: Option<&K>,
         mut restore: impl FnMut(S, &B) -> Result<S, X>,
-        mut run: impl FnMut(S, &K, &mut Option<(&'s B, &'s Self)>) -> Result<S, X>,
     ) -> Result<S, X> {
-        let flow = if local.is_some() {
-            Flow::Running
-        } else {
-            Flow::Departing
-        };
-        let mut next = local;
-        let mut pending = Some((boundary, self));
-        while let Some(action) = flow.next(|| next.take(), || None, || pending.take()) {
-            match action {
-                Action::Run(body) => state = run(state, body, &mut pending)?,
-                Action::Restore((boundary, stack)) => {
-                    state = restore(state, boundary)?;
-                    next = Some(stack.next);
-                    pending = stack.parent;
-                }
-            }
+        let mut current = Some((boundary, self));
+        while let Some((scope, outer)) = current {
+            state = restore(state, scope)?;
+            current = outer.0;
         }
         Ok(state)
     }
@@ -934,6 +887,48 @@ pub(in crate::surface::proof) enum ExecutionNext<'n> {
 pub(in crate::surface::proof) struct PendingJoins<J>(Vec<J>);
 
 impl<J> PendingJoins<J> {
+    pub(in crate::surface::proof) fn new() -> Self {
+        Self(Vec::new())
+    }
+
+    /// Reserve the scope certificate before any joins in the body. When
+    /// a survivor takes over the outer sequence, restore the resource at
+    /// the boundary and leave its certificate for inside-out completion.
+    pub(in crate::surface::proof) fn scoped<E, T, D>(
+        &mut self,
+        boundary: J,
+        run: impl FnOnce(&mut Self) -> Result<Result<E, D>, ClickError>,
+        close: impl FnOnce(E) -> T,
+        restore: impl FnOnce(E) -> Result<T, ClickError>,
+    ) -> Result<Result<T, D>, ClickError> {
+        self.retain(boundary);
+        let depth = self.0.len();
+        let state = match run(self)? {
+            Ok(state) => state,
+            Err(reason) => return Ok(Err(reason)),
+        };
+        if self.0.len() == depth {
+            self.0.pop();
+            Ok(Ok(close(state)))
+        } else {
+            restore(state).map(Ok)
+        }
+    }
+
+    fn resolve<E, D>(
+        &mut self,
+        mut proof: E,
+        mut complete: impl FnMut(E, J) -> Result<Result<E, D>, ClickError>,
+    ) -> Result<Result<E, D>, ClickError> {
+        while let Some(join) = self.0.pop() {
+            proof = match complete(proof, join)? {
+                Ok(proof) => proof,
+                Err(reason) => return Ok(Err(reason)),
+            };
+        }
+        Ok(Ok(proof))
+    }
+
     pub(in crate::surface::proof) fn retain(&mut self, join: J) {
         self.0.push(join);
     }
@@ -952,17 +947,14 @@ pub(in crate::surface::proof) fn interpret_joined_sequence<'n, E, D, J, C>(
     ) -> Result<Result<(E, ExecutionNext<'n>), D>, ClickError>,
     mut complete: impl FnMut(E, J, &mut C) -> Result<Result<E, D>, ClickError>,
 ) -> Result<Result<E, D>, ClickError> {
-    let mut pending = PendingJoins(Vec::new());
-    let mut result = interpret_execution_sequence(proof, region, refuted, |proof, node| {
+    let mut pending = PendingJoins::new();
+    let proof = match interpret_execution_sequence(proof, region, refuted, |proof, node| {
         advance(proof, node, &mut pending, context)
-    })?;
-    for join in pending.0.into_iter().rev() {
-        result = match result {
-            Ok(proof) => complete(proof, join, context)?,
-            Err(reason) => return Ok(Err(reason)),
-        };
-    }
-    Ok(result)
+    })? {
+        Ok(proof) => proof,
+        Err(reason) => return Ok(Err(reason)),
+    };
+    pending.resolve(proof, |proof, join| complete(proof, join, context))
 }
 
 /// Most nodes fall through to their sibling. A split may consume the suffix
@@ -1503,41 +1495,24 @@ mod tests {
     }
 
     #[test]
-    fn nested_continuations_restore_in_order_and_only_resume_live_paths() {
-        let outer = ContinuationStack::outer(&6);
-        let middle = outer.push(&5, &4);
-        let inner = middle.push(&3, &2);
-        let record = |mut steps: Vec<i32>, step: &i32| {
-            steps.push(*step);
-            Ok::<_, ()>(steps)
-        };
-        assert_eq!(inner.depart(&1, vec![], record), Ok(vec![1, 3, 5]));
-        assert_eq!(
-            inner.resume(&1, vec![], &0, record, |steps, next, _| record(steps, next)),
-            Ok(vec![0, 1, 2, 3, 4, 5, 6])
-        );
-        let mut visited = vec![];
-        let stopped = inner.resume(
-            &1,
-            (),
-            &0,
-            |(), boundary| {
-                if *boundary == 3 { Err(()) } else { Ok(()) }
-            },
-            |(), next, _| {
-                visited.push(*next);
-                Ok(())
-            },
-        );
-        assert_eq!(stopped, Err(()));
-        assert_eq!(visited, [0, 2]);
-        let transferred = inner.resume(&1, vec![], &0, record, |steps, next, pending| {
-            if *next == 2 {
-                pending.take();
-            }
-            record(steps, next)
+    fn private_departures_restore_inner_scopes_first() {
+        let outer = RestorationStack::outer();
+        let middle = outer.push(&5);
+        let inner = middle.push(&3);
+        let mut seen = Vec::new();
+        let result = inner.depart(&1, (), |(), scope| {
+            seen.push(*scope);
+            if *scope == 3 { Err(()) } else { Ok(()) }
         });
-        assert_eq!(transferred, Ok(vec![0, 1, 2]));
+        assert_eq!(result, Err(()));
+        assert_eq!(seen, [1, 3]);
+        assert_eq!(
+            inner.depart(&1, vec![], |mut steps, scope| {
+                steps.push(*scope);
+                Ok::<_, ()>(steps)
+            }),
+            Ok(vec![1, 3, 5])
+        );
     }
 
     #[test]
