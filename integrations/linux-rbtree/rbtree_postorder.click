@@ -368,7 +368,6 @@ theorem list_adjacent_boundary(xs: List<struct rb_node*>, ys: List<struct rb_nod
                         close();
                     },
                     List::Cons(xh, xt) => {
-                        rewrite(xs, List::Cons(xh, xt));
                         match xt {
                             List::Nil => {
                                 have rb_list_ends_with(List::Cons(xh, List::Nil), a) == 1 by {

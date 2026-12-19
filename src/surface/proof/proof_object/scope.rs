@@ -1331,10 +1331,17 @@ impl<'a> Proof<'a> {
     /// explicit.
     pub(in crate::surface::proof) fn opens_scoped_range(&self, introduced: &Self) -> bool {
         self.proposition_obligation().is_some_and(|goal| {
-            matches!(
-                goal.introductions.head(),
-                Some(crate::kernel::LoweringIntroduction::WrittenUniversal { range: true, .. })
-            )
+            match goal.introductions.head() {
+                Some(crate::kernel::LoweringIntroduction::WrittenUniversal { range, .. }) => *range,
+                // As in apply_intro, a generated have at the execution
+                // frontier can carry the range spelling without a lowering
+                // chain. Its scoped binder opens the guard on replay too.
+                None => matches!(
+                    self.surface_goal(),
+                    Some(SyntaxProposition::RangeAll { .. })
+                ),
+                _ => false,
+            }
         }) && matches!(self.goal(), Some(Proposition::ForAll { .. }))
             && introduced.proposition_obligation().is_some_and(|goal| {
                 matches!(goal.proposition(), Proposition::Implies(_, _))

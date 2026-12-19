@@ -6,6 +6,9 @@ theorem size_sum_defined(left: int32, right: int32) {
     requires right <= 2147483646;
     requires left <= 2147483646 - right;
     requires left <= 2147483646;
+    ensures defined(1 + left) by {
+        deduce(0 <= left, left <= 2147483646);
+    }
     ensures defined(1 + left + right) by {
         have to_integer(1 + left) == to_integer(1) + to_integer(left);
         have to_integer(2147483647 - right) == to_integer(2147483647) - to_integer(right);

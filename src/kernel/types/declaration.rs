@@ -97,6 +97,9 @@ pub trait DatatypeField: Sized {
 
 pub struct DatatypeDeclarations {
     declarations: BTreeMap<String, Declaration>,
+    // A closed enumeration has no fields to substitute. Its constructor
+    // index belongs to the declaration, even on a function's first use.
+    enumerations: BTreeMap<String, AlgebraicType>,
     // Only a lookup key for this particular compiled environment. It never
     // enters type identity, structural equality, printing or proof order.
     scope: u64,
@@ -400,10 +403,22 @@ impl DatatypeDeclarations {
         let scope = NEXT_SCOPE
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
             .expect("datatype scope exhausted");
-        Ok(Self {
+        let mut compiled = Self {
             declarations,
             scope,
-        })
+            enumerations: BTreeMap::new(),
+        };
+        for (name, declaration) in &compiled.declarations {
+            if declaration.parameters.is_empty()
+                && declaration.nodes.is_empty()
+                && declaration.variants.is_some()
+            {
+                let root = TypeApplication::new(name.clone(), Vec::new());
+                let ty = compiled.build_instance(declaration, &root)?;
+                compiled.enumerations.insert(name.clone(), ty);
+            }
+        }
+        Ok(compiled)
     }
 
     fn lookup(&self, name: &str, arity: usize) -> Result<&Declaration, String> {
@@ -443,6 +458,9 @@ impl DatatypeDeclarations {
         selected: &Declaration,
         root: TypeApplication,
     ) -> Result<AlgebraicType, String> {
+        if let Some(ty) = self.enumerations.get(root.name()) {
+            return Ok(ty.clone());
+        }
         if !crate::kernel::VerificationSession::is_active() {
             return self.build_instance(selected, &root);
         }

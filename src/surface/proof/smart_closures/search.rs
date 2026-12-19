@@ -10,6 +10,16 @@ use crate::kernel::{OffsetTree, OffsetView};
 fn scalar_arithmetic_guard(goal: &Proposition) -> bool {
     crate::kernel::machine_integer::definedness::ordinary_arithmetic_guard_view(goal).is_some_and(
         |guard| {
+            // Unary negation is encoded as zero minus the operand. Its
+            // strict lower bound proves the two Integer comparisons directly.
+            if guard.operation_kind() == crate::kernel::OverflowOperation::Subtract
+                && matches!(
+                    guard.operands[0].operand_view().written_literal_bits(),
+                    Some((_, 0))
+                )
+            {
+                return false;
+            }
             guard.operands.iter().all(|operand| {
                 let MachineOperandView::Shared(root) = operand.operand_view();
                 crate::surface::proof::surface_synthesis::bitvector_term_is_load_free(root)

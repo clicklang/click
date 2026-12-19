@@ -10247,12 +10247,14 @@ pub(super) fn synthesize_surface_resource_subject(
                 // Keep a reference's own pointer type so a one-cell
                 // range prints as the referenced place.
                 Some(_)
-                    if matches!(&surface_base,
-                        SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name))
-                            if name.reference_referent().is_some()
-                    ) && spelled_declared_type(&surface_base, parameter_binding, state)
-                        .and_then(ProgramType::pointee_type)
-                        .is_some_and(|ty| ty.byte_width() == range.element_width()) =>
+                    if range.single_element_width().is_some()
+                        && matches!(&surface_base,
+                            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name))
+                                if name.reference_referent().is_some()
+                        )
+                        && spelled_declared_type(&surface_base, parameter_binding, state)
+                            .and_then(ProgramType::pointee_type)
+                            .is_some_and(|ty| ty.byte_width() == range.element_width()) =>
                 {
                     surface_base
                 }

@@ -9746,6 +9746,12 @@ fn wide_normalization_endpoint_key(view: MachineOperandView<'_>) -> WideNormaliz
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+enum NormalizationPosition {
+    Constant(u32),
+    Symbolic(SharedMachineIntegerTerm),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 enum ResourceNormalizationKey {
     Instance(InstanceId),
     TrackedResource(Resource),
@@ -9764,8 +9770,8 @@ enum ResourceNormalizationKey {
     /// Every rooted token or composite of one shape, for the facts whose
     /// first argument is not such a pointer.
     ExactShapeRootedAll(ResourceFamily, String, usize),
-    MemoryStart(MemoryBaseRoot, bool, SharedMachineIntegerTerm),
-    MemoryEnd(MemoryBaseRoot, bool, SharedMachineIntegerTerm),
+    MemoryStart(MemoryBaseRoot, bool, NormalizationPosition),
+    MemoryEnd(MemoryBaseRoot, bool, NormalizationPosition),
     // Native adjacency retains the exact base and width plus a compact,
     // state-sensitive endpoint fingerprint. These keys only propose pairs;
     // the existing merge rule remains authoritative (including collisions).
@@ -9919,18 +9925,16 @@ impl WrittenNormalizationIndex {
 fn memory_normalization_position(
     range: &MemoryRange,
     bound: MachineOperandView<'_>,
-) -> SharedMachineIntegerTerm {
-    let byte_position = || -> Option<SharedMachineIntegerTerm> {
-        let base = range.base().offset.as_const()?;
-        let elements = crate::kernel::assumptions::signed_index_constant(bound)?;
-        let byte = base.checked_add(elements.checked_mul(i64::from(range.element_width()))?)?;
-        Some(
-            MachineOperandView::Shared(
-                &KernelTerm::int32_literal(i32::try_from(byte).ok()? as u32),
-            )
-            .retain(MachineIntegerType::Int32),
-        )
-    };
+) -> NormalizationPosition {
+    // Concrete endpoints need no interned machine term. Use the same
+    // key if a root-relative displacement simplifies to a literal below.
+    if let Some(base) = range.base().offset.as_const()
+        && let Some(elements) = crate::kernel::assumptions::signed_index_constant(bound)
+        && let Some(bytes) = elements.checked_mul(i64::from(range.element_width()))
+        && let Some(byte) = base.checked_add(bytes).and_then(|n| i32::try_from(n).ok())
+    {
+        return NormalizationPosition::Constant(byte as u32);
+    }
     let root_position = || -> Option<SharedMachineIntegerTerm> {
         let (block, atom) = memory_base_root(range.base());
         let root = Address::new(block, atom?);
@@ -9953,9 +9957,12 @@ fn memory_normalization_position(
             MachineOperandView::Shared(&KernelTerm::int32_literal(constant)),
         ))
     };
-    byte_position()
-        .or_else(root_position)
-        .unwrap_or_else(|| bound.retain(MachineIntegerType::Int32))
+    let root = root_position();
+    let position = root.as_ref().map_or(bound, |term| term.operand_view());
+    if let Some(bits) = position.word32_constant() {
+        return NormalizationPosition::Constant(bits);
+    }
+    NormalizationPosition::Symbolic(root.unwrap_or_else(|| bound.retain(MachineIntegerType::Int32)))
 }
 
 /// Constant endpoints also meet in bytes relative to a symbolic object root.
