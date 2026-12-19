@@ -1,5 +1,5 @@
 use super::*;
-use crate::languages::rust::schema::Statement as S;
+
 use crate::languages::rust::test_support::return_call_fixture as fixture;
 use crate::surface::expand_program_prepared_claim_source_by_label;
 use serde_json::{Value, json};
@@ -50,24 +50,25 @@ fn short_circuit_arms_publish_one_result_and_replay() {
             function.parameters[0].value_type = Type::Bool;
             function.return_type = Type::Bool;
         }
-        export.functions[1].body = vec![S::Return {
-            value: Some(E::Binary {
-                operator: operator.into(),
-                left_type: Type::Bool,
-                right_type: Type::Bool,
-                left: Box::new(E::Local {
-                    name: "value".into(),
-                }),
-                right: Box::new(E::Call {
-                    function: "identity".into(),
-                    arguments: vec![E::Not {
-                        value: Box::new(E::Local {
-                            name: "value".into(),
-                        }),
-                    }],
-                }),
-            }),
-        }];
+        export.functions[1].mir.as_mut().unwrap().blocks[0].terminator =
+            out::MirTerminator::ReturnValue {
+                value: E::Binary {
+                    operator: operator.into(),
+                    left_type: Type::Bool,
+                    right_type: Type::Bool,
+                    left: Box::new(E::Local {
+                        name: "value".into(),
+                    }),
+                    right: Box::new(E::Call {
+                        function: "identity".into(),
+                        arguments: vec![E::Not {
+                            value: Box::new(E::Local {
+                                name: "value".into(),
+                            }),
+                        }],
+                    }),
+                },
+            };
         let (functions, _) = lower(&export).unwrap();
         let caller = functions.iter().find(|f| f.name() == "caller").unwrap();
         let body = format!("{:?}", caller.prelowered_kernel_function().unwrap().body());
@@ -112,14 +113,15 @@ fn a_claim_selected_by_its_rust_path_is_checked_without_the_closer() {
     let identity = path_name(&["quad", "identity"]);
     export.functions[0].name = identity.clone();
     export.functions[1].name = path_name(&["quad", "caller"]);
-    export.functions[1].body = vec![S::Return {
-        value: Some(E::Call {
-            function: identity,
-            arguments: vec![E::Local {
-                name: "value".into(),
-            }],
-        }),
-    }];
+    export.functions[1].mir.as_mut().unwrap().blocks[0].terminator =
+        out::MirTerminator::ReturnValue {
+            value: E::Call {
+                function: identity,
+                arguments: vec![E::Local {
+                    name: "value".into(),
+                }],
+            },
+        };
     let prepared = prepared_for_test(export).unwrap();
     let source = r#"verifying "returns.rs";
 fn quad::identity(value: i32) -> i32 { ensures result == value; }
@@ -157,10 +159,6 @@ fn binary(operator: &str, ty: &str, left: Value, right: Value) -> Value {
     json!({"kind":"binary", "operator":operator, "left_type":{"kind":ty}, "right_type":{"kind":ty}, "left":left, "right":right})
 }
 
-fn returned(value: Value) -> S {
-    serde_json::from_value(json!({"kind":"return", "value":value})).unwrap()
-}
-
 fn verify_operand_expansion(export: RustExport, source: &str) {
     let prepared = prepared_for_test(export).unwrap();
     ProgramVerificationSession::new_program_prepared(source, &prepared).unwrap();
@@ -184,16 +182,19 @@ fn operand_capture_keeps_the_read_before_a_mutating_call() {
     export.functions[0] = serde_json::from_value(json!({
         "name":"bump", "return_type":{"kind":"i32"},
         "parameters":[{"name":"target", "value_type":{"kind":"reference", "mutable":true, "pointee":{"kind":"i32"}}, "span":span}],
-        "body":[{"kind":"assign", "target":{"kind":"deref", "reference":local("target"), "value_type":{"kind":"i32"}}, "value":integer(9)},
-                {"kind":"return", "value":integer(2)}], "mir":null, "span":span
+        "body":[], "mir":{"locals":[], "blocks":[{"statements":[{"kind":"assign", "target":{"kind":"deref", "reference":local("target"), "value_type":{"kind":"i32"}}, "value":integer(9)}], "terminator":{"kind":"return_value", "value":integer(2)}}]}, "span":span
     })).unwrap();
     export.functions[1].parameters = export.functions[0].parameters.clone();
-    export.functions[1].body = vec![returned(binary(
-        "add",
-        "i32",
-        json!({"kind":"deref", "reference":local("target"), "value_type":{"kind":"i32"}}),
-        json!({"kind":"call", "function":"bump", "arguments":[local("target")]}),
-    ))];
+    export.functions[1].mir.as_mut().unwrap().blocks[0].terminator =
+        out::MirTerminator::ReturnValue {
+            value: serde_json::from_value(binary(
+                "add",
+                "i32",
+                json!({"kind":"deref", "reference":local("target"), "value_type":{"kind":"i32"}}),
+                json!({"kind":"call", "function":"bump", "arguments":[local("target")]}),
+            ))
+            .unwrap(),
+        };
     verify_operand_expansion(
         export,
         r#"verifying "returns.rs";
@@ -215,15 +216,18 @@ fn array_repeat_evaluates_its_operand_once_including_zero_elements() {
         export.functions[0] = serde_json::from_value(json!({
             "name":"tick", "return_type":{"kind":"i32"},
             "parameters":[{"name":"target", "value_type":{"kind":"reference", "mutable":true, "pointee":{"kind":"i32"}}, "span":span}],
-            "body":[{"kind":"assign", "target":deref, "value":binary("add", "i32", deref.clone(), integer(1))},
-                    {"kind":"return", "value":integer(2)}], "mir":null, "span":span
+            "body":[], "mir":{"locals":[], "blocks":[{"statements":[{"kind":"assign", "target":deref, "value":binary("add", "i32", deref.clone(), integer(1))}], "terminator":{"kind":"return_value", "value":integer(2)}}]}, "span":span
         })).unwrap();
         export.functions[1].parameters = export.functions[0].parameters.clone();
-        export.functions[1].body = vec![
-            serde_json::from_value(json!({"kind":"declare", "place":{"name":"items", "value_type":{"kind":"array", "element":{"kind":"i32"}, "length":length}, "span":span},
-                "initializer":{"kind":"repeat", "length":length, "value":{"kind":"call", "function":"tick", "arguments":[local("target")]}}})).unwrap(),
-            returned(deref),
-        ];
+        let mir = export.functions[1].mir.as_mut().unwrap();
+        mir.locals.push(serde_json::from_value(json!({"name":"items", "value_type":{"kind":"array", "element":{"kind":"i32"}, "length":length}, "span":span})).unwrap());
+        mir.blocks[0].statements.push(serde_json::from_value(json!({
+            "kind":"assign", "target":local("items"),
+            "value":{"kind":"repeat", "length":length, "value":{"kind":"call", "function":"tick", "arguments":[local("target")]}}
+        })).unwrap());
+        mir.blocks[0].terminator = out::MirTerminator::ReturnValue {
+            value: serde_json::from_value(deref).unwrap(),
+        };
         verify_operand_expansion(
             export,
             r#"verifying "returns.rs";

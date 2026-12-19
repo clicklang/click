@@ -34,9 +34,9 @@ fn returned_calls_use_step_results_without_declaring_a_return_local() {
             matches!(body[0], ProgramStatement::CallResult { call: 0, function_name, .. } if function_name == "identity")
         );
         assert!(
-            matches!(body[1], ProgramStatement::Return(ProgramExpression::StepResult {
+            matches!(body[1], ProgramStatement::Return(ProgramExpression::Cast { expression, .. }) if matches!(expression.as_ref(), ProgramExpression::StepResult {
             step: 0, origin: StepOrigin::Call(function), ends: true,
-        }) if function == "identity")
+        } if function == "identity"))
         );
     }
 }
@@ -52,19 +52,20 @@ fn returned_calls_preserve_nested_argument_order_and_distinct_results() {
     extra.name = "ignored".into();
     choose.parameters.insert(0, extra);
     export.functions.extend([second, choose]);
-    export.functions[1].body = vec![S::Return {
-        value: Some(E::Call {
-            function: "choose".into(),
-            arguments: ["identity", "second"]
-                .map(|function| E::Call {
-                    function: function.into(),
-                    arguments: vec![E::Local {
-                        name: "value".into(),
-                    }],
-                })
-                .into(),
-        }),
-    }];
+    export.functions[1].mir.as_mut().unwrap().blocks[0].terminator =
+        crate::languages::rust::schema::MirTerminator::ReturnValue {
+            value: E::Call {
+                function: "choose".into(),
+                arguments: ["identity", "second"]
+                    .map(|function| E::Call {
+                        function: function.into(),
+                        arguments: vec![E::Local {
+                            name: "value".into(),
+                        }],
+                    })
+                    .into(),
+            },
+        };
     let (functions, _) = super::lower(&export).unwrap();
     let caller = functions.iter().find(|f| f.name() == "caller").unwrap();
     let mut body = Vec::new();
@@ -85,8 +86,8 @@ fn returned_calls_preserve_nested_argument_order_and_distinct_results() {
         .collect::<Vec<_>>();
     assert_eq!(calls, [(0, "identity"), (1, "second"), (2, "choose")]);
     assert!(
-        matches!(body.last().unwrap(), ProgramStatement::Return(ProgramExpression::StepResult {
+        matches!(body.last().unwrap(), ProgramStatement::Return(ProgramExpression::Cast { expression, .. }) if matches!(expression.as_ref(), ProgramExpression::StepResult {
         step: 2, origin: StepOrigin::Call(function), ends: true,
-    }) if function == "choose")
+    } if function == "choose"))
     );
 }

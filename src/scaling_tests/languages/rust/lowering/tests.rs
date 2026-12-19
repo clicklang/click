@@ -98,7 +98,7 @@ fn returned_call_lowering_ignores_unrelated_function_declarations() {
         let lowered = lowered.unwrap();
         assert!(
             matches!(lowered.prelowered_kernel_function().unwrap().body(), ProgramStatement::Seq(body)
-            if matches!(body.iter().last().map(|statement| statement.as_ref()), Some(ProgramStatement::Return(ProgramExpression::StepResult { step: 0, .. }))))
+            if matches!(body.iter().last().map(|statement| statement.as_ref()), Some(ProgramStatement::Return(ProgramExpression::Cast { expression, .. })) if matches!(expression.as_ref(), ProgramExpression::StepResult { step: 0, .. })))
         );
         assert!(work > 0);
         assert_eq!(
@@ -134,7 +134,8 @@ fn staged_rust_operands_scale_with_captures_and_unrelated_parameters() {
                 right: Box::new(E::Integer { value: 1 }),
             };
         }
-        export.functions[1].body = vec![S::Return { value: Some(value) }];
+        export.functions[1].mir.as_mut().unwrap().blocks[0].terminator =
+            crate::languages::rust::schema::MirTerminator::ReturnValue { value };
         for unrelated in [0, 8, 32, 128] {
             let caller = &mut export.functions[1];
             caller.parameters.truncate(1);
