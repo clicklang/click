@@ -90,8 +90,7 @@ fn index_functions(export: &RustExport) -> BTreeMap<String, Option<usize>> {
 
 #[cfg(any(test, feature = "test-support"))]
 pub fn prepared_for_test(export: RustExport) -> Result<PreparedRustImport, String> {
-    super::lowering::lower(&export)?;
-    Ok(PreparedRustImport {
+    let import = PreparedRustImport {
         inner: Arc::new(Inner {
             trust_counts: (0, 0),
             interfaces: Default::default(),
@@ -100,7 +99,9 @@ pub fn prepared_for_test(export: RustExport) -> Result<PreparedRustImport, Strin
             identity: "charon-authority-test".into(),
             execution: Default::default(),
         }),
-    })
+    };
+    import.prepared_execution()?;
+    Ok(import)
 }
 
 /// Resolved input paths and the effective crate description, including Cargo inputs.
@@ -277,16 +278,14 @@ fn source_digest(c: &Config<'_>, digests: &BTreeMap<String, String>) -> String {
     )
 }
 fn decode(bytes: &[u8], c: &Config<'_>, files: &SourceFiles) -> Result<RustExport, String> {
-    let export = super::charon::decode_with_interfaces(
+    super::charon::decode_with_interfaces(
         bytes,
         c.source,
         &files[c.source],
         c.crate_config,
         c.crate_config.map(|_| files),
         &c.unit.interfaces,
-    )?;
-    super::lowering::lower(&export)?;
-    Ok(export)
+    )
 }
 /// A Rust crate unit of a Click project, as `click.project.json` describes
 /// it.
@@ -406,7 +405,7 @@ pub(crate) fn prepare_unit(unit: &UnitConfig) -> Result<(Entry, Vec<(PathBuf, Ve
     if driver_bytes != read(driver, 128 << 20)? {
         return Err("Charon driver changed during extraction".into());
     }
-    decode(&output_bytes, c, &source_files)?;
+    super::lowering::lower(&decode(&output_bytes, c, &source_files)?)?;
     if unit.unit_digest
         != crate::project::Project::load(&unit.project_file)?.unit_digest(&unit.unit_name)?
         || source_files != sources(c)?
@@ -490,10 +489,17 @@ pub(crate) fn load_unit(
         return Err("Rust import lock differs from its inputs; refresh it".into());
     }
     let mut export = decode(&artifact, &c, &files)?;
-    // Validate the original source before applying the sidecar spelling.
-    let identity = entry.checked_identity(LANGUAGE, &unit.source)?;
+    // Validation precedes identity errors and uses the captured source name.
+    // Only an alias needs a separate lowering for execution, since the
+    // sidecar spelling becomes part of local and load identities.
+    let identity = entry.checked_identity(LANGUAGE, &unit.source);
+    let aliased = spelling != export.logical_source;
+    if aliased || identity.is_err() {
+        super::lowering::lower(&export)?;
+    }
+    let identity = identity?;
     spelling.clone_into(&mut export.logical_source);
-    Ok(PreparedRustImport {
+    let import = PreparedRustImport {
         inner: Arc::new(Inner {
             trust_counts: section.build_trust.counts(),
             interfaces: unit.interfaces.clone(),
@@ -502,7 +508,11 @@ pub(crate) fn load_unit(
             identity,
             execution: Default::default(),
         }),
-    })
+    };
+    if !aliased {
+        import.prepared_execution()?;
+    }
+    Ok(import)
 }
 
 /// Write the lock for an offline copy of the external adler2 project.
@@ -581,7 +591,14 @@ mod unit_tests {
         };
         let reload = |lock: &Section| load_unit(&unit, &encode(lock), &unit.source);
         assert_eq!(encode(&lock), saved);
-        reload(&lock).unwrap();
+        let loaded = reload(&lock).unwrap();
+        let validated = loaded.inner.execution.0.get().unwrap();
+        assert!(Arc::ptr_eq(
+            validated,
+            &loaded.prepared_execution().unwrap()
+        ));
+        assert!(aliased.inner.execution.0.get().is_none());
+        aliased.prepared_execution().unwrap();
         // Another semantic profile, or none, is refused, even in a self-consistent entry.
         for other in [Some("other".to_string()), None] {
             lock.semantic_profile = other;
