@@ -48,14 +48,7 @@ impl Adapter<'_> {
                 else {
                     unreachable!()
                 };
-                let copy = a::LocalId::from_usize(body.locals.locals.len());
-                body.locals.locals.push(a::Local {
-                    index: copy,
-                    name: None,
-                    span: statement.span,
-                    ty: place.ty.clone(),
-                    drop_flag_for: None,
-                });
+                let copy = push_local(&mut body.locals, None, statement.span, place.ty.clone());
                 let local = a::Place::new(copy, place.ty.clone());
                 statements.push(u::Statement::new(
                     statement.span,

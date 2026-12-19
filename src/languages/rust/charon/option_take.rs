@@ -33,13 +33,7 @@ impl Adapter<'_> {
         if core != "core" || option != "option" || method != "take" {
             return Ok(false);
         }
-        let option_of_parameter = |ty: &a::Ty| {
-            matches!(ty.kind(), a::TyKind::Adt(r) if r.builtin.is_none()
-                && self.krate.type_decls.get(r.id).is_some_and(|decl| {
-                    !decl.item_meta.is_local && decl.item_meta.lang_item == Some(LangItem::Option)
-                })
-                && matches!(r.generics.types.as_raw_slice(), [p] if protocol::variable(p)))
-        };
+        let option_of_parameter = |ty: &a::Ty| self.option_of(ty, protocol::variable);
         if !d0.is_zero()
             || !d1.is_zero()
             || !d2.is_zero()

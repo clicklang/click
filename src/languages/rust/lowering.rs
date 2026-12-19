@@ -1408,17 +1408,11 @@ fn spelled_local_types(f: &super::schema::Function) -> BTreeMap<String, ProgramT
             let ty = match &local.value_type {
                 Type::Array { element, length } => {
                     let length = u32::try_from(*length).ok()?;
-                    let cell = match element.as_ref() {
-                        Type::I8 => ArrayCell::Int8,
-                        Type::U8 => ArrayCell::UInt8,
-                        Type::I16 => ArrayCell::Int16,
-                        Type::U16 => ArrayCell::UInt16,
-                        Type::I32 => ArrayCell::Int32,
-                        Type::U32 => ArrayCell::UInt32,
-                        Type::I64 | Type::Isize => ArrayCell::Int64,
-                        Type::U64 | Type::Usize => ArrayCell::UInt64,
-                        _ => return None,
-                    };
+                    if !element.is_integer() {
+                        return None;
+                    }
+                    let cell =
+                        ArrayCell::from_program_type(scalar_type(element).ok()?.to_kernel_type())?;
                     ProgramType::Array(cell, length)
                 }
                 other => value_program_type(other).ok()?,
