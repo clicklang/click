@@ -409,8 +409,8 @@ but can leave contract tactics to check in that arm.
 - A single survivor keeps its own facts and still owes every `ensuring`
   assertion. It resumes the same parent cursor.
 - With no survivors, retain the checked exits. The interpreter diagnoses
-  an unreachable written continuation at its source occurrence. A required
-  restoration or an implicit closer can still run.
+  an unreachable written continuation at its source occurrence. Scope
+  restorations and implicit closers are separate from written siblings.
 
 Every feasible arm extends the same checked lineage, including an arm
 that proves a contradiction. The interpreter checks a refutation at the
@@ -443,9 +443,9 @@ Inside `maintain`, the same binary interpreter handles `if`, `cases`,
 the balanced groups of a `match`, two-way `branch` and `outcomes`. Each arm
 extends the checked iteration proof. The interpreter saves the live
 frontiers separately, so a second arm that finishes cannot overwrite the
-first arm’s continuation. With one survivor the driver resumes that arm.
-With two it checks the join interface. When neither survives, the iteration
-proof still records the private exits and refutations.
+first arm’s continuation. Each survivor owes the join interface, even
+when only one arm survives. When neither survives, the iteration proof
+still records the private exits and refutations.
 
 A live arm carries its enclosing goal through nested splits. At sequence
 end the interpreter either hands a live frontier to the join or calls the
@@ -571,11 +571,11 @@ During final contract checking each registered exit carries its checked
 restoration and the position of the opening in the expanded proof.
 The sequence stack records the number of active scopes at `finish()`.
 Scopes opened in the private suffix close normally. When the stack
-reaches a scope active at the transfer, it
-reports a private exit so expansion can show the restoration before the
-contract proof. A refuted arm also unwinds its scopes. Its certificate ends
-at the refutation, with no contract closer after the scope. Only continuing
-arms contribute facts to a live join.
+reaches a scope active at the transfer, it reports a private exit so
+expansion can show the restoration before the contract proof. A refuted
+arm also unwinds its scopes. Its certificate ends at the refutation, with
+no contract closer after the scope. Only continuing arms contribute facts
+to a live join.
 
 A `have` between two splits can depend on facts established at the first
 join. Leave it for the ordered checker unless the partitioner needs it

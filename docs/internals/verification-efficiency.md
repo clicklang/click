@@ -1257,8 +1257,8 @@ constructor shares the match plan's index of unique binder names. A
 newly completed case extends the evidence already retained at the fork.
 After return, private arms share the persistent set of source occurrences
 where another arm rejoined. A pending continuation needs one membership
-check in that set. The measurements cover scheduling and evidence construction. They do
-not establish a bound on every memory abstraction at a join.
+check in that set. These tests measure scheduling and evidence construction.
+The cost of memory abstraction at a join needs separate measurements.
 
 Writing loop heads reuse the cache's
 pointer-reachable projection and skip private scalar slots

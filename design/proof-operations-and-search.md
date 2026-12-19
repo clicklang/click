@@ -204,15 +204,18 @@ the deferred driver route and attach the same in-block facts at the outcome.
 
 ## Branch interpretation boundary
 
-`ProofDriver::apply_execution_if_within`, `apply_execution_branch_within`, and
-`apply_focused_expanded_execution_arm` interpret arm scripts between the existing
-proof-object split, focus and join operations. `apply_expanded_execution_if` is
-also a driver entry point, including inside resource scopes. The former
-`Proof::apply_execution_if_with` callback API is removed: proof-level cases now
-use the same explicit split/focus/drive/join sequence in the driver. C-branch
-entry checks, infeasible-arm refusals, parent continuations and terminal joins
-retain their existing rules and exact checked histories. There is no second
-checker or rebuilt proof state.
+The [branching interpreter](branching-interpreter.md) owns the source
+cursor for ordinary and expanded arms, including inside a resource scope.
+It suspends a split's continuation while the driver checks the arms and
+resumes it once if any arm survives. The same rule applies to a selected
+arm. Each private exit retains its own checked history.
+
+For a C branch, `frontier_branch_entries` identifies the checked prefix
+corresponding to an expanded entry. `split_focused_execution_branch`
+supplies the arm frontiers. `join_focused_execution_split` checks the
+join. These proof operations never run a script or schedule search.
+The [source boundary tests](../tests/search_boundary.rs) also guard
+against restoring the former arm schedulers on the driver.
 
 ## Detailed caller classification
 
