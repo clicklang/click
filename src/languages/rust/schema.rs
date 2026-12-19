@@ -698,6 +698,19 @@ pub struct MirBlock {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminator_site: Option<u32>,
 }
+
+impl MirBlock {
+    pub(super) fn last_statement_site(&self) -> Option<u32> {
+        self.statements
+            .iter()
+            .rev()
+            .find_map(|statement| match statement {
+                MirStatement::Site { site } => Some(*site),
+                _ => None,
+            })
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum MirStatement {

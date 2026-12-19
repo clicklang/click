@@ -335,6 +335,22 @@ fn exactly_one<T>(mut items: impl Iterator<Item = T>) -> Option<T> {
 fn unsupported(what: &str) -> String {
     format!("Rust frontend does not support {what}")
 }
+/// Keep the originating span on a local introduced by a body rewrite.
+fn push_local(
+    locals: &mut a::Locals,
+    name: Option<String>,
+    span: a::Span,
+    ty: a::Ty,
+) -> a::LocalId {
+    locals.locals.push_with(|index| a::Local {
+        index,
+        name,
+        span,
+        ty,
+        drop_flag_for: None,
+    })
+}
+
 fn span(s: a::Span) -> out::Span {
     out::Span {
         line: s.data().beg.line as usize,
@@ -1520,6 +1536,12 @@ impl Adapter<'_> {
         };
         (!decl.item_meta.is_local && decl.item_meta.lang_item == Some(LangItem::Option))
             .then_some((decl, payload))
+    }
+    fn option_of(&self, ty: &a::Ty, payload: impl FnOnce(&a::Ty) -> bool) -> bool {
+        matches!(ty.kind(), a::TyKind::Adt(r) if r.builtin.is_none())
+            && self
+                .option_argument(ty)
+                .is_some_and(|(_, argument)| payload(argument))
     }
     /// The payload of an ordinary option, excluding boxes and iterator protocols.
     fn option_payload<'t>(&self, ty: &'t a::Ty) -> Option<&'t a::Ty> {
@@ -5191,57 +5213,67 @@ mod tests {
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.7s in the parallel gate"]
     fn charon_shared_iteration_rejects_forged_declarations_signatures_and_paths() {
-        for mutation in 0..8 {
-            let mut artifact: ExtractionArtifact =
-                serde_json::from_slice(ITERATION_ARTIFACT).unwrap();
-            let callee =
-                artifact
-                    .data
-                    .translated
-                    .fun_decls
-                    .iter_mut()
-                    .find(|f| {
-                        f.item_meta.name.name.last().is_some_and(
-                            |p| matches!(p, a::PathElem::Ident(name, _) if name == "next"),
-                        )
-                    })
-                    .unwrap();
+        check_next_mutations(
+            ITERATION_ARTIFACT,
+            "iteration.rs",
+            ITERATION_SOURCE,
+            &[NextMutation::ImpostorPath, NextMutation::MissingInput],
+        );
+    }
+
+    #[cfg(not(feature = "fast-gate"))]
+    #[derive(Clone, Copy, Debug)]
+    enum NextMutation {
+        LocalMethod,
+        Unsafe,
+        Output,
+        TraitName,
+        NegativeImpl,
+        LocalOption,
+        ImpostorPath,
+        MissingInput,
+        MissingReceiver,
+    }
+
+    #[cfg(not(feature = "fast-gate"))]
+    fn check_next_mutations(bytes: &[u8], file: &str, source: &[u8], extra: &[NextMutation]) {
+        use NextMutation::*;
+        for mutation in [
+            LocalMethod,
+            Unsafe,
+            Output,
+            TraitName,
+            NegativeImpl,
+            LocalOption,
+        ]
+        .into_iter()
+        .chain(extra.iter().copied())
+        {
+            let mut artifact: ExtractionArtifact = serde_json::from_slice(bytes).unwrap();
+            let krate = &mut artifact.data.translated;
+            let callee = krate.fun_decls.iter_mut().find(|f| {
+                matches!(f.item_meta.name.name.last(), Some(a::PathElem::Ident(name, _)) if name == "next")
+            }).unwrap();
+            let a::FunSource::TraitImpl {
+                trait_ref,
+                impl_ref,
+                ..
+            } = &callee.src
+            else {
+                panic!()
+            };
+            let imp = &mut krate.trait_impls[impl_ref.id];
             match mutation {
-                0 => callee.item_meta.is_local = true,
-                1 => callee.signature.is_unsafe = true,
-                2 => callee.signature.output = callee.signature.inputs[0].clone(),
-                3..=5 => {
-                    let a::FunSource::TraitImpl {
-                        trait_ref,
-                        impl_ref,
-                        ..
-                    } = &callee.src
-                    else {
-                        panic!()
-                    };
-                    match mutation {
-                        3 => {
-                            artifact.data.translated.trait_decls[trait_ref.id]
-                                .item_meta
-                                .diagnostic_item = Some("Lookalike".into())
-                        }
-                        4 => artifact.data.translated.trait_impls[impl_ref.id].is_negative = true,
-                        5 => {
-                            artifact.data.translated.trait_impls[impl_ref.id]
-                                .item_meta
-                                .name
-                                .name[0] =
-                                a::PathElem::Ident("impostor".into(), a::Disambiguator::ZERO);
-                            callee.item_meta.name.name[0] =
-                                a::PathElem::Ident("impostor".into(), a::Disambiguator::ZERO);
-                        }
-                        _ => unreachable!(),
-                    }
+                LocalMethod => callee.item_meta.is_local = true,
+                Unsafe => callee.signature.is_unsafe = true,
+                Output => callee.signature.output = callee.signature.inputs[0].clone(),
+                TraitName => {
+                    krate.trait_decls[trait_ref.id].item_meta.diagnostic_item =
+                        Some("Lookalike".into())
                 }
-                6 => {
-                    artifact
-                        .data
-                        .translated
+                NegativeImpl => imp.is_negative = true,
+                LocalOption => {
+                    krate
                         .type_decls
                         .iter_mut()
                         .find(|t| t.item_meta.lang_item == Some(LangItem::Option))
@@ -5249,17 +5281,17 @@ mod tests {
                         .item_meta
                         .is_local = true
                 }
-                7 => callee.signature.inputs.clear(),
-                _ => unreachable!(),
+                ImpostorPath => {
+                    let impostor = a::PathElem::Ident("impostor".into(), a::Disambiguator::ZERO);
+                    imp.item_meta.name.name[0] = impostor.clone();
+                    callee.item_meta.name.name[0] = impostor;
+                }
+                MissingInput => callee.signature.inputs.clear(),
+                MissingReceiver => imp.impl_trait.generics.types.clear(),
             }
             assert!(
-                decode(
-                    &serde_json::to_vec(&artifact).unwrap(),
-                    "iteration.rs",
-                    ITERATION_SOURCE
-                )
-                .is_err(),
-                "mutation {mutation}"
+                decode(&serde_json::to_vec(&artifact).unwrap(), file, source).is_err(),
+                "{file} {mutation:?}"
             );
         }
     }
@@ -5620,71 +5652,12 @@ mod tests {
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.5s in the parallel gate"]
     fn charon_chunk_models_check_resolved_identity_and_signature() {
-        for mutation in 0..7 {
-            let mut artifact: ExtractionArtifact = serde_json::from_slice(CHUNK_ARTIFACT).unwrap();
-            let callee =
-                artifact
-                    .data
-                    .translated
-                    .fun_decls
-                    .iter_mut()
-                    .find(|f| {
-                        f.item_meta.name.name.last().is_some_and(
-                            |p| matches!(p, a::PathElem::Ident(name, _) if name == "next"),
-                        )
-                    })
-                    .unwrap();
-            match mutation {
-                0 => callee.item_meta.is_local = true,
-                1 => callee.signature.is_unsafe = true,
-                2 => callee.signature.output = callee.signature.inputs[0].clone(),
-                3..=5 => {
-                    let a::FunSource::TraitImpl {
-                        trait_ref,
-                        impl_ref,
-                        ..
-                    } = &callee.src
-                    else {
-                        panic!()
-                    };
-                    if mutation == 3 {
-                        artifact.data.translated.trait_decls[trait_ref.id]
-                            .item_meta
-                            .diagnostic_item = Some("Lookalike".into());
-                    }
-                    if mutation == 4 {
-                        artifact.data.translated.trait_impls[impl_ref.id].is_negative = true;
-                    }
-                    if mutation == 5 {
-                        artifact.data.translated.trait_impls[impl_ref.id]
-                            .impl_trait
-                            .generics
-                            .types
-                            .clear();
-                    }
-                }
-                6 => {
-                    let option = artifact
-                        .data
-                        .translated
-                        .type_decls
-                        .iter_mut()
-                        .find(|t| t.item_meta.lang_item == Some(LangItem::Option))
-                        .unwrap();
-                    option.item_meta.is_local = true;
-                }
-                _ => unreachable!(),
-            }
-            assert!(
-                decode(
-                    &serde_json::to_vec(&artifact).unwrap(),
-                    "chunks.rs",
-                    CHUNK_SOURCE
-                )
-                .is_err(),
-                "mutation {mutation}"
-            );
-        }
+        check_next_mutations(
+            CHUNK_ARTIFACT,
+            "chunks.rs",
+            CHUNK_SOURCE,
+            &[NextMutation::MissingReceiver],
+        );
     }
 
     #[test]

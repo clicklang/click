@@ -11,17 +11,6 @@ use super::try_flow::{self, TryCall, VariantOrder, forbidden_use};
 use super::*;
 
 impl Adapter<'_> {
-    fn option_declaration(&self, id: a::TypeDeclId) -> bool {
-        self.krate.type_decls.get(id).is_some_and(|decl| {
-            !decl.item_meta.is_local && decl.item_meta.lang_item == Some(LangItem::Option)
-        })
-    }
-    /// The payload of an `Option<P>` whose payload `payload` accepts.
-    fn option_of(&self, ty: &a::Ty, payload: impl Fn(&a::Ty) -> bool) -> bool {
-        matches!(ty.kind(), a::TyKind::Adt(r) if r.builtin.is_none()
-            && self.option_declaration(r.id)
-            && matches!(r.generics.types.as_raw_slice(), [p] if payload(p)))
-    }
     /// Whether `ty` is `Option<!>`, the residual of a `?` on an `Option`.
     fn option_residual(&self, ty: &a::Ty) -> bool {
         self.option_of(ty, |p| matches!(p.kind(), a::TyKind::Never))

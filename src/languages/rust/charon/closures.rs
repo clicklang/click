@@ -133,18 +133,17 @@ pub(super) fn closure_call_body(
     };
     let mut body = body.clone();
     let first_capture = body.locals.locals.len();
-    let capture_locals = (0..captures.len())
-        .map(|index| a::LocalId::from_usize(first_capture + index))
+    let capture_locals = captures
+        .iter()
+        .map(|capture| {
+            push_local(
+                &mut body.locals,
+                Some(capture.name.clone()),
+                body.span,
+                capture.ty.clone(),
+            )
+        })
         .collect::<Vec<_>>();
-    for (capture, local) in captures.iter().zip(&capture_locals) {
-        body.locals.locals.push(a::Local {
-            index: *local,
-            name: Some(capture.name.clone()),
-            span: body.span,
-            ty: capture.ty.clone(),
-            drop_flag_for: None,
-        });
-    }
     // `t = copy (*self).i`: `t` is the reference capture `i` holds.
     let mut references = BTreeMap::new();
     for block in body.body.iter_mut() {

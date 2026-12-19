@@ -627,15 +627,7 @@ impl<'a> BorrowUses<'a> {
 /// The terminator and last marked statement must share a source site.
 fn shared_terminator_site(block: &MirBlock) -> Option<u32> {
     let site = block.terminator_site?;
-    block
-        .statements
-        .iter()
-        .rev()
-        .find_map(|statement| match statement {
-            S::Site { site } => Some(*site),
-            _ => None,
-        })
-        .filter(|last| *last == site)
+    block.last_statement_site().filter(|last| *last == site)
 }
 
 fn is_storage_or_site(statement: &S) -> bool {

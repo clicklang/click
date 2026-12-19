@@ -111,10 +111,11 @@ impl BodyAdapter<'_, '_> {
                         .is_none_or(|m| m.skip_binder.name.0 != method)
                     || ptr.generics.types.len() != 1
                     || !matches!(argument, a::Operand::Move(_))
-                    || element(self.adapter.shared_iterator_element(argument.ty(), false))?
-                        .is_none()
-                    || element(self.adapter.shared_iterator_element(argument.ty(), false))?
-                        != element(made)?
+                    || {
+                        let input =
+                            element(self.adapter.shared_iterator_element(argument.ty(), false))?;
+                        input.is_none() || input != element(made)?
+                    }
                 {
                     return Err(unsupported("enumerate identity/signature"));
                 }
