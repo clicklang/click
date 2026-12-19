@@ -52,6 +52,8 @@ impl<'a> ExecutionProofEnvironment<'a> {
 
 #[derive(Clone, Default)]
 pub(in crate::surface::proof) struct LoopProofCertificates {
+    /// First free identity after checking the rule and its exit transitions.
+    pub(in crate::surface::proof) next_kernel_variable: u64,
     pub(in crate::surface::proof) returns: Vec<Arc<LoopReturnProof>>,
     pub(in crate::surface::proof) initialize: Option<ProofCertificate>,
     pub(in crate::surface::proof) preserve: Option<ProofCertificate>,

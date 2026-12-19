@@ -811,6 +811,11 @@ fn advance_execution_proof_statement(
             });
         }
         if matches!(statement, ProgramStatement::Loop { .. }) {
+            {
+                let mut certificates = environment.frontier_loop_certificates.borrow_mut();
+                certificates.next_kernel_variable =
+                    certificates.next_kernel_variable.max(next_kernel_variable);
+            }
             let loop_index = loop_index.ok_or_else(|| {
                 ClickError::new(format!(
                     "execution proof traversal region({statement_index}) is a loop without a loop index"
