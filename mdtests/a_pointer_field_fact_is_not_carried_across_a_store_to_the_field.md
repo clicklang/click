@@ -128,5 +128,5 @@ void probe(struct node* g, struct node* n) {
 ```
 
 ```expect
-fail: `close()` failed
+fail: `have` failed for `n->right == saved`
 ```

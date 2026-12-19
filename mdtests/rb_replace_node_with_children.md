@@ -430,10 +430,7 @@ void rb_replace_node(struct rb_node* victim, struct rb_node* new,
         rewrite(victim->rb_right, at(statement(4).entry, victim->rb_right));
         close();
     }
-    have new->rb_right->__rb_parent_color == at(statement(4).entry, new->rb_right->__rb_parent_color) by {
-        rewrite(new->rb_right, victim->rb_right);
-        close();
-    }
+    have new->rb_right->__rb_parent_color == at(statement(4).entry, new->rb_right->__rb_parent_color) by close();
     have victim->rb_left->__rb_parent_color == at(statement(2).statement(0).exit, victim->rb_left->__rb_parent_color) by close();
     have ((victim->rb_left->__rb_parent_color & ~3u64) as (struct rb_node *)) == new by close();
     have victim->rb_right->__rb_parent_color == at(statement(3).statement(0).exit, victim->rb_right->__rb_parent_color) by close();
