@@ -477,8 +477,13 @@ a split continues, the interpreter joins the surviving arms and runs
 the remaining tactics once at the same nesting depth. It retains the
 finished arms as pending joins and completes them inside out after the
 suffix succeeds. This applies to ordinary and expanded branches, call
-outcomes, proof cases, and constructor matches. A resource scope still
-restores its body before control passes to its enclosing sequence.
+outcomes, proof cases, and constructor matches. A split inside a named
+`with` uses the same pending joins. A departing arm restores the open
+resources from the inside out without running the remaining tactics.
+Survivors keep the resource open until the end of the block, restore it
+once, and continue with the next sibling in the enclosing sequence.
+The interpreter attaches the scope certificate after the joins inside
+that scope have completed.
 
 A resource scope preserves the continuation of its body. If every arm
 of a live split returns or calls `finish()`, closing the resource cannot

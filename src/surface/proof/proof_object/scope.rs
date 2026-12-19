@@ -423,80 +423,28 @@ impl<'a> ProofScope<'a> {
         self.body.split_focused_execution_if(condition)
     }
 
-    /// Checks a model match on this body's exact marker, then retains its
-    /// direct checked successor. The ordinary match driver owns the arms,
-    /// their certificates, and their join; the scope still owns its close.
-    pub(in crate::surface::proof) fn try_execution_match(
+    /// A continuing frontier can be inside an arm. Only a completed join
+    /// publishes facts to the scope, and it must directly follow this body.
+    pub(in crate::surface::proof) fn retain_execution_join(
         &self,
-        source_index: usize,
-        advance: impl FnOnce(Proof<'a>) -> Driven<Proof<'a>>,
-    ) -> Driven<Self> {
-        let prepared = self.body.prepare_execution_match(source_index)?;
-        self.advance_execution_join(
-            prepared,
-            |step| matches!(step, ProofStep::Match { .. }),
-            advance,
-        )
-    }
-
-    pub(in crate::surface::proof) fn try_execution_case_join(
-        &self,
-        disjunction: bool,
-        advance: impl FnOnce(Proof<'a>) -> Driven<Proof<'a>>,
-    ) -> Driven<Self> {
-        self.advance_execution_join(
-            self.body.clone(),
-            |step| {
-                if disjunction {
-                    is_cases_join(step)
-                } else {
-                    matches!(step, ProofStep::If { .. })
+        exit: ExecutionExit,
+        joined: Proof<'a>,
+    ) -> Result<Self, ClickError> {
+        let marker = self.body.checkpoint();
+        let body = joined.restore_execution_tactic_attribution(&self.body)?;
+        let is_join = |step: &ProofStep| match exit {
+            ExecutionExit::Match => matches!(step, ProofStep::Match { .. }),
+            ExecutionExit::Cases => is_cases_join(step),
+            ExecutionExit::If => matches!(step, ProofStep::If { .. }),
+            ExecutionExit::Branch => matches!(
+                step,
+                ProofStep::Dispatch {
+                    labels: DispatchLabels::Switch(_),
+                    ..
                 }
-            },
-            advance,
-        )
-    }
-
-    pub(in crate::surface::proof) fn try_execution_switch_join(
-        &self,
-        advance: impl FnOnce(Proof<'a>) -> Driven<Proof<'a>>,
-    ) -> Driven<Self> {
-        self.advance_execution_join(
-            self.body.clone(),
-            |step| {
-                matches!(
-                    step,
-                    ProofStep::Dispatch {
-                        labels: DispatchLabels::Switch(_),
-                        ..
-                    }
-                )
-            },
-            advance,
-        )
-    }
-
-    pub(in crate::surface::proof) fn try_execution_outcome_join(
-        &self,
-        advance: impl FnOnce(Proof<'a>) -> Driven<Proof<'a>>,
-    ) -> Driven<Self> {
-        self.advance_execution_join(
-            self.body.clone(),
-            |step| matches!(step, ProofStep::CallOutcomes { .. }),
-            advance,
-        )
-    }
-
-    fn advance_execution_join(
-        &self,
-        prepared: Proof<'a>,
-        is_join: impl FnOnce(&ProofStep) -> bool,
-        advance: impl FnOnce(Proof<'a>) -> Driven<Proof<'a>>,
-    ) -> Driven<Self> {
-        let marker = prepared.checkpoint();
-        let body = match advance(prepared)? {
-            Ok(body) => body,
-            Err(decline) => return Ok(Err(decline)),
+            ),
+            ExecutionExit::Outcomes => matches!(step, ProofStep::CallOutcomes { .. }),
+            ExecutionExit::With | ExecutionExit::LoopGuard => false,
         };
         let follows_marker = |parent: &Arc<ProofNode>| {
             Arc::ptr_eq(parent, &marker.node)
@@ -521,7 +469,7 @@ impl<'a> ProofScope<'a> {
             }
         }
         next.body = body;
-        Ok(Ok(next))
+        Ok(next)
     }
 
     /// Joins an advanced in-`Proof` execution split as the next direct
@@ -554,10 +502,6 @@ impl<'a> ProofScope<'a> {
         }
         next.body = body;
         Ok(next)
-    }
-
-    pub(in crate::surface::proof) fn note_trace_join_continuation_arm(&self, arm: Option<usize>) {
-        self.body.note_trace_join_continuation_arm(arm);
     }
 
     /// Applies an already-expanded logical C branch inside this resource
@@ -1065,71 +1009,19 @@ impl<'a> ProofScope<'a> {
         )
     }
 
-    /// Both arms have restored the open resource. Record the shared suffix
-    /// in its sole reachable arm, after that arm's explicit restoration.
-    pub(in crate::surface::proof) fn finish_open_split(
-        &self,
-        entry: &Proof<'a>,
-        record: &ExecutionProofCaseSplit<'a>,
-        terminal: Proof<'a>,
-    ) -> Result<Proof<'a>, ClickError> {
-        let [left, right] =
-            terminal.partition_steps_since(&record.marker, record.split, record.arm_branches)?;
-        let scope_step = record.case_condition.step(
-            None,
-            ProofCertificate::from_steps(left)?,
-            ProofCertificate::from_steps(right)?,
-        );
-        entry.certificate_since(&self.body.checkpoint())?;
-        let mut body = entry.certificate().into_steps();
-        body.push(scope_step);
-        let closed = terminal
-            .join_focused_execution_if_terminal(record)?
-            .with_execution_continuation(ExecutionContinuation::PrivateArms(
-                ExecutionExit::logical(record.is_cases()),
-            ))?;
-        self.finish_open_terminal_split(closed, ProofCertificate::from_steps(body)?)
-    }
-
-    /// Checks the C split on the scope body's lineage and retains the full
-    /// body with the checked arm restorations.
-    pub(in crate::surface::proof) fn finish_open_execution_split(
-        &self,
-        record: &ExecutionSplit<'a>,
-        terminal: Proof<'a>,
-    ) -> Result<Proof<'a>, ClickError> {
-        let closed = terminal
-            .join_focused_execution_split(record, false, None)?
-            .with_execution_continuation(ExecutionContinuation::PrivateArms(
-                ExecutionExit::Branch,
-            ))?;
-        closed.certificate_since(&self.body.checkpoint())?;
-        let body = closed.certificate();
-        self.finish_open_terminal_split(closed, body)
-    }
-
-    /// Retain the checked outcome split after each arm restored its scope.
-    pub(in crate::surface::proof) fn finish_open_call_outcomes(
-        &self,
-        record: &ExecutionSplit<'a>,
-        terminal: Proof<'a>,
-    ) -> Result<Proof<'a>, ClickError> {
-        let closed = terminal
-            .join_focused_call_outcomes_terminal(record)?
-            .with_execution_continuation(ExecutionContinuation::PrivateArms(
-                ExecutionExit::Outcomes,
-            ))?;
-        closed.certificate_since(&self.body.checkpoint())?;
-        let body = closed.certificate();
-        self.finish_open_terminal_split(closed, body)
-    }
-
-    /// The direct successor check already retained the partition certificate.
-    /// Both its private exits and its shared suffix restored the instance.
+    /// The shared interpreter already restored each path. Attach the
+    /// completed body only after all of its pending splits have joined.
     pub(in crate::surface::proof) fn finish_restored_partition(
         &self,
+        closed: Proof<'a>,
     ) -> Result<Proof<'a>, ClickError> {
-        self.finish_open_terminal_split(self.body.clone(), self.body.certificate())
+        let mut closed = closed.restore_execution_tactic_attribution(&self.body)?;
+        if let ExecutionContinuation::Finished(exit) = closed.execution_continuation() {
+            closed =
+                closed.with_execution_continuation(ExecutionContinuation::PrivateArms(exit))?;
+        }
+        let body = closed.certificate();
+        self.finish_open_terminal_split(closed, body)
     }
 
     fn finish_open_terminal_split(
