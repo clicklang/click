@@ -191,7 +191,12 @@ ci_build=""
 ci_artifacts=""
 nextest_args=("$@")
 if [[ -n "$nightly" ]]; then
-    nextest_args+=(--run-ignored all --profile nightly)
+    # The general Adler expansion audit runs several independent verifier
+    # sessions within one CLI deadline. Optimize the two proof crates for
+    # both nightly phases, keeping test assertions and overflow checks.
+    nextest_args+=(--run-ignored all --profile nightly
+        --config profile.test.package.click-kernel.opt-level=1
+        --config profile.test.package.click-verifier.opt-level=1)
 fi
 if [[ "${1:-}" == "--ci-prepare" ]]; then
     ci_build=1

@@ -67,6 +67,9 @@ esac
         assert len(runs) == 2, log.read_text()
         assert "--no-capture" not in runs[0] and "--no-capture" in runs[1], runs
         assert all("--run-ignored all --profile nightly" in line for line in runs), runs
+        for package in ["click-kernel", "click-verifier"]:
+            setting = f"--config profile.test.package.{package}.opt-level=1"
+            assert all(setting in line for line in runs), runs
         # Each phase is recorded for the nightly report with its own status.
         phases = [line.split("\t") for line in (report / "phases.tsv").read_text().splitlines()]
         assert [(name, status) for name, _, status in phases] == [
