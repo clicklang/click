@@ -5167,505 +5167,504 @@ int32 arena_pipeline(
     have arena->capacity == at(statement(18).entry, arena->capacity) by {
         close();
     }
-    if at(region(34).entry, allocated) == at(region(34).entry, 0) {
-        step();
-        have o3.model == ArenaAllocOutcome::Failure() by close();
-        have forall (k: int32) { 0 <= k and k < arena->capacity implies arena->occupied[k] == 0 } by {
-            intro() {
+    branch {
+        true => {
+            have o3.model == ArenaAllocOutcome::Failure() by close();
+            have forall (k: int32) { 0 <= k and k < arena->capacity implies arena->occupied[k] == 0 } by {
                 intro() {
-                    have 0 <= k;
-                    have k < arena->capacity;
-                    have arena->occupied[k] == at(statement(18).entry, arena->occupied[k]) by {
-                        instantiate(forall (j: int32) { allocated == 0 and 0 <= j and j < arena->capacity implies arena->occupied[j] == at(statement(18).entry, arena->occupied[j]) }, k);
-                        close();
-                    }
-                    have k < at(statement(18).entry, arena->capacity) by {
-                        close();
-                    }
-                    have at(statement(18).entry, arena->occupied[k]) == 0 by {
-                        instantiate(forall (j: int32) { 0 <= j and j < at(statement(18).entry, arena->capacity) implies at(statement(18).entry, arena->occupied[j]) == 0 }, k);
-                        close();
-                    }
-                    rewrite(arena->occupied[k], at(statement(18).entry, arena->occupied[k]));
-                    rewrite(at(statement(18).entry, arena->occupied[k]), 0);
-                    close();
-                }
-            }
-        }
-        step(arena_destroy, { st: g3 });
-        unfold(o3);
-        step();
-        close();
-        have result == 0 or result == 33 by {
-            close();
-        }
-        close();
-        close();
-        close();
-        close();
-    } else {
-        step();
-        step();
-        have allocated == 1 by {
-            cases {
-                allocated == 0 => {
-                    close();
-                }
-                allocated == 1 => {
-                    close();
-                }
-            }
-        }
-        have o3.model == ArenaAllocOutcome::Success(combined->start, combined->end) by close();
-        have 0 <= combined->start by close();
-        have combined->start < combined->end by close();
-        have combined->end <= arena->capacity by close();
-        have arena->capacity <= 536870911 by {
-            close();
-        }
-        have combined->start < 536870911 by {
-            deduce( at(region(38).entry, combined->end) <= at(region(38).entry,
-                    arena->capacity), at(region(38).entry, arena->capacity) <= at(region(38).entry, 536870911), at(region(38).entry, combined->start) < at(region(38).entry,
-                    combined->end) );
-        }
-        have g3.live == 1 by {
-            close();
-        }
-        let { allocated: r3 } = unfold(o3);
-        have r3.start == at(statement(20).entry, combined->start) by {
-            close();
-        }
-        have r3.end == at(statement(20).entry, combined->end) by {
-            close();
-        }
-        have forall (k: int32) { 0 <= k and k < arena->capacity and (k < at(statement(20).entry, combined->start) or at(statement(20).entry, combined->end) <= k) implies arena->occupied[k] == 0 } by {
-            intro() {
-                intro() {
-                    have 0 <= k;
-                    have k < arena->capacity;
-                    have k < at(statement(20).entry, combined->start) or at(statement(20).entry, combined->end) <= k;
-                    have k < at(statement(18).entry, arena->capacity) by {
-                        close();
-                    }
-                    have at(statement(18).entry, arena->occupied[k]) == 0 by {
-                        instantiate(forall (j: int32) { 0 <= j and j < at(statement(18).entry, arena->capacity) implies at(statement(18).entry, arena->occupied[j]) == 0 }, k);
-                        close();
-                    }
-                    cases {
-                        k < at(statement(20).entry, combined->start) => {
-                            have k < combined->start by {
-                                close();
-                            }
-                            have arena->occupied[k] == at(statement(18).entry, arena->occupied[k]) by {
-                                instantiate(forall (j: int32) { allocated == 1 and 0 <= j and j < combined->start implies arena->occupied[j] == at(statement(18).entry, arena->occupied[j]) }, k);
-                                close();
-                            }
-                            rewrite(arena->occupied[k], at(statement(18).entry, arena->occupied[k]));
-                            rewrite(at(statement(18).entry, arena->occupied[k]), 0);
+                    intro() {
+                        have 0 <= k;
+                        have k < arena->capacity;
+                        have arena->occupied[k] == at(statement(18).entry, arena->occupied[k]) by {
+                            instantiate(forall (j: int32) { allocated == 0 and 0 <= j and j < arena->capacity implies arena->occupied[j] == at(statement(18).entry, arena->occupied[j]) }, k);
                             close();
                         }
-                        at(statement(20).entry, combined->end) <= k => {
-                            have combined->end <= k by {
-                                close();
-                            }
-                            have arena->occupied[k] == at(statement(18).entry, arena->occupied[k]) by {
-                                instantiate(forall (j: int32) { allocated == 1 and combined->end <= j and j < arena->capacity implies arena->occupied[j] == at(statement(18).entry, arena->occupied[j]) }, k);
-                                close();
-                            }
-                            rewrite(arena->occupied[k], at(statement(18).entry, arena->occupied[k]));
-                            rewrite(at(statement(18).entry, arena->occupied[k]), 0);
+                        have k < at(statement(18).entry, arena->capacity) by {
                             close();
                         }
+                        have at(statement(18).entry, arena->occupied[k]) == 0 by {
+                            instantiate(forall (j: int32) { 0 <= j and j < at(statement(18).entry, arena->capacity) implies at(statement(18).entry, arena->occupied[j]) == 0 }, k);
+                            close();
+                        }
+                        rewrite(arena->occupied[k], at(statement(18).entry, arena->occupied[k]));
+                        rewrite(at(statement(18).entry, arena->occupied[k]), 0);
+                        close();
+                    }
+                }
+            }
+            step(arena_destroy, { st: g3 });
+            unfold(o3);
+            step();
+            close();
+            have result == 0 or result == 33 by {
+                close();
+            }
+            close();
+            close();
+            close();
+            close();
+        }
+        false => {}
+    }
+    have allocated == 1 by {
+        cases {
+            allocated == 0 => {
+                close();
+            }
+            allocated == 1 => {
+                close();
+            }
+        }
+    }
+    have o3.model == ArenaAllocOutcome::Success(combined->start, combined->end) by close();
+    have 0 <= combined->start by close();
+    have combined->start < combined->end by close();
+    have combined->end <= arena->capacity by close();
+    have arena->capacity <= 536870911 by {
+        close();
+    }
+    have combined->start < 536870911 by {
+        deduce( at(region(38).entry, combined->end) <= at(region(38).entry,
+                arena->capacity), at(region(38).entry, arena->capacity) <= at(region(38).entry, 536870911), at(region(38).entry, combined->start) < at(region(38).entry,
+                combined->end) );
+    }
+    have g3.live == 1 by {
+        close();
+    }
+    let { allocated: r3 } = unfold(o3);
+    have r3.start == at(statement(20).entry, combined->start) by {
+        close();
+    }
+    have r3.end == at(statement(20).entry, combined->end) by {
+        close();
+    }
+    have forall (k: int32) { 0 <= k and k < arena->capacity and (k < at(statement(20).entry, combined->start) or at(statement(20).entry, combined->end) <= k) implies arena->occupied[k] == 0 } by {
+        intro() {
+            intro() {
+                have 0 <= k;
+                have k < arena->capacity;
+                have k < at(statement(20).entry, combined->start) or at(statement(20).entry, combined->end) <= k;
+                have k < at(statement(18).entry, arena->capacity) by {
+                    close();
+                }
+                have at(statement(18).entry, arena->occupied[k]) == 0 by {
+                    instantiate(forall (j: int32) { 0 <= j and j < at(statement(18).entry, arena->capacity) implies at(statement(18).entry, arena->occupied[j]) == 0 }, k);
+                    close();
+                }
+                cases {
+                    k < at(statement(20).entry, combined->start) => {
+                        have k < combined->start by {
+                            close();
+                        }
+                        have arena->occupied[k] == at(statement(18).entry, arena->occupied[k]) by {
+                            instantiate(forall (j: int32) { allocated == 1 and 0 <= j and j < combined->start implies arena->occupied[j] == at(statement(18).entry, arena->occupied[j]) }, k);
+                            close();
+                        }
+                        rewrite(arena->occupied[k], at(statement(18).entry, arena->occupied[k]));
+                        rewrite(at(statement(18).entry, arena->occupied[k]), 0);
+                        close();
+                    }
+                    at(statement(20).entry, combined->end) <= k => {
+                        have combined->end <= k by {
+                            close();
+                        }
+                        have arena->occupied[k] == at(statement(18).entry, arena->occupied[k]) by {
+                            instantiate(forall (j: int32) { allocated == 1 and combined->end <= j and j < arena->capacity implies arena->occupied[j] == at(statement(18).entry, arena->occupied[j]) }, k);
+                            close();
+                        }
+                        rewrite(arena->occupied[k], at(statement(18).entry, arena->occupied[k]));
+                        rewrite(at(statement(18).entry, arena->occupied[k]), 0);
+                        close();
                     }
                 }
             }
         }
-        have combined->arena == arena by close();
-        have g3.capacity == arena->capacity by {
+    }
+    have combined->arena == arena by close();
+    have g3.capacity == arena->capacity by {
+        close();
+    }
+    have 0 <= r3.start by {
+        close();
+    }
+    have r3.start < 536870911 by {
+        close();
+    }
+    have r3.start < 2147483643 by {
+        deduce(at(region(38).entry, combined->start) < at(region(38).entry, 536870911));
+    }
+    have r3.start <= 2147483643 by {
+        deduce( (at(region(38).entry, combined->start) as int32) < (at(region(38).entry,
+                536870911) as int32) );
+    }
+    have defined((r3.start + 4)) by {
+        have (to_integer(r3.start) + to_integer(4)) >= -2147483648 by {
+            deduce(0 <= to_integer(r3.start));
+        }
+        have (to_integer(r3.start) + to_integer(4)) <= 2147483647 by {
+            deduce(to_integer(r3.start) < 536870911);
+        }
+        close();
+    }
+    have at(statement(20).entry, combined->start) == r3.start by {
+        close();
+    }
+    have to_integer((at(statement(20).entry, combined->start) + 4)) == (to_integer(at(statement(20).entry, combined->start)) + 4) by {
+        have -2147483648 <= (to_integer(at(statement(20).entry, combined->start)) + 4) by {
             close();
         }
-        have 0 <= r3.start by {
-            close();
-        }
-        have r3.start < 536870911 by {
-            close();
-        }
-        have r3.start < 2147483643 by {
-            deduce(at(region(38).entry, combined->start) < at(region(38).entry, 536870911));
-        }
-        have r3.start <= 2147483643 by {
-            deduce( (at(region(38).entry, combined->start) as int32) < (at(region(38).entry,
-                    536870911) as int32) );
-        }
-        have defined((r3.start + 4)) by {
-            have (to_integer(r3.start) + to_integer(4)) >= -2147483648 by {
-                deduce(0 <= to_integer(r3.start));
-            }
-            have (to_integer(r3.start) + to_integer(4)) <= 2147483647 by {
-                deduce(to_integer(r3.start) < 536870911);
-            }
-            close();
-        }
-        have at(statement(20).entry, combined->start) == r3.start by {
+        have (to_integer(at(statement(20).entry, combined->start)) + 4) <= 2147483647 by {
             close();
         }
         have to_integer((at(statement(20).entry, combined->start) + 4)) == (to_integer(at(statement(20).entry, combined->start)) + 4) by {
-            have -2147483648 <= (to_integer(at(statement(20).entry, combined->start)) + 4) by {
-                close();
-            }
-            have (to_integer(at(statement(20).entry, combined->start)) + 4) <= 2147483647 by {
-                close();
-            }
-            have to_integer((at(statement(20).entry, combined->start) + 4)) == (to_integer(at(statement(20).entry, combined->start)) + 4) by {
-                deduce(-2147483648 <= (to_integer(at(statement(20).entry, combined->start)) + 4), (to_integer(at(statement(20).entry, combined->start)) + 4) <= 2147483647);
-            }
-            close();
+            deduce(-2147483648 <= (to_integer(at(statement(20).entry, combined->start)) + 4), (to_integer(at(statement(20).entry, combined->start)) + 4) <= 2147483647);
         }
-        have to_integer(at(statement(20).entry, combined->end)) == to_integer((at(statement(20).entry, combined->start) + 4)) by {
-            rewrite(to_integer((at(statement(20).entry, combined->start) + 4)), (to_integer(at(statement(20).entry, combined->start)) + 4));
-            have to_integer(at(statement(20).entry, combined->end)) == (to_integer(at(statement(20).entry, combined->start)) + 4); close();
+        close();
+    }
+    have to_integer(at(statement(20).entry, combined->end)) == to_integer((at(statement(20).entry, combined->start) + 4)) by {
+        rewrite(to_integer((at(statement(20).entry, combined->start) + 4)), (to_integer(at(statement(20).entry, combined->start)) + 4));
+        have to_integer(at(statement(20).entry, combined->end)) == (to_integer(at(statement(20).entry, combined->start)) + 4); close();
+    }
+    have to_integer(at(statement(20).entry, combined->end)) == (to_integer(at(statement(20).entry, combined->start)) + 4) by {
+        rewrite(to_integer(at(statement(20).entry, combined->end)), to_integer((at(statement(20).entry, combined->start) + 4))); close();
+    }
+    have to_integer(r3.end) == (to_integer(r3.start) + 4) by {
+        rewrite(r3.start, at(statement(20).entry, combined->start));
+        rewrite(r3.end, at(statement(20).entry, combined->end));
+        close();
+    }
+    have r3.end <= g3.capacity by {
+        close();
+    }
+    have r3.start <= 2147483644 by {
+        deduce( (at(region(38).entry, combined->start) as int32) < (at(region(38).entry,
+                536870911) as int32) );
+    }
+    have defined((r3.start + 3)) by {
+        have (to_integer(r3.start) + to_integer(3)) >= -2147483648 by {
+            deduce(0 <= to_integer(r3.start));
         }
-        have to_integer(at(statement(20).entry, combined->end)) == (to_integer(at(statement(20).entry, combined->start)) + 4) by {
-            rewrite(to_integer(at(statement(20).entry, combined->end)), to_integer((at(statement(20).entry, combined->start) + 4))); close();
+        have (to_integer(r3.start) + to_integer(3)) <= 2147483647 by {
+            deduce( (let integer_value: Integer = to_integer((combined->start as int32))
+                    + 4; integer_value) <= 2147483647 );
         }
-        have to_integer(r3.end) == (to_integer(r3.start) + 4) by {
-            rewrite(r3.start, at(statement(20).entry, combined->start));
-            rewrite(r3.end, at(statement(20).entry, combined->end));
-            close();
-        }
-        have r3.end <= g3.capacity by {
-            close();
-        }
-        have r3.start <= 2147483644 by {
-            deduce( (at(region(38).entry, combined->start) as int32) < (at(region(38).entry,
-                    536870911) as int32) );
-        }
-        have defined((r3.start + 3)) by {
-            have (to_integer(r3.start) + to_integer(3)) >= -2147483648 by {
-                deduce(0 <= to_integer(r3.start));
-            }
-            have (to_integer(r3.start) + to_integer(3)) <= 2147483647 by {
-                deduce( (let integer_value: Integer = to_integer((combined->start as int32))
-                        + 4; integer_value) <= 2147483647 );
-            }
-            close();
-        }
-        have (to_integer(r3.start) + 3) < to_integer(r3.end) by {
-            rewrite(to_integer(at(statement(20).entry, combined->end)), (to_integer(at(statement(20).entry, combined->start)) + 4));
-            close();
-        }
-        have value == 33 by {
-            close();
-        }
-        step(arena_write, { r: r3, st: g3 });
-        have r3.start == at(statement(20).entry, r3.start) by {
-            close();
-        }
-        have defined((r3.start + 3)) by {
-            close();
-        }
-        have combined->arena->data[(r3.start + 3)] == value by {
-            close();
-        }
-        have combined->arena == arena by {
-            close();
-        }
-        have combined->arena->capacity == at(statement(20).entry, combined->arena->capacity) by {
-            close();
-        }
-        have arena->capacity == combined->arena->capacity by {
-            close();
-        }
-        have at(statement(20).entry, combined->arena->capacity) == at(statement(20).entry, arena->capacity) by {
-            close();
-        }
-        have arena->capacity == at(statement(20).entry, arena->capacity) by {
-            close();
-        }
-        have g3.capacity == at(statement(20).entry, g3.capacity) by {
-            close();
-        }
-        have g3.capacity == arena->capacity by {
-            close();
-        }
-        have forall (k: int32) { 0 <= k and k < arena->capacity and (k < at(statement(20).entry, combined->start) or at(statement(20).entry, combined->end) <= k) implies arena->occupied[k] == 0 } by {
+        close();
+    }
+    have (to_integer(r3.start) + 3) < to_integer(r3.end) by {
+        rewrite(to_integer(at(statement(20).entry, combined->end)), (to_integer(at(statement(20).entry, combined->start)) + 4));
+        close();
+    }
+    have value == 33 by {
+        close();
+    }
+    step(arena_write, { r: r3, st: g3 });
+    have r3.start == at(statement(20).entry, r3.start) by {
+        close();
+    }
+    have defined((r3.start + 3)) by {
+        close();
+    }
+    have combined->arena->data[(r3.start + 3)] == value by {
+        close();
+    }
+    have combined->arena == arena by {
+        close();
+    }
+    have combined->arena->capacity == at(statement(20).entry, combined->arena->capacity) by {
+        close();
+    }
+    have arena->capacity == combined->arena->capacity by {
+        close();
+    }
+    have at(statement(20).entry, combined->arena->capacity) == at(statement(20).entry, arena->capacity) by {
+        close();
+    }
+    have arena->capacity == at(statement(20).entry, arena->capacity) by {
+        close();
+    }
+    have g3.capacity == at(statement(20).entry, g3.capacity) by {
+        close();
+    }
+    have g3.capacity == arena->capacity by {
+        close();
+    }
+    have forall (k: int32) { 0 <= k and k < arena->capacity and (k < at(statement(20).entry, combined->start) or at(statement(20).entry, combined->end) <= k) implies arena->occupied[k] == 0 } by {
+        intro() {
             intro() {
-                intro() {
-                    have 0 <= k;
-                    have k < arena->capacity;
-                    have k < at(statement(20).entry, combined->start) or at(statement(20).entry, combined->end) <= k;
-                    have k < combined->arena->capacity by {
-                        close();
-                    }
-                    have combined->arena->occupied[k] == at(statement(20).entry, combined->arena->occupied[k]) by {
-                        instantiate(forall (j: int32) { 0 <= j and j < combined->arena->capacity implies combined->arena->occupied[j] == at(statement(20).entry, combined->arena->occupied[j]) }, k);
-                        close();
-                    }
-                    have at(statement(20).entry, combined->arena->occupied[k]) == at(statement(20).entry, arena->occupied[k]) by {
-                        close();
-                    }
-                    have k < at(statement(20).entry, arena->capacity) by {
-                        close();
-                    }
-                    have at(statement(20).entry, arena->occupied[k]) == 0 by {
-                        instantiate(forall (j: int32) { 0 <= j and j < at(statement(20).entry, arena->capacity) and (j < at(statement(20).entry, combined->start) or at(statement(20).entry, combined->end) <= j) implies at(statement(20).entry, arena->occupied[j]) == 0 }, k);
-                        close();
-                    }
-                    rewrite(arena, combined->arena);
-                    rewrite(combined->arena->occupied[k], at(statement(20).entry, combined->arena->occupied[k]));
-                    rewrite(at(statement(20).entry, combined->arena->occupied[k]), at(statement(20).entry, arena->occupied[k]));
-                    rewrite(at(statement(20).entry, arena->occupied[k]), 0);
+                have 0 <= k;
+                have k < arena->capacity;
+                have k < at(statement(20).entry, combined->start) or at(statement(20).entry, combined->end) <= k;
+                have k < combined->arena->capacity by {
                     close();
                 }
-            }
-        }
-        have g3.live == at(statement(20).entry, g3.live) by {
-            close();
-        }
-        have g3.live == 1 by {
-            close();
-        }
-        have r3.start == at(statement(20).entry, r3.start) by {
-            close();
-        }
-        have r3.end == at(statement(20).entry, r3.end) by {
-            close();
-        }
-        have r3.start == at(statement(20).entry, combined->start) by {
-            close();
-        }
-        have r3.end == at(statement(20).entry, combined->end) by {
-            close();
-        }
-        have r3.end <= g3.capacity by {
-            have r3.end <= at(statement(20).entry, g3.capacity) by {
-                close();
-            }
-            rewrite(g3.capacity, at(statement(20).entry, g3.capacity));
-            close();
-        }
-        have defined((r3.start + 3)) by {
-            close();
-        }
-        have (to_integer(r3.start) + 3) < to_integer(r3.end) by {
-            close();
-        }
-        have combined->arena->data[(r3.start + 3)] == 33 by {
-            close();
-        }
-        step(arena_read, { r: r3, st: g3 });
-        step();
-        have value == at(statement(21).entry, combined->arena->data[(r3.start + 3)]) by {
-            close();
-        }
-        have value == 33 by {
-            close();
-        }
-        have combined->arena == arena by {
-            close();
-        }
-        have combined->arena->capacity == at(statement(21).entry, combined->arena->capacity) by {
-            close();
-        }
-        have arena->capacity == combined->arena->capacity by {
-            close();
-        }
-        have at(statement(21).entry, combined->arena->capacity) == at(statement(21).entry, arena->capacity) by {
-            close();
-        }
-        have arena->capacity == at(statement(21).entry, arena->capacity) by {
-            close();
-        }
-        have g3.capacity == at(statement(21).entry, g3.capacity) by {
-            close();
-        }
-        have g3.capacity == arena->capacity by {
-            close();
-        }
-        have forall (k: int32) { 0 <= k and k < arena->capacity and (k < at(statement(20).entry, combined->start) or at(statement(20).entry, combined->end) <= k) implies combined->arena->occupied[k] == 0 } by {
-            intro() {
-                intro() {
-                    have 0 <= k;
-                    have k < arena->capacity;
-                    have k < at(statement(20).entry, combined->start) or at(statement(20).entry, combined->end) <= k;
-                    have k < combined->arena->capacity by {
-                        close();
-                    }
-                    have combined->arena->occupied[k] == at(statement(21).entry, combined->arena->occupied[k]) by {
-                        instantiate(forall (j: int32) { 0 <= j and j < combined->arena->capacity implies combined->arena->occupied[j] == at(statement(21).entry, combined->arena->occupied[j]) }, k);
-                        close();
-                    }
-                    have at(statement(21).entry, combined->arena->occupied[k]) == at(statement(21).entry, arena->occupied[k]) by {
-                        close();
-                    }
-                    have k < at(statement(21).entry, arena->capacity) by {
-                        close();
-                    }
-                    have at(statement(21).entry, arena->occupied[k]) == 0 by {
-                        instantiate(forall (j: int32) { 0 <= j and j < at(statement(21).entry, arena->capacity) and (j < at(statement(20).entry, combined->start) or at(statement(20).entry, combined->end) <= j) implies at(statement(21).entry, arena->occupied[j]) == 0 }, k);
-                        close();
-                    }
-                    rewrite(combined->arena->occupied[k], at(statement(21).entry, combined->arena->occupied[k]));
-                    rewrite(at(statement(21).entry, combined->arena->occupied[k]), at(statement(21).entry, arena->occupied[k]));
-                    rewrite(at(statement(21).entry, arena->occupied[k]), 0);
+                have combined->arena->occupied[k] == at(statement(20).entry, combined->arena->occupied[k]) by {
+                    instantiate(forall (j: int32) { 0 <= j and j < combined->arena->capacity implies combined->arena->occupied[j] == at(statement(20).entry, combined->arena->occupied[j]) }, k);
                     close();
                 }
-            }
-        }
-        have g3.live == 1 by {
-            close();
-        }
-        have 1 <= g3.live by {
-            close();
-        }
-        have r3.start == at(statement(20).entry, combined->start) by {
-            close();
-        }
-        have r3.end == at(statement(20).entry, combined->end) by {
-            close();
-        }
-        have r3.end <= g3.capacity by {
-            have r3.end == at(statement(21).entry, r3.end) by {
+                have at(statement(20).entry, combined->arena->occupied[k]) == at(statement(20).entry, arena->occupied[k]) by {
+                    close();
+                }
+                have k < at(statement(20).entry, arena->capacity) by {
+                    close();
+                }
+                have at(statement(20).entry, arena->occupied[k]) == 0 by {
+                    instantiate(forall (j: int32) { 0 <= j and j < at(statement(20).entry, arena->capacity) and (j < at(statement(20).entry, combined->start) or at(statement(20).entry, combined->end) <= j) implies at(statement(20).entry, arena->occupied[j]) == 0 }, k);
+                    close();
+                }
+                rewrite(arena, combined->arena);
+                rewrite(combined->arena->occupied[k], at(statement(20).entry, combined->arena->occupied[k]));
+                rewrite(at(statement(20).entry, combined->arena->occupied[k]), at(statement(20).entry, arena->occupied[k]));
+                rewrite(at(statement(20).entry, arena->occupied[k]), 0);
                 close();
             }
-            have r3.end <= at(statement(21).entry, g3.capacity) by {
-                close();
-            }
-            rewrite(g3.capacity, at(statement(21).entry, g3.capacity));
+        }
+    }
+    have g3.live == at(statement(20).entry, g3.live) by {
+        close();
+    }
+    have g3.live == 1 by {
+        close();
+    }
+    have r3.start == at(statement(20).entry, r3.start) by {
+        close();
+    }
+    have r3.end == at(statement(20).entry, r3.end) by {
+        close();
+    }
+    have r3.start == at(statement(20).entry, combined->start) by {
+        close();
+    }
+    have r3.end == at(statement(20).entry, combined->end) by {
+        close();
+    }
+    have r3.end <= g3.capacity by {
+        have r3.end <= at(statement(20).entry, g3.capacity) by {
             close();
         }
-        let { after: g4 } = step(arena_free, { r: r3, st: g3 });
-        have combined->arena == arena by {
-            close();
-        }
-        have combined->arena->capacity == at(statement(22).entry, combined->arena->capacity) by {
-            close();
-        }
-        have arena->capacity == combined->arena->capacity by {
-            close();
-        }
-        have at(statement(22).entry, combined->arena->capacity) == at(statement(22).entry, arena->capacity) by {
-            close();
-        }
-        have arena->capacity == at(statement(22).entry, arena->capacity) by {
-            close();
-        }
-        have combined->start == at(statement(20).entry, combined->start) by {
-            close();
-        }
-        have combined->end == at(statement(20).entry, combined->end) by {
-            close();
-        }
-        have forall (k: int32) { 0 <= k and k < arena->capacity implies arena->occupied[k] == 0 } by {
+        rewrite(g3.capacity, at(statement(20).entry, g3.capacity));
+        close();
+    }
+    have defined((r3.start + 3)) by {
+        close();
+    }
+    have (to_integer(r3.start) + 3) < to_integer(r3.end) by {
+        close();
+    }
+    have combined->arena->data[(r3.start + 3)] == 33 by {
+        close();
+    }
+    step(arena_read, { r: r3, st: g3 });
+    step();
+    have value == at(statement(21).entry, combined->arena->data[(r3.start + 3)]) by {
+        close();
+    }
+    have value == 33 by {
+        close();
+    }
+    have combined->arena == arena by {
+        close();
+    }
+    have combined->arena->capacity == at(statement(21).entry, combined->arena->capacity) by {
+        close();
+    }
+    have arena->capacity == combined->arena->capacity by {
+        close();
+    }
+    have at(statement(21).entry, combined->arena->capacity) == at(statement(21).entry, arena->capacity) by {
+        close();
+    }
+    have arena->capacity == at(statement(21).entry, arena->capacity) by {
+        close();
+    }
+    have g3.capacity == at(statement(21).entry, g3.capacity) by {
+        close();
+    }
+    have g3.capacity == arena->capacity by {
+        close();
+    }
+    have forall (k: int32) { 0 <= k and k < arena->capacity and (k < at(statement(20).entry, combined->start) or at(statement(20).entry, combined->end) <= k) implies combined->arena->occupied[k] == 0 } by {
+        intro() {
             intro() {
-                intro() {
-                    have 0 <= k;
-                    have k < arena->capacity;
-                    have k < combined->start implies arena->occupied[k] == 0 by {
-                        intro() {
-                            have combined->arena->occupied[k] == at(statement(22).entry, combined->arena->occupied[k]) by {
-                                instantiate(forall (j: int32) { 0 <= j and j < combined->start implies combined->arena->occupied[j] == at(statement(22).entry, combined->arena->occupied[j]) }, k);
-                                close();
-                            }
-                            have k < at(statement(22).entry, arena->capacity) by {
-                                rewrite(at(statement(22).entry, arena->capacity), arena->capacity);
-                                close();
-                            }
-                            have k < at(statement(20).entry, combined->start) by {
-                                rewrite(at(statement(20).entry, combined->start), combined->start);
-                                close();
-                            }
-                            have k < at(statement(20).entry, combined->start) or at(statement(20).entry, combined->end) <= k by {
-                                close();
-                            }
-                            have at(statement(22).entry, combined->arena->occupied[k]) == 0 by {
-                                instantiate(at(statement(22).entry, forall (j: int32) { 0 <= j and j < arena->capacity and (j < at(statement(20).entry, combined->start) or at(statement(20).entry, combined->end) <= j) implies combined->arena->occupied[j] == 0 }), k);
-                                close();
-                            }
+                have 0 <= k;
+                have k < arena->capacity;
+                have k < at(statement(20).entry, combined->start) or at(statement(20).entry, combined->end) <= k;
+                have k < combined->arena->capacity by {
+                    close();
+                }
+                have combined->arena->occupied[k] == at(statement(21).entry, combined->arena->occupied[k]) by {
+                    instantiate(forall (j: int32) { 0 <= j and j < combined->arena->capacity implies combined->arena->occupied[j] == at(statement(21).entry, combined->arena->occupied[j]) }, k);
+                    close();
+                }
+                have at(statement(21).entry, combined->arena->occupied[k]) == at(statement(21).entry, arena->occupied[k]) by {
+                    close();
+                }
+                have k < at(statement(21).entry, arena->capacity) by {
+                    close();
+                }
+                have at(statement(21).entry, arena->occupied[k]) == 0 by {
+                    instantiate(forall (j: int32) { 0 <= j and j < at(statement(21).entry, arena->capacity) and (j < at(statement(20).entry, combined->start) or at(statement(20).entry, combined->end) <= j) implies at(statement(21).entry, arena->occupied[j]) == 0 }, k);
+                    close();
+                }
+                rewrite(combined->arena->occupied[k], at(statement(21).entry, combined->arena->occupied[k]));
+                rewrite(at(statement(21).entry, combined->arena->occupied[k]), at(statement(21).entry, arena->occupied[k]));
+                rewrite(at(statement(21).entry, arena->occupied[k]), 0);
+                close();
+            }
+        }
+    }
+    have g3.live == 1 by {
+        close();
+    }
+    have 1 <= g3.live by {
+        close();
+    }
+    have r3.start == at(statement(20).entry, combined->start) by {
+        close();
+    }
+    have r3.end == at(statement(20).entry, combined->end) by {
+        close();
+    }
+    have r3.end <= g3.capacity by {
+        have r3.end == at(statement(21).entry, r3.end) by {
+            close();
+        }
+        have r3.end <= at(statement(21).entry, g3.capacity) by {
+            close();
+        }
+        rewrite(g3.capacity, at(statement(21).entry, g3.capacity));
+        close();
+    }
+    let { after: g4 } = step(arena_free, { r: r3, st: g3 });
+    have combined->arena == arena by {
+        close();
+    }
+    have combined->arena->capacity == at(statement(22).entry, combined->arena->capacity) by {
+        close();
+    }
+    have arena->capacity == combined->arena->capacity by {
+        close();
+    }
+    have at(statement(22).entry, combined->arena->capacity) == at(statement(22).entry, arena->capacity) by {
+        close();
+    }
+    have arena->capacity == at(statement(22).entry, arena->capacity) by {
+        close();
+    }
+    have combined->start == at(statement(20).entry, combined->start) by {
+        close();
+    }
+    have combined->end == at(statement(20).entry, combined->end) by {
+        close();
+    }
+    have forall (k: int32) { 0 <= k and k < arena->capacity implies arena->occupied[k] == 0 } by {
+        intro() {
+            intro() {
+                have 0 <= k;
+                have k < arena->capacity;
+                have k < combined->start implies arena->occupied[k] == 0 by {
+                    intro() {
+                        have combined->arena->occupied[k] == at(statement(22).entry, combined->arena->occupied[k]) by {
+                            instantiate(forall (j: int32) { 0 <= j and j < combined->start implies combined->arena->occupied[j] == at(statement(22).entry, combined->arena->occupied[j]) }, k);
+                            close();
+                        }
+                        have k < at(statement(22).entry, arena->capacity) by {
+                            rewrite(at(statement(22).entry, arena->capacity), arena->capacity);
+                            close();
+                        }
+                        have k < at(statement(20).entry, combined->start) by {
+                            rewrite(at(statement(20).entry, combined->start), combined->start);
+                            close();
+                        }
+                        have k < at(statement(20).entry, combined->start) or at(statement(20).entry, combined->end) <= k by {
+                            close();
+                        }
+                        have at(statement(22).entry, combined->arena->occupied[k]) == 0 by {
+                            instantiate(at(statement(22).entry, forall (j: int32) { 0 <= j and j < arena->capacity and (j < at(statement(20).entry, combined->start) or at(statement(20).entry, combined->end) <= j) implies combined->arena->occupied[j] == 0 }), k);
+                            close();
+                        }
+                        rewrite(arena, combined->arena);
+                        rewrite(combined->arena->occupied[k], at(statement(22).entry, combined->arena->occupied[k]));
+                        rewrite(at(statement(22).entry, combined->arena->occupied[k]), 0);
+                        close();
+                    }
+                }
+                have combined->start <= k and k < combined->end implies arena->occupied[k] == 0 by {
+                    intro() {
+                        have combined->start <= k;
+                        have k < combined->end;
+                        have arena->occupied[k] == 0 by {
+                            instantiate(forall (j: int32) { combined->start <= j and j < combined->end implies combined->arena->occupied[j] == 0 }, k);
                             rewrite(arena, combined->arena);
-                            rewrite(combined->arena->occupied[k], at(statement(22).entry, combined->arena->occupied[k]));
-                            rewrite(at(statement(22).entry, combined->arena->occupied[k]), 0);
                             close();
                         }
+                        close();
                     }
-                    have combined->start <= k and k < combined->end implies arena->occupied[k] == 0 by {
-                        intro() {
-                            have combined->start <= k;
-                            have k < combined->end;
-                            have arena->occupied[k] == 0 by {
-                                instantiate(forall (j: int32) { combined->start <= j and j < combined->end implies combined->arena->occupied[j] == 0 }, k);
-                                rewrite(arena, combined->arena);
-                                close();
-                            }
+                }
+                have combined->end <= k implies arena->occupied[k] == 0 by {
+                    intro() {
+                        have k < combined->arena->capacity by {
+                            rewrite(combined->arena->capacity, arena->capacity);
                             close();
                         }
-                    }
-                    have combined->end <= k implies arena->occupied[k] == 0 by {
-                        intro() {
-                            have k < combined->arena->capacity by {
-                                rewrite(combined->arena->capacity, arena->capacity);
-                                close();
-                            }
-                            have combined->arena->occupied[k] == at(statement(22).entry, combined->arena->occupied[k]) by {
-                                instantiate(forall (j: int32) { combined->end <= j and j < combined->arena->capacity implies combined->arena->occupied[j] == at(statement(22).entry, combined->arena->occupied[j]) }, k);
-                                close();
-                            }
-                            have k < at(statement(22).entry, arena->capacity) by {
-                                rewrite(at(statement(22).entry, arena->capacity), arena->capacity);
-                                close();
-                            }
-                            have at(statement(20).entry, combined->end) <= k by {
-                                rewrite(at(statement(20).entry, combined->end), combined->end);
-                                close();
-                            }
-                            have k < at(statement(20).entry, combined->start) or at(statement(20).entry, combined->end) <= k by {
-                                close();
-                            }
-                            have at(statement(22).entry, combined->arena->occupied[k]) == 0 by {
-                                instantiate(at(statement(22).entry, forall (j: int32) { 0 <= j and j < arena->capacity and (j < at(statement(20).entry, combined->start) or at(statement(20).entry, combined->end) <= j) implies combined->arena->occupied[j] == 0 }), k);
-                                close();
-                            }
-                            rewrite(arena, combined->arena);
-                            rewrite(combined->arena->occupied[k], at(statement(22).entry, combined->arena->occupied[k]));
-                            rewrite(at(statement(22).entry, combined->arena->occupied[k]), 0);
+                        have combined->arena->occupied[k] == at(statement(22).entry, combined->arena->occupied[k]) by {
+                            instantiate(forall (j: int32) { combined->end <= j and j < combined->arena->capacity implies combined->arena->occupied[j] == at(statement(22).entry, combined->arena->occupied[j]) }, k);
                             close();
                         }
+                        have k < at(statement(22).entry, arena->capacity) by {
+                            rewrite(at(statement(22).entry, arena->capacity), arena->capacity);
+                            close();
+                        }
+                        have at(statement(20).entry, combined->end) <= k by {
+                            rewrite(at(statement(20).entry, combined->end), combined->end);
+                            close();
+                        }
+                        have k < at(statement(20).entry, combined->start) or at(statement(20).entry, combined->end) <= k by {
+                            close();
+                        }
+                        have at(statement(22).entry, combined->arena->occupied[k]) == 0 by {
+                            instantiate(at(statement(22).entry, forall (j: int32) { 0 <= j and j < arena->capacity and (j < at(statement(20).entry, combined->start) or at(statement(20).entry, combined->end) <= j) implies combined->arena->occupied[j] == 0 }), k);
+                            close();
+                        }
+                        rewrite(arena, combined->arena);
+                        rewrite(combined->arena->occupied[k], at(statement(22).entry, combined->arena->occupied[k]));
+                        rewrite(at(statement(22).entry, combined->arena->occupied[k]), 0);
+                        close();
                     }
-                    if k < combined->start {
-                        have k < combined->start by {
+                }
+                if k < combined->start {
+                    have k < combined->start by {
+                        close();
+                    }
+                    have arena->occupied[k] == 0; close();
+                } else {
+                    have combined->start <= k by {
+                        close();
+                    }
+                    if k < combined->end {
+                        have combined->start <= k and k < combined->end by {
                             close();
                         }
                         have arena->occupied[k] == 0; close();
                     } else {
-                        have combined->start <= k by {
+                        have combined->end <= k by {
                             close();
                         }
-                        if k < combined->end {
-                            have combined->start <= k and k < combined->end by {
-                                close();
-                            }
-                            have arena->occupied[k] == 0; close();
-                        } else {
-                            have combined->end <= k by {
-                                close();
-                            }
-                            have arena->occupied[k] == 0; close();
-                        }
+                        have arena->occupied[k] == 0; close();
                     }
                 }
             }
         }
-        step(arena_destroy, { st: g4 });
-        step();
-        close();
-        have result == 0 or result == 33 by {
-            close();
-        }
-        close();
-        close();
-        close();
+    }
+    step(arena_destroy, { st: g4 });
+    step();
+    close();
+    have result == 0 or result == 33 by {
         close();
     }
+    close();
+    close();
+    close();
+    close();
 }
 
 verifying "arena_reuse.c";
