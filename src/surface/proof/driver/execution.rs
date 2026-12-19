@@ -3,7 +3,7 @@ use crate::surface::proof::driver::OutcomeSplitFailure;
 use crate::surface::proof::driver::branching::{
     ArmResult, CheckedSplit, Departures, ExecutionContinuation, ExecutionExit, ExecutionStep,
     LiveArm, LiveFrame, LiveStep, PairRoute, Partition, RestorationStack, Survivors,
-    interpret_execution_sequence, interpret_iteration_sequence, interpret_pair,
+    interpret_execution_pair, interpret_execution_sequence, interpret_iteration_sequence,
     interpret_partition, interpret_return_schedule, interpret_siblings, region_nodes,
     try_interpret_arms,
 };
@@ -3295,25 +3295,15 @@ fn advance_focused_execution_region<'a>(
 /// Focus each edge on the cursor left by its sibling. The interpreter
 /// determines who owns the suffix while the cursor keeps both proofs.
 fn advance_execution_pair<'a>(
-    mut cursor: Proof<'a>,
+    cursor: Proof<'a>,
     arms: [&InternalProofNode; 2],
     mut advance: impl FnMut(&Proof<'a>, bool, &InternalProofNode) -> Driven<Option<Proof<'a>>>,
 ) -> Driven<(Proof<'a>, PairRoute)> {
-    let route = interpret_pair(arms, |side, arm| {
-        let Some(next) = advance(&cursor, side, arm)?.map_err(DriverStop::Declined)? else {
-            return Ok(None);
-        };
-        cursor = next;
-        let checked = ArmResult::continuing((), ());
-        Ok(Some(if cursor.ends_with_frontier_close() {
-            checked.refute()
-        } else if cursor.is_at_function_exit() {
-            checked.finish()
-        } else {
-            checked
-        }))
-    });
-    Ok(Ok((cursor, driven!(driven_result(route)))))
+    driven_result(interpret_execution_pair(
+        cursor,
+        arms,
+        |cursor, side, arm| advance(cursor, side, arm)?.map_err(DriverStop::Declined),
+    ))
 }
 
 #[allow(clippy::too_many_arguments)]

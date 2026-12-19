@@ -76,17 +76,6 @@ fn merge_common_arm_facts(
     Ok((facts, added))
 }
 
-/// A frontier condition's checked split and its feasible transitions.
-pub(super) type ConditionSplit = (CheckedBranchSplit, Vec<CertifiedProofConditionTransition>);
-
-/// How a planner `if` at the frontier splits.
-enum FrontierCases {
-    /// Path cases a C `branch` cannot represent: a proof-level case split.
-    PathCases,
-    /// A C branch, with the condition's checked split when it was computed.
-    Branch(Option<ConditionSplit>),
-}
-
 impl<'a> Proof<'a> {
     /// Opens the C `if` at an execution frontier into its kernel-feasible
     /// checked arms.
@@ -214,12 +203,7 @@ impl<'a> Proof<'a> {
         Ok(None)
     }
 
-    /// `split` is the frontier condition's checked split when the caller
-    /// already computed it for this frontier; otherwise it is computed here.
-    pub(super) fn prepare_execution_branch(
-        &self,
-        split: Option<ConditionSplit>,
-    ) -> Result<PreparedExecutionBranch, ClickError> {
+    fn prepare_execution_branch(&self) -> Result<PreparedExecutionBranch, ClickError> {
         let ProofContext::Execution(context) = self.context.as_ref() else {
             return Err(self.step_error("`branch` requires an execution-frontier proof"));
         };
@@ -284,20 +268,17 @@ impl<'a> Proof<'a> {
                 kind: ProgramPointKind::Entry,
             },
         )?;
-        let (checked_condition_split, transitions) = match split {
-            Some(split) => split,
-            None => certified_proof_condition_split(
-                &current_state,
-                self.facts(),
-                &branch_statement,
-                remaining.as_ref(),
-                &format!(
-                    "`{}` tactic {}: `branch`",
-                    context.claim_label, context.tactic_index
-                ),
-                Some(context.parsed_function),
-            )?,
-        };
+        let (checked_condition_split, transitions) = certified_proof_condition_split(
+            &current_state,
+            self.facts(),
+            &branch_statement,
+            remaining.as_ref(),
+            &format!(
+                "`{}` tactic {}: `branch`",
+                context.claim_label, context.tactic_index
+            ),
+            Some(context.parsed_function),
+        )?;
         // A `branch` has one arm per truth value. A condition that reaches one
         // value along several checked paths -- a short-circuit, or a load
         // that may read a cell an earlier store wrote -- has more cases than
@@ -3978,74 +3959,6 @@ impl<'a> Proof<'a> {
         )))
     }
 
-    /// Whether the next C operation at the focused frontier has path cases a
-    /// C `branch` cannot represent: a plain statement (whose cases a planner
-    /// `if` can only select by their facts), or a C `if` whose condition
-    /// reaches one truth value along several checked paths. A C `if` that
-    /// a branch can represent carries its checked condition split, so the
-    /// branch does not evaluate the condition again.
-    fn execution_frontier_cases(&self) -> Result<FrontierCases, ClickError> {
-        let ProofContext::Execution(context) = self.context.as_ref() else {
-            return Ok(FrontierCases::Branch(None));
-        };
-        let Some(execution) = self.execution() else {
-            return Ok(FrontierCases::Branch(None));
-        };
-        if execution.core.frontier.in_switch_case()
-            && context
-                .constants
-                .source_layout
-                .branch_may_exit_switch(execution.core.frontier.next_statement_index)
-        {
-            return Ok(FrontierCases::PathCases);
-        }
-        if matches!(
-            execution.core.frontier.position,
-            FrontierPosition::FunctionExit { .. } | FrontierPosition::RegionBoundary
-        ) {
-            return Ok(FrontierCases::Branch(None));
-        }
-        let Ok((_, current_state, statement, remaining)) =
-            next_top_level_statement_from_frontier_position(
-                execution.view(),
-                &execution.core.state,
-                context.function,
-                context.arguments,
-                context.claim_label.printed(),
-                context.tactic_index,
-                "planned case split",
-            )
-        else {
-            return Ok(FrontierCases::Branch(None));
-        };
-        let ProgramStatement::If { .. } = &statement else {
-            return Ok(FrontierCases::PathCases);
-        };
-        let (checked_split, transitions) = certified_proof_condition_split(
-            &current_state,
-            self.facts(),
-            &statement,
-            remaining.as_ref(),
-            &format!(
-                "`{}` tactic {}: planned case split",
-                context.claim_label, context.tactic_index
-            ),
-            Some(context.parsed_function),
-        )?;
-        let path_cases = [true, false].into_iter().any(|value| {
-            transitions
-                .iter()
-                .filter(|transition| transition.is_true == value)
-                .count()
-                > 1
-        });
-        Ok(if path_cases {
-            FrontierCases::PathCases
-        } else {
-            FrontierCases::Branch(Some((checked_split, transitions)))
-        })
-    }
-
     pub(in crate::surface::proof) fn execution_frontier_statement(
         &self,
     ) -> Result<Option<&ProgramStatement>, ClickError> {
@@ -4381,15 +4294,8 @@ impl<'a> Proof<'a> {
     pub(in crate::surface::proof) fn split_focused_execution_branch(
         &self,
     ) -> Result<(Self, ExecutionSplit<'a>), ClickError> {
-        self.split_focused_execution_branch_with(None)
-    }
-
-    fn split_focused_execution_branch_with(
-        &self,
-        split: Option<ConditionSplit>,
-    ) -> Result<(Self, ExecutionSplit<'a>), ClickError> {
         let _timing = crate::instrumentation::OperationTiming::new("", "", "C branch split");
-        let prepared = self.prepare_execution_branch(split)?;
+        let prepared = self.prepare_execution_branch()?;
         let Some(Obligation::Frontier(_)) = self.focused_obligation() else {
             return Err(self.step_error("`branch` requires an open execution frontier"));
         };

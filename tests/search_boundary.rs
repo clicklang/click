@@ -1290,7 +1290,7 @@ fn branch_primitives_cannot_interpret_scripts_or_schedule_search() {
     for (path, source) in [
         (
             "src/surface/proof/proof_object/execution_joins.rs",
-            "impl Proof { fn split_focused_execution_branch_with(&self) { self.driver().apply_step(step); } }",
+            "impl Proof { fn split_focused_execution_branch(&self) { self.driver().apply_step(step); } }",
         ),
         (
             "src/surface/proof/proof_object/execution_joins.rs",

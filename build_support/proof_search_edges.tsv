@@ -85,8 +85,8 @@ src/surface/proof/driver/execution.rs	driver	::preservation_smart_step	driver	1
 src/surface/proof/driver/execution.rs	driver	::preservation_smart_step	try_smart_statement_step	1
 src/surface/proof/driver/execution.rs	driver	::solve_nested_have	driver	3
 src/surface/proof/driver/execution.rs	driver	::solve_nested_have	try_solve_closure	2
-src/surface/proof/driver/joins.rs	driver	ProofDriver::apply_execution_branch_within	driver	2
-src/surface/proof/driver/joins.rs	driver	ProofDriver::apply_execution_if_within	driver	2
+src/surface/proof/driver/joins.rs	driver	ProofDriver::apply_execution_branch_within	driver	1
+src/surface/proof/driver/joins.rs	driver	ProofDriver::apply_execution_if_within	driver	1
 src/surface/proof/driver/joins.rs	driver	ProofDriver::apply_execution_steps_within	driver	2
 src/surface/proof/driver/joins.rs	driver	ProofDriver::apply_focused_expanded_execution_arm	driver	1
 src/surface/proof/driver/obligations.rs	driver	ProofDriver::apply_close_invariants_body	driver	3

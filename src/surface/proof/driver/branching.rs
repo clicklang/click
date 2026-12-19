@@ -826,6 +826,35 @@ pub(in crate::surface::proof) fn interpret_pair<A, X>(
     })
 }
 
+/// A live execution split and a decoded, expanded split extend the same
+/// lineage. Focus the next arm on the latest evidence, even when the
+/// preceding arm has no continuation.
+pub(in crate::surface::proof) fn interpret_execution_pair<'a, A, X>(
+    mut cursor: Proof<'a>,
+    arms: [A; 2],
+    mut check: impl FnMut(&Proof<'a>, bool, A) -> Result<Option<Proof<'a>>, X>,
+) -> Result<(Proof<'a>, PairRoute), X> {
+    let route = interpret_pair(arms, |side, arm| {
+        let Some(next) = check(&cursor, side, arm)? else {
+            return Ok::<_, X>(None);
+        };
+        cursor = next;
+        Ok(Some(execution_arm_result(&cursor)))
+    })?;
+    Ok((cursor, route))
+}
+
+fn execution_arm_result(proof: &Proof<'_>) -> ArmResult<(), ()> {
+    let checked = ArmResult::continuing((), ());
+    if proof.ends_with_frontier_close() {
+        checked.refute()
+    } else if proof.is_at_function_exit() {
+        checked.finish()
+    } else {
+        checked
+    }
+}
+
 /// A wide split needs the whole surviving set for a balanced join. Only a
 /// mixed split owns the shared suffix inside the split certificate.
 pub(in crate::surface::proof) enum Partition<S> {

@@ -199,10 +199,9 @@ impl Boundary<'_> {
             || (self.path == "src/surface/proof/proof_object/execution_joins.rs"
                 && matches!(
                     self.function.as_str(),
-                    "split_focused_execution_branch_with"
+                    "split_focused_execution_branch"
                         | "focus_expanded_execution_arm_entry"
                         | "join_focused_execution_split"
-                        | "execution_frontier_cases"
                         | "execution_frontier_is_switch"
                 ))
             || (self.path == "src/surface/proof/proof_object/splits_and_scopes.rs"
