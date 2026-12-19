@@ -13775,21 +13775,28 @@ fn mixed_call_outcomes_use_the_enclosing_branch_continuation() {
     .expect("the checked structural driver should not error")
     .expect("the checked structural driver should retain this proof");
     assert!(checked.is_at_function_exit());
-    let (outcomes, ids, _) = checked
-        .split_function_outcomes()
-        .expect("the outer join should expose all terminal paths");
-    let mut call_edges = ids
-        .into_iter()
-        .map(|id| {
-            outcomes
-                .focus_branch(id)
-                .unwrap()
-                .checked_call_returned(0)
-                .ok()
-        })
-        .collect::<Vec<_>>();
-    call_edges.sort_unstable();
-    assert_eq!(call_edges, [None, Some(false), Some(true)]);
+    let call_edges = |proof: &Proof<'_>| {
+        let (outcomes, ids, _) = proof
+            .split_function_outcomes()
+            .expect("the outer join should expose all terminal paths");
+        let mut call_edges = ids
+            .into_iter()
+            .map(|id| {
+                outcomes
+                    .focus_branch(id)
+                    .unwrap()
+                    .checked_call_returned(0)
+                    .ok()
+            })
+            .collect::<Vec<_>>();
+        call_edges.sort_unstable();
+        call_edges
+    };
+    // The manual terminal proof above checked both private outcomes.
+    assert_eq!(call_edges(&joined), [Some(false), Some(true)]);
+    // The written script joins the bypass and normal call before the
+    // shared return. Only the caught departure has a private call edge.
+    assert_eq!(call_edges(&checked), [None, Some(false)]);
 }
 
 #[test]

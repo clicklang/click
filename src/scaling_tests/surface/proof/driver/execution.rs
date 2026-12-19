@@ -915,3 +915,44 @@ fn returned_scope_partitions_reuse_each_opening() {
         previous = Some(work);
     }
 }
+
+/// The throw proof belongs to the call. It cannot claim the shared
+/// continuation of the C branch containing that call.
+#[test]
+fn a_private_throw_inside_a_c_arm_does_not_replay_the_outer_suffix() {
+    let source = r#"verifying "call.c";
+    int32 helper(int32 x) throws int32 {
+        ensures result == x;
+        exceptional ensures exception == 7;
+    }
+    int32 caller(int32 x, int32 flag) throws int32 {
+        ensures result == 0;
+        exceptional ensures exception == 7;
+    } by {
+        branch {
+            true => { outcomes { returned => {} threw => { close(); } } }
+            false => {}
+        }
+        have x == x by close();
+        step();
+        close();
+    }"#;
+    let (checked, events) = crate::instrumentation::collect(|| {
+        crate::surface::verify_c_sources(
+            source,
+            &[(
+                "call.c",
+                "int helper(int x) { return x; } int caller(int x, int flag) { if (flag) { helper(x); } return 0; }",
+            )],
+        )
+    });
+    checked.unwrap_or_else(|err| panic!("{}", err.report()));
+    let visits = events
+        .iter()
+        .filter(|event| {
+            matches!(event,
+        VerificationEvent::TacticFinished {tactic,..} if tactic.tactic_name == "have")
+        })
+        .count();
+    assert_eq!(visits, 1);
+}

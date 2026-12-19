@@ -8874,6 +8874,7 @@ impl ExecutionProofCore {
         &mut self,
         function: &ProgramFunction,
         proved_statement: &ProgramStatement,
+        normal: bool,
     ) -> Option<Option<Arc<ProgramStatement>>> {
         let next_tail = self.next_source_statement_and_tail(function);
         // Binding micro-steps and handler heads are meaningful only while
@@ -8905,7 +8906,7 @@ impl ExecutionProofCore {
                     && !matches!(proved_statement, ProgramStatement::Throw(_))
             }) {
                 self.evidence_try_stack.pop();
-                return self.try_evidence_source_after(function, proved_statement);
+                return self.try_evidence_source_after(function, proved_statement, normal);
             }
             let mut handler_source = self.evidence_try_stack.last()?.handler.clone();
             loop {
@@ -8956,6 +8957,12 @@ impl ExecutionProofCore {
             if let Some((try_body, entry, handler)) = exceptional_region(next) {
                 let (body_head, body_tail) = split_shared_source(try_body);
                 if statements_have_same_source(&body_head, proved_statement) {
+                    // The first statement can also complete the try body.
+                    // On its checked normal edge the next source is already
+                    // the saved tail, even at a bounded arm's region end.
+                    if normal && body_tail.is_none() {
+                        return Some(tail.clone());
+                    }
                     self.evidence_try_stack.push(EvidenceTryFrame {
                         entry,
                         handler,
@@ -9019,6 +9026,9 @@ impl ExecutionProofCore {
                         tail_after_try: tail_tail,
                     };
                     self.evidence_try_stack.pop();
+                    if normal && body_tail.is_none() {
+                        return Some(entered.tail_after_try);
+                    }
                     self.evidence_try_stack.push(entered);
                     return Some(body_tail);
                 }
@@ -9120,7 +9130,11 @@ impl ExecutionProofCore {
             // rule, or the existing errors apply — so existing green
             // behavior is unchanged. Only the typed C++ frontend produces
             // `TryCatchInt32`, so C evidence never resolves here.
-            if let Some(source_after) = self.try_evidence_source_after(function, proved_statement) {
+            if let Some(source_after) = self.try_evidence_source_after(
+                function,
+                proved_statement,
+                matches!(outcome, StatementOutcome::Normal(_)),
+            ) {
                 source_after
             } else {
                 let Some((next, tail)) = self.next_source_statement_and_tail(function) else {

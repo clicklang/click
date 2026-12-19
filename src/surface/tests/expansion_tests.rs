@@ -30801,3 +30801,91 @@ fn finish_in_a_match_cannot_discard_a_fold_before_the_first_loop() {
             .unwrap_or_else(|error| panic!("{after}: {}", error.report()));
     }
 }
+/// An enclosing resource changes the ledger, never the owner of the next
+/// source operation. Exercise each live frontier count at the same site.
+#[test]
+fn execution_split_dispatch_is_independent_of_lexical_resource_depth() {
+    let program = [("id.c", "int id(int *p, int *q, int x) { return x; }")];
+    let claim = "ensures result == x;";
+    for depth in 0..=2 {
+        let script = |split: &str| {
+            let body = ["a", "b"][..depth]
+                .iter()
+                .rev()
+                .fold(split.to_owned(), |body, name| {
+                    format!("with({name}) {{ {body} }}")
+                });
+            format!(
+                r#"verifying "id.c";
+resource slot(p: int32*) {{ field tag: int32; owns p[0..1]; }}
+int32 id(int32* p, int32* q, int32 x) {{
+    owns a: slot(p);
+    owns b: slot(q);
+    {claim}
+}} by {{
+    {body}
+    have x == x by close();
+    step();
+    close();
+}}"#
+            )
+        };
+        for split in [
+            "if x == 0 ensuring { fact x != 0; } then { finish(); step(); } else {}",
+            "if x == 0 {} else {}",
+        ] {
+            let source = script(split);
+            verify_c_sources(&source, &program)
+                .unwrap_or_else(|e| panic!("{source}\n{}", e.report()));
+            let selected = crate::surface::claim_labels::claim(&source, &program, claim);
+            let expanded = expand_c_claim_source_by_label(&source, &program, &selected)
+                .unwrap_or_else(|e| panic!("{source}\n{}", e.report()));
+            replay_expanded_claim(&source, &expanded, &program, &selected)
+                .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+        }
+        let different = script("if x == 0 { step(); } else {}");
+        let err = verify_c_sources(
+            &different,
+            &[(
+                "id.c",
+                "int id(int *p, int *q, int x) { int y = x; return y; }",
+            )],
+        )
+        .expect_err("split at different points");
+        assert!(
+            err.report().contains("end at different program points"),
+            "{}",
+            err.report()
+        );
+        for (split, message) in [
+            (
+                "if x == 0 { step(); } else { step(); }",
+                "no `if` arm reaches the continuation",
+            ),
+            (
+                "if x == 0 ensuring { fact x == 0; } then { finish(); step(); } else {}",
+                "did not establish fact `x == 0`",
+            ),
+        ] {
+            let source = script(split);
+            let err = verify_c_sources(&source, &program).expect_err("invalid join");
+            assert!(err.report().contains(message), "{source}\n{}", err.report());
+            eprintln!(
+                "failure {depth} {message} {:?}",
+                err.proof_source_tactic_path()
+            );
+        }
+    }
+}
+
+#[test]
+fn a_call_departure_inside_a_c_branch_replays_before_the_shared_suffix() {
+    let (source, program) =
+        mdtest_sources("mdtests/outcomes_keeps_the_live_continuation_in_a_branch.md");
+    let program = crate::source::source_refs(&program);
+    let selected = crate::surface::claim_labels::claim(&source, &program, "ensures result == 0;");
+    let expanded = expand_c_claim_source_by_label(&source, &program, &selected)
+        .unwrap_or_else(|e| panic!("{}", e.report()));
+    replay_expanded_claim(&source, &expanded, &program, &selected)
+        .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+}

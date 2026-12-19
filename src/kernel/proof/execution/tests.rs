@@ -2139,6 +2139,36 @@ fn nested_case_joins_share_inner_arm_histories() {
 }
 
 #[test]
+fn a_single_statement_try_resumes_only_its_normal_edge() {
+    let call = crate::kernel::program_call("helper", vec![]);
+    let tail = crate::kernel::program_return(crate::kernel::program_expression::int32_literal(0));
+    let handler =
+        crate::kernel::program_return(crate::kernel::program_expression::int32_literal(1));
+    let run = |body, normal| {
+        let region = crate::kernel::program_try_catch_int32(body, "caught", handler.clone());
+        let function = program_function(
+            ProgramType::Int32,
+            "resume",
+            Vec::new(),
+            crate::kernel::program_seq(region, tail.clone()),
+        );
+        let mut core =
+            ExecutionProofCore::at_entry(ExecutionState::new(), ExecutionFrontier::default());
+        let source = core
+            .try_evidence_source_after(&function, &call, normal)
+            .expect("enters try");
+        (source, core.evidence_try_stack.len())
+    };
+    assert_eq!(run(call.clone(), true), (Some(Arc::new(tail)), 0));
+    assert_eq!(run(call.clone(), false), (None, 1));
+    let rest = crate::kernel::program_call("more", vec![]);
+    assert_eq!(
+        run(crate::kernel::program_seq(call.clone(), rest.clone()), true),
+        (Some(Arc::new(rest)), 1)
+    );
+}
+
+#[test]
 fn case_joins_use_the_live_continuation_including_loop_and_try_context() {
     let tail = Arc::new(ProgramStatement::Return(
         crate::kernel::program_expression::int32_literal(0),

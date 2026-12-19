@@ -1586,14 +1586,76 @@ impl<'a> Proof<'a> {
         live_then: bool,
         ensuring: Option<&[ProofAssertion]>,
     ) -> Result<Self, ClickError> {
-        let [left, right] =
-            self.partition_steps_since(&record.marker, record.split, record.arm_branches)?;
         let live = self.focus_execution_if_arm(record, live_then)?;
         let finished = self.focus_execution_if_arm(record, !live_then)?;
+        let joined = live.rejoin_survivor(
+            &record.marker,
+            record.split,
+            record.arm_branches,
+            &record.parent_execution,
+            &finished,
+            None,
+            |[left, right]| {
+                record
+                    .case_condition
+                    .step(ensuring.map(<[_]>::to_vec), left, right)
+            },
+        )?;
+        if let Some(assertions) = ensuring {
+            joined.check_sole_arm_interface(assertions)
+        } else {
+            Ok(joined)
+        }
+    }
+
+    /// A call inside a bounded arm must return its survivor to that arm's
+    /// join. Keep the completed edge and its private tactics on the proof,
+    /// just as for a proof-level conditional.
+    pub(in crate::surface::proof) fn resume_call_after_departure(
+        &self,
+        record: &ExecutionSplit<'a>,
+        live_returned: bool,
+        ensuring: Option<&[ProofAssertion]>,
+    ) -> Result<Self, ClickError> {
+        let ([Some(returned), Some(threw)], Some(call)) =
+            (record.arm_branches, &record.call_outcomes)
+        else {
+            return Err(self.step_error("a call departure requires both checked call edges"));
+        };
+        let finished = self.focus_split_arm(record, !live_returned)?;
+        self.rejoin_survivor(
+            &record.marker,
+            record.split,
+            [returned, threw],
+            &record.parent_execution,
+            &finished,
+            Some(!live_returned),
+            |[returned, threw]| ProofStep::CallOutcomes {
+                ensuring: ensuring.map(<[_]>::to_vec),
+                payload_bindings: call.payload_bindings.clone(),
+                returned_proof: Box::new(returned),
+                threw_proof: Box::new(threw),
+            },
+        )
+    }
+
+    /// Return the live proof to its parent identity now. Each newly finished
+    /// path is attached to its own source arm for final checking and expansion.
+    fn rejoin_survivor(
+        &self,
+        marker: &ProofCheckpoint<'a>,
+        split: SplitId,
+        children: [BranchId; 2],
+        parent: &ExecutionProofState,
+        finished: &Self,
+        call_edge: Option<bool>,
+        make_step: impl FnOnce([ProofCertificate; 2]) -> ProofStep,
+    ) -> Result<Self, ClickError> {
+        let [left, right] = self.partition_steps_since(marker, split, children)?;
         let terminal = finished
             .execution()
             .ok_or_else(|| self.step_error("lost finishing execution"))?;
-        let mut execution = live
+        let mut execution = self
             .execution()
             .cloned()
             .ok_or_else(|| self.step_error("lost continuing execution"))?;
@@ -1604,11 +1666,7 @@ impl<'a> Proof<'a> {
         let mut departures = Vec::new();
         for index in 0..paths.path_count() {
             if let Some(id) = terminal.departure_id(index)
-                && record
-                    .parent_execution
-                    .presentation
-                    .departures
-                    .contains_key(&id)
+                && parent.presentation.departures.contains_key(&id)
             {
                 continue;
             }
@@ -1620,6 +1678,9 @@ impl<'a> Proof<'a> {
                 id
             };
             let mut outcome = terminal.evidence_for_outcome(index);
+            if let Some(returned) = call_edge {
+                outcome.call_routes.insert(0, returned);
+            }
             let facts = terminal
                 .core
                 .pending_loop_return_pure_facts(index)
@@ -1640,7 +1701,7 @@ impl<'a> Proof<'a> {
             execution
                 .core
                 .retain_completed_path(
-                    &record.parent_execution.core,
+                    &parent.core,
                     &terminal.core,
                     index,
                     facts,
@@ -1654,46 +1715,26 @@ impl<'a> Proof<'a> {
                 .departures
                 .insert(id, Arc::new(outcome));
         }
-        let parent = record.marker.node.focused_branch;
-        let state = live
-            .state
-            .publish_reserved_checked_frontier_join(
-                record.split,
-                record.arm_branches,
-                parent,
-                live.facts().clone(),
+        let mut certificates = [
+            ProofCertificate::from_steps(left)?,
+            ProofCertificate::from_steps(right)?,
+        ];
+        let departed = usize::from(finished.focused_branch_id() == children[1]);
+        certificates[departed].departures = Some(Arc::new(departures));
+        let joined = self.resume_parent_after_sibling_join_from_marker(
+            marker,
+            split,
+            children,
+            CheckedExecutionJoinParts {
                 execution,
-                Vec::new(),
-                Vec::new(),
-            )
-            .map_err(|_| self.step_error("cannot resume continuing arm"))?;
-        let mut left = ProofCertificate::from_steps(left)?;
-        let mut right = ProofCertificate::from_steps(right)?;
-        let departed = if live_then { &mut right } else { &mut left };
-        departed.departures = Some(Arc::new(departures));
-        let step = record
-            .case_condition
-            .step(ensuring.map(<[_]>::to_vec), left, right);
-        let node = ProofNode::step_child(
-            record
-                .marker
-                .node
-                .parent
-                .as_ref()
-                .expect("a split has a parent"),
-            parent,
-            Arc::new(step),
-        );
-        let joined = Self {
-            state,
-            node,
-            ..live
-        };
-        if let Some(assertions) = ensuring {
-            joined.check_sole_arm_interface(assertions)
-        } else {
-            Ok(joined)
-        }
+                facts: self.facts().clone(),
+                common_added_facts: Vec::new(),
+                step: make_step(certificates),
+                trace_arm_paths: None,
+            },
+        )?;
+        joined.note_trace_join_continuation_arm(Some(1 - departed));
+        Ok(joined)
     }
 
     /// The sibling has its own checked iteration leaf. Return the sole
