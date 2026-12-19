@@ -1348,6 +1348,10 @@ struct ExecutionBranchDecisions {
     /// Binary splits use 0 for then and 1 for else. Matches use written order.
     return_sites: PersistentSequence<(usize, usize)>,
     checked_joins: PersistentMap<usize, SurfacePathSelector>,
+    /// A split after finish still has one continuation. Its arm check has
+    /// to wait for the private contract state reached at the written site.
+    rejoined_sites: PersistentMap<usize, ()>,
+    private_coverage: Option<Arc<crate::surface::proof::claim_proofs::ReturnCoverage>>,
     opened_scopes: PersistentMap<usize, ReturnScopeEvidence>,
     sequence_steps: PersistentMap<usize, Arc<ReturnStepEvidence>>,
     sequence_locals: Option<Arc<ProofLocals>>,

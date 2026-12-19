@@ -926,7 +926,8 @@ pub(in crate::surface::proof) enum PartitionStep {
 
 /// Only an intervening fork needs the preceding fork's survivors joined
 /// here. The final fork supplies its leaves directly to its enclosing arm.
-/// A routed fork takes the cursor, including the rest of a finishing arm.
+/// A private arm loses its parent continuation at finish, but retains
+/// ownership of its own sequence. Join any nested fork before leaving it.
 pub(in crate::surface::proof) fn interpret_partition_sequence<'a, T, C: Clone, D, E>(
     cursor: SequenceStack<'a, T, C, ()>,
     domain: &mut D,
@@ -952,7 +953,10 @@ pub(in crate::surface::proof) fn interpret_partition_sequence<'a, T, C: Clone, D
             let (step, scope) = match event {
                 SequenceEvent::Step(step, scope) => (step, scope),
                 SequenceEvent::End((), true) => {
-                    return Ok(ArmResult::continuing(Some(cursor), last).finish());
+                    if let Some(previous) = last {
+                        join(domain, previous)?;
+                    }
+                    return Ok(ArmResult::continuing(Some(cursor), None).finish());
                 }
                 SequenceEvent::End((), false) => {
                     return Ok(ArmResult::continuing(Some(cursor), last));
@@ -980,22 +984,18 @@ pub(in crate::surface::proof) fn interpret_partition_sequence<'a, T, C: Clone, D
                     if let Some(previous) = last {
                         join(domain, previous)?;
                     }
-                    let private = cursor
-                        .arm
-                        .is_some_and(|i| cursor.frames[i].flow == Flow::Finishing);
-                    let count = if needs_prefix || private {
+                    let count = if needs_prefix {
                         prefix.len()
                     } else {
                         through_binding
                     };
                     through_binding = 0;
-                    let (resume, transfer) = if shared && !private {
+                    let (resume, transfer) = if shared {
                         (Some(cursor), None)
                     } else {
                         (None, Some(cursor))
                     };
                     let checked = fork(domain, step, scope, prefix.drain(..count), transfer)?;
-                    let checked = if private { checked.finish() } else { checked };
                     return checked.map(Some).try_map_state(|()| Ok(resume));
                 }
             }
@@ -1870,7 +1870,7 @@ mod tests {
     }
 
     #[test]
-    fn partition_finish_transfers_only_the_private_suffix() {
+    fn partition_finish_keeps_its_private_suffix_outside_the_fork() {
         let mut stack = SequenceStack::<_, _, _>::new([4].iter(), (), |_| false, None);
         stack.enter(&[0, 1, 2, 3], (), Some(()), None);
         let result = interpret_partition_sequence(
@@ -1885,21 +1885,22 @@ mod tests {
                         shared: true,
                         needs_prefix: false,
                     },
-                    _ => panic!("suffix visited twice"),
+                    3 => PartitionStep::Skip,
+                    _ => panic!("parent suffix visited"),
                 })
             },
-            |_, _| panic!("unexpected join"),
+            |_, previous| {
+                assert_eq!(previous, 2);
+                Ok(())
+            },
             |_, &step, (), prefix, parent| {
-                assert_eq!(prefix.collect::<Vec<_>>(), [((), &1)]);
-                let mut private = parent.unwrap();
-                assert!(matches!(private.next(), Some(SequenceEvent::Step(3, ()))));
-                assert!(matches!(private.next(), Some(SequenceEvent::End((), true))));
-                assert!(private.next().is_none());
+                assert_eq!(prefix.len(), 0);
+                assert!(parent.is_none());
                 Ok(ArmResult::continuing((), step))
             },
         )
         .unwrap();
-        assert_eq!(result.evidence, Some(2));
+        assert_eq!(result.evidence, None);
         assert!(result.continuation.is_none() && result.departures.finished);
     }
 

@@ -956,3 +956,43 @@ fn a_private_throw_inside_a_c_arm_does_not_replay_the_outer_suffix() {
         .count();
     assert_eq!(visits, 1);
 }
+/// A private suffix still owns the joins nested inside it. Leaving the
+/// outer interface must not turn the remaining steps into per-leaf scripts.
+#[test]
+fn a_split_after_finish_checks_its_private_continuation_once() {
+    use crate::surface::{
+        ContractProofClaim, expand_c_claim_source, verify_c_sources, without_implicit_solve,
+    };
+    let sources = [("id.c", "int id(int x, int y) { return x; }")];
+    for splits in [1, 3] {
+        let nested = (0..splits)
+            .map(|i| format!("if y == {i} {{}} else {{}} "))
+            .collect::<String>();
+        let source = format!(
+            r#"verifying "id.c";
+            int32 id(int32 x, int32 y) {{
+                ensures result == x;
+            }} by {{
+                step();
+                if x == 0 {{
+                    finish();
+                    {nested}
+                    have x == 0 by close();
+                    close();
+                }} else {{}}
+                close();
+            }}"#
+        );
+        let (result, events) =
+            crate::instrumentation::collect(|| verify_c_sources(&source, &sources));
+        result.unwrap_or_else(|error| panic!("{}", error.report()));
+        let visits = events.iter().filter(|event| {
+            matches!(event, VerificationEvent::TacticFinished { tactic, .. } if tactic.tactic_name == "have")
+        }).count();
+        assert_eq!(visits, 1, "{source}");
+        let expanded = expand_c_claim_source(&source, &sources, "id", ContractProofClaim::Grouped)
+            .unwrap_or_else(|error| panic!("{error:?}"));
+        without_implicit_solve(|| verify_c_sources(&expanded, &sources))
+            .unwrap_or_else(|error| panic!("{}\n{expanded}", error.report()));
+    }
+}

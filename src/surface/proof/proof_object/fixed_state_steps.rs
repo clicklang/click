@@ -456,6 +456,12 @@ impl OutcomeBlock<'_, '_> {
             self.facts.truncate(self.partitioner.base);
             self.facts.extend(leaf.facts);
         }
+        if matches!(fork, OutcomeEvidenceFork::Rejoin { .. }) {
+            self.evidence
+                .branch_decisions
+                .rejoined_sites
+                .insert(split.site, ());
+        }
         if !matches!(fork, OutcomeEvidenceFork::Keep) {
             self.sequence.push(fork);
         }
@@ -3023,6 +3029,15 @@ impl<'a> Proof<'a> {
             .checked_joins
             .get(&site)
             .cloned()
+    }
+
+    pub(in crate::surface::proof) fn private_join_coverage(
+        &self,
+        site: usize,
+    ) -> Option<&crate::surface::proof::claim_proofs::ReturnCoverage> {
+        let decisions = &self.focused_outcome_data()?.branch_decisions;
+        decisions.rejoined_sites.get(&site)?;
+        decisions.private_coverage.as_deref()
     }
 
     pub(in crate::surface::proof) fn resumes_return_join(&self) -> bool {

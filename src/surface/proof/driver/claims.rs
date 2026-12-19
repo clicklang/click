@@ -1253,12 +1253,30 @@ impl<'a, 'p>
             surface_tactics.push(ProofTactic::Finish);
             return Ok(Selection::Finish);
         }
-        if matches!(
+        let joined = if matches!(
             deferred.tactic,
             PostExecutionTactic::Match { .. } | PostExecutionTactic::If { .. }
-        ) && let Some(selector) =
-            required_outcome(proof)?.checked_return_join(deferred.source_index)
-        {
+        ) {
+            let root = required_outcome(proof)?;
+            if let Some(selector) = root.checked_return_join(deferred.source_index) {
+                Some(selector)
+            } else if let Some(coverage) = root.private_join_coverage(deferred.source_index) {
+                let (end, selector) = check_joined_return(
+                    &root.at_source_tactic(deferred.source_index),
+                    deferred,
+                    &coverage.nested[&deferred.source_index],
+                    coverage,
+                    &mut BTreeMap::new(),
+                )?;
+                *proof = Some(end);
+                Some(selector)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let Some(selector) = joined {
             // A private sibling may also have visited a nested split.
             // Its continuation was reached by these checked arms.
             if let SurfacePathSelector::Joined(routes) = &selector {

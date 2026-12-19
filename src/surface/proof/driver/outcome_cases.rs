@@ -616,8 +616,10 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     &mut prefixes,
                 )
                 .map_err(OutcomeSplitFailure::Obligation)?;
+                let nested = (!coverage.nested.is_empty()).then(|| Arc::new(coverage));
                 for i in first_output..write {
                     let evidence = &mut outcome_evidence[i];
+                    evidence.branch_decisions.private_coverage = nested.clone();
                     let Some(prefix) = evidence
                         .branch_decisions
                         .return_sites
