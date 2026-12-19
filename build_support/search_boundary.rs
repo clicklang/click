@@ -210,9 +210,7 @@ impl Boundary<'_> {
                 || proof_search_boundary::TARGETS
                     .lines()
                     .any(|target| target == name)
-                || proof_search_boundary::DRIVER_METHODS
-                    .lines()
-                    .any(|method| method == name))
+                || proof_search_boundary::is_driver_method(name))
         {
             self.errors.push(format!(
                 "{}: {} must report obligations, not schedule proofs or search ({name})",

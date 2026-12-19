@@ -2,8 +2,8 @@ use super::*;
 use crate::surface::proof::driver::OutcomeSplitFailure;
 use crate::surface::proof::driver::branching::{
     ArmResult, CheckedSplit, Departures, EnclosingArm, ExecutionContinuation, ExecutionExit,
-    ExecutionStep, LiveArm, LiveFrame, LiveStep, PairRoute, Partition, RestorationStack, Survivors,
-    checked_pair_route, interpret_execution_pair, interpret_execution_sequence,
+    ExecutionStep, LiveArm, LiveFrame, LiveState, LiveStep, PairRoute, Partition, RestorationStack,
+    Survivors, checked_pair_route, interpret_execution_pair, interpret_execution_sequence,
     interpret_iteration_sequence, interpret_partition, interpret_return_schedule,
     interpret_siblings, leave_bounded_arm, region_nodes,
 };
@@ -1651,14 +1651,14 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                 }
             }
             InternalProofNode::Linear { tactics, .. } => {
-                cursor.interpret_steps(last_tactic, proof, tactics, |proof| proof, |mut last_tactic, mut proof, indexed, event| {
+                cursor.interpret_steps(last_tactic, proof, tactics, |mut last_tactic, mut proof, indexed, event| {
                     let owner = match event {
                         LiveStep::Finish(owner, ()) => {
                             proof = leave_bounded_arm(proof.at_source_tactic(indexed.source_index), owner)?;
                             tree.finish(&proof)?;
                             return Ok(ArmResult::continuing(last_tactic, proof));
                         }
-                        LiveStep::Run(owner) => *owner,
+                        LiveStep::Run(owner) => owner,
                     };
                     // A refuted path owes no invariant or measure and contributes
                     // no back edge or exit. Retain its terminal step for replay.
@@ -2663,118 +2663,102 @@ fn advance_execution_run<'a>(
     cursor: &mut LiveArm<EnclosingArm<'_, 'a>, FinishEvidence>,
     function: Option<&crate::surface::ClaimId>,
 ) -> Driven<LiveBody<'a>> {
-    let checked = cursor.interpret_steps(
-        (),
-        body,
-        tactics,
-        LiveBody::proof,
-        |(), body, indexed, event| {
-            let owner = match event {
-                LiveStep::Finish(owner, evidence) => {
-                    let mut proof = leave_bounded_arm(
-                        body.proof().at_source_tactic(indexed.source_index),
-                        owner,
-                    )?;
-                    if matches!(evidence, FinishEvidence::Written) {
-                        proof = proof.retain_proposition_arm_finish();
-                    }
-                    return Ok(ArmResult::continuing((), body.replace(proof)));
+    let checked = cursor.interpret_steps((), body, tactics, |(), body, indexed, event| {
+        let owner = match event {
+            LiveStep::Finish(owner, evidence) => {
+                let mut proof =
+                    leave_bounded_arm(body.proof().at_source_tactic(indexed.source_index), owner)?;
+                if matches!(evidence, FinishEvidence::Written) {
+                    proof = proof.retain_proposition_arm_finish();
                 }
-                LiveStep::Run(owner) => owner,
+                return Ok(ArmResult::continuing((), body.replace(proof)));
+            }
+            LiveStep::Run(owner) => owner,
+        };
+        if let Some(closed) = close_refuted_execution_path(
+            body.proof(),
+            indexed,
+            expansion_capture.as_deref_mut(),
+            proof_site,
+            owning_source_index,
+        )? {
+            let closed = match body {
+                LiveBody::Open(scope) => LiveBody::Open(scope.join_nested_result(closed)?),
+                LiveBody::Plain(_) => LiveBody::Plain(closed),
             };
-            let body = if matches!(indexed.tactic, ProofTactic::Step) {
-                let next = EnclosingArm::enter_parent(owner, body.proof().clone())?;
-                body.replace(next)
-            } else {
-                body
-            };
-            let owner = *owner;
-            if let Some(closed) = close_refuted_execution_path(
-                body.proof(),
+            return Ok(ArmResult::continuing((), closed).refute());
+        }
+        if let LiveBody::Open(scope) = body {
+            let checked = advance_open_step(
+                scope,
                 indexed,
                 expansion_capture.as_deref_mut(),
                 proof_site,
                 owning_source_index,
-            )? {
-                let closed = match body {
-                    LiveBody::Open(scope) => LiveBody::Open(scope.join_nested_result(closed)?),
-                    LiveBody::Plain(_) => LiveBody::Plain(closed),
-                };
-                return Ok(ArmResult::continuing((), closed).refute());
-            }
-            if let LiveBody::Open(scope) = body {
-                let checked = advance_open_step(
-                    scope,
-                    indexed,
-                    expansion_capture.as_deref_mut(),
-                    proof_site,
-                    owning_source_index,
-                )?
-                .map_err(DriverStop::Declined)?;
-                return Ok(ArmResult::continuing((), LiveBody::Open(checked)));
-            }
-            let mut proof = body.proof().clone();
-            check_verification_deadline()?;
-            proof = if function.is_some() {
-                proof.start_source_tactic(indexed.source_index)?
-            } else {
-                proof.at_source_tactic(indexed.source_index)
+            )?
+            .map_err(DriverStop::Declined)?;
+            return Ok(ArmResult::continuing((), LiveBody::Open(checked)));
+        }
+        let mut proof = body.proof().clone();
+        check_verification_deadline()?;
+        proof = if function.is_some() {
+            proof.start_source_tactic(indexed.source_index)?
+        } else {
+            proof.at_source_tactic(indexed.source_index)
+        };
+        let label = function
+            .unwrap_or_else(|| body.proof().claim_label())
+            .as_str();
+        // An implicit closer first executes any remaining C.
+        if matches!(indexed.tactic, ProofTactic::ImplicitSolve) && !proof.is_at_function_exit() {
+            refuse_implicit_tail_when_disabled(&proof)?;
+            let execute = IndexedTactic {
+                index: indexed.index,
+                source_index: indexed.source_index,
+                tactic: ProofTactic::SmartExecute,
             };
-            let label = function
-                .unwrap_or_else(|| body.proof().claim_label())
-                .as_str();
-            // An implicit closer first executes any remaining C.
-            if matches!(indexed.tactic, ProofTactic::ImplicitSolve) && !proof.is_at_function_exit()
-            {
-                refuse_implicit_tail_when_disabled(&proof)?;
-                let execute = IndexedTactic {
-                    index: indexed.index,
-                    source_index: indexed.source_index,
-                    tactic: ProofTactic::SmartExecute,
-                };
-                proof = apply_frontier_source_tactic(
-                    proof,
-                    &execute,
-                    expansion_capture.as_deref_mut(),
-                    proof_site,
-                    owning_source_index,
-                    Some(label),
-                )?
-                .map_err(DriverStop::Declined)?;
-            }
-            let next = if proof.is_at_function_exit() {
-                defer_post_exit_outcome_tactic(proof, indexed, expansion_capture.as_deref_mut())?
-                    .map_err(DriverStop::Declined)?
-            } else if !SourceContext::ExecutionFrontier.admits(&indexed.tactic) {
-                if let Some(reason) = pre_exit_outcome_tactic_error(&proof, &indexed.tactic) {
-                    return Err(proof
-                        .step_error(reason)
-                        .with_failed_tactic(tactic_name(&indexed.tactic))
-                        .into());
-                }
-                return Err(DriverStop::Declined(Decline::Shape));
-            } else if let (Some(owner), ProofTactic::Loop(clause)) = (owner, &indexed.tactic) {
-                proof.apply_frontier_local_loop_in_branch(
-                    expansion_capture.as_deref_mut(),
-                    clause,
-                    indexed.index,
-                    indexed.source_index,
-                    owner.record,
-                )?
-            } else {
-                apply_frontier_source_tactic(
-                    proof,
-                    indexed,
-                    expansion_capture.as_deref_mut(),
-                    proof_site,
-                    owning_source_index,
-                    Some(label),
-                )?
+            proof = apply_frontier_source_tactic(
+                proof,
+                &execute,
+                expansion_capture.as_deref_mut(),
+                proof_site,
+                owning_source_index,
+                Some(label),
+            )?
+            .map_err(DriverStop::Declined)?;
+        }
+        let next = if proof.is_at_function_exit() {
+            defer_post_exit_outcome_tactic(proof, indexed, expansion_capture.as_deref_mut())?
                 .map_err(DriverStop::Declined)?
-            };
-            Ok(ArmResult::continuing((), LiveBody::Plain(next)))
-        },
-    );
+        } else if !SourceContext::ExecutionFrontier.admits(&indexed.tactic) {
+            if let Some(reason) = pre_exit_outcome_tactic_error(&proof, &indexed.tactic) {
+                return Err(proof
+                    .step_error(reason)
+                    .with_failed_tactic(tactic_name(&indexed.tactic))
+                    .into());
+            }
+            return Err(DriverStop::Declined(Decline::Shape));
+        } else if let (Some(owner), ProofTactic::Loop(clause)) = (owner, &indexed.tactic) {
+            proof.apply_frontier_local_loop_in_branch(
+                expansion_capture.as_deref_mut(),
+                clause,
+                indexed.index,
+                indexed.source_index,
+                owner.record,
+            )?
+        } else {
+            apply_frontier_source_tactic(
+                proof,
+                indexed,
+                expansion_capture.as_deref_mut(),
+                proof_site,
+                owning_source_index,
+                Some(label),
+            )?
+            .map_err(DriverStop::Declined)?
+        };
+        Ok(ArmResult::continuing((), LiveBody::Plain(next)))
+    });
     driven_result(checked.map(|result| result.evidence))
 }
 
@@ -2795,33 +2779,27 @@ fn advance_refuting_bridge<'a>(
             presentation.refuting_exit_match_arm = true;
         })?;
     }
-    let mut cursor = LiveArm::function(None::<()>, Some(()));
-    let checked = cursor.interpret_steps(
-        (),
-        proof,
-        tactics,
-        |proof| proof,
-        |(), proof, indexed, event| {
-            let proof = proof.at_source_tactic(indexed.source_index);
-            let proof = match event {
-                // A constructor refutation has no C return to attach.
-                LiveStep::Finish(..) => proof.retain_proposition_arm_finish(),
-                LiveStep::Run(_) => {
-                    let claim_label = proof.claim_label().as_str().to_string();
-                    apply_frontier_source_tactic(
-                        proof,
-                        indexed,
-                        expansion_capture.as_deref_mut(),
-                        proof_site,
-                        owning_source_index,
-                        Some(&claim_label),
-                    )?
-                    .map_err(DriverStop::Declined)?
-                }
-            };
-            Ok(ArmResult::continuing((), proof))
-        },
-    );
+    let mut cursor = LiveArm::function(None, Some(()));
+    let checked = cursor.interpret_steps((), proof, tactics, |(), proof, indexed, event| {
+        let proof = proof.at_source_tactic(indexed.source_index);
+        let proof = match event {
+            // A constructor refutation has no C return to attach.
+            LiveStep::Finish(..) => proof.retain_proposition_arm_finish(),
+            LiveStep::Run(_) => {
+                let claim_label = proof.claim_label().as_str().to_string();
+                apply_frontier_source_tactic(
+                    proof,
+                    indexed,
+                    expansion_capture.as_deref_mut(),
+                    proof_site,
+                    owning_source_index,
+                    Some(&claim_label),
+                )?
+                .map_err(DriverStop::Declined)?
+            }
+        };
+        Ok(ArmResult::continuing((), proof))
+    });
     driven_result(checked.map(|result| result.evidence))
 }
 
@@ -3374,18 +3352,11 @@ fn publish_live_split<'a>(
     })
 }
 
-impl<'a> LiveBody<'a> {
+impl<'a> LiveState<'a> for LiveBody<'a> {
     fn proof(&self) -> &Proof<'a> {
         match self {
             Self::Plain(proof) => proof,
             Self::Open(scope) => scope.body(),
-        }
-    }
-
-    fn scope(&self) -> Option<&ProofScope<'a>> {
-        match self {
-            Self::Plain(_) => None,
-            Self::Open(scope) => Some(scope),
         }
     }
 
@@ -3395,6 +3366,15 @@ impl<'a> LiveBody<'a> {
             Self::Open(scope) => scope.set_execution_body(proof),
         }
         self
+    }
+}
+
+impl<'a> LiveBody<'a> {
+    fn scope(&self) -> Option<&ProofScope<'a>> {
+        match self {
+            Self::Plain(_) => None,
+            Self::Open(scope) => Some(scope),
+        }
     }
 
     fn complete(self) -> Result<Proof<'a>, ClickError> {

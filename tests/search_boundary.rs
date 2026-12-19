@@ -1279,13 +1279,17 @@ fn resource_scope_completion_cannot_schedule_proofs_or_search() {
 #[test]
 fn branch_primitives_cannot_interpret_scripts_or_schedule_search() {
     for method in [
+        "apply_execution_steps_within",
         "apply_execution_if_within",
         "apply_execution_branch_within",
         "apply_focused_expanded_execution_arm",
         "apply_expanded_execution_if",
     ] {
-        let file = syn::parse_file(&format!("impl Proof {{ fn {method}(&self) {{}} }}")).unwrap();
-        assert!(proof_search_boundary::check("src/new_operation.rs", &file).is_err());
+        for owner in ["Proof", "ProofDriver"] {
+            let file =
+                syn::parse_file(&format!("impl {owner} {{ fn {method}(&self) {{}} }}")).unwrap();
+            assert!(proof_search_boundary::check("src/new_operation.rs", &file).is_err());
+        }
     }
     for (path, source) in [
         (

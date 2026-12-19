@@ -5212,10 +5212,9 @@ theorem bounded(flag: Bool, a: Integer, b: Integer) {
     assert!(verify_c_sources(&missing, &[]).is_err());
 }
 
-/// A proof split after `step_until(function.exit)` reaches its arm from both
-/// arms of the C `if`, with different closers on each. Claim expansion places
-/// the proof cases inside each C arm instead of refusing for want of a
-/// proof-level condition between those outcomes.
+/// Only the fallthrough from the C branch reaches the proof cases.
+/// Expansion must leave that proof after the split, exactly once. The
+/// returning arm has a different closer and keeps its own certificate.
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_09")]
 fn proof_cases_after_c_branch_expand_and_reverify() {
@@ -5225,10 +5224,12 @@ fn proof_cases_after_c_branch_expand_and_reverify() {
         verify_c_sources(&click_source, &c_sources).expect("the smart proof verifies");
     let expanded = expand_checked_grouped_claim(&click_source, &verified_for_expansion, "use_pick")
         .unwrap_or_else(|error| panic!("the caller proof should expand: {}", error.message()));
-    assert!(
-        expanded.contains(" if at(region(3).entry, copied)"),
-        "{expanded}"
-    );
+    let (_, continuation) = expanded
+        .split_once("\n    branch {")
+        .and_then(|(_, arms)| arms.split_once("\n    }\n"))
+        .unwrap_or_else(|| panic!("expected a branch with a shared continuation\n{expanded}"));
+    assert_eq!(expanded.matches("cases {").count(), 1, "{expanded}");
+    assert!(continuation.contains("cases {"), "{expanded}");
     assert!(
         expanded.contains("result == 18 => {") && expanded.contains("result == -1 => {"),
         "{expanded}"
@@ -5236,7 +5237,7 @@ fn proof_cases_after_c_branch_expand_and_reverify() {
     let caller = &expanded[expanded.find("int use_pick").expect("caller proof")..];
     assert!(!caller.contains("execute()"), "{expanded}");
     assert!(!caller.contains("solve()"), "{expanded}");
-    if let Err(error) = verify_c_sources(&expanded, &c_sources) {
+    if let Err(error) = without_implicit_solve(|| verify_c_sources(&expanded, &c_sources)) {
         panic!(
             "the expanded caller proof should re-verify: {}\n{expanded}",
             error.message()
@@ -7699,8 +7700,9 @@ fn whole_claim_expansion_closes_a_claim_opened_after_execution() {
 
 /// A C `if` with one reachable arm is expanded as a branch whose other arm is
 /// empty, and the proof continues after it. Entering the continuation there
-/// must record its first statement's entry as a step onto it would, because
-/// the expanded branch that follows names that point in its condition.
+/// must record its first statement's entry as a step onto it would.
+/// Refer to the entry explicitly so the test covers that binding even
+/// when the next C split is rendered directly as `branch`.
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_19")]
 fn whole_claim_expansion_continues_after_a_branch_with_one_reachable_arm() {
@@ -7729,6 +7731,7 @@ int32 early(int32 x) {
         }
         false => {}
     }
+    have at(region(3).entry, x) == x by { close(); }
     branch {
         true => {
             step();
@@ -7750,11 +7753,10 @@ int32 early(int32 x) {
         "ensures result == 0 or result == 1;",
     )
     .unwrap_or_else(|error| panic!("{}", error.message()));
-    assert!(
-        expanded.contains("if at(region(3).entry, x) == at(region(3).entry, 1) {"),
-        "{expanded}"
-    );
-    verify_c_sources(&expanded, &sources)
+    let entry = "have at(region(3).entry, x) == x";
+    assert_eq!(expanded.matches(entry).count(), 1, "{expanded}");
+    assert!(expanded.contains(&format!("\n    {entry}")), "{expanded}");
+    without_implicit_solve(|| verify_c_sources(&expanded, &sources))
         .unwrap_or_else(|error| panic!("{}\n{expanded}", error.message()));
 }
 

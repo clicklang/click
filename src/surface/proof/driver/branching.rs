@@ -119,7 +119,7 @@ impl<'r, 'a> EnclosingArm<'r, 'a> {
 
     /// An expanded terminal path may advance C through the enclosing
     /// records. Each crossing consumes a boundary of this path only.
-    pub(in crate::surface::proof) fn enter_parent(
+    fn enter_parent(
         owner: &mut Option<Self>,
         mut proof: Proof<'a>,
     ) -> Result<Proof<'a>, ClickError> {
@@ -189,38 +189,74 @@ pub(in crate::surface::proof) struct LiveArm<O, E> {
     flow: Flow,
 }
 
-pub(in crate::surface::proof) enum LiveStep<'o, O, E> {
-    Run(&'o mut Option<O>),
+pub(in crate::surface::proof) enum LiveStep<O, E> {
+    Run(Option<O>),
     Finish(Option<O>, E),
 }
 
-impl<O: Copy, E> LiveArm<O, E> {
+/// Give a lexical resource body and an ordinary proof the same C cursor.
+/// A body is replaced only when a private step crosses a checked boundary.
+pub(in crate::surface::proof) trait LiveState<'a>: Sized {
+    fn proof(&self) -> &Proof<'a>;
+    fn replace(self, proof: Proof<'a>) -> Self;
+}
+
+impl<'a> LiveState<'a> for Proof<'a> {
+    fn proof(&self) -> &Self {
+        self
+    }
+
+    fn replace(self, proof: Self) -> Self {
+        proof
+    }
+}
+
+impl<'r, 'a, E> LiveArm<EnclosingArm<'r, 'a>, E> {
     /// A written transfer consumes this arm's owner at this site. Neither
     /// the C checker nor an iteration leaf can inspect the remaining run.
-    pub(in crate::surface::proof) fn interpret_steps<'a, S, P, X: From<ClickError>>(
+    pub(in crate::surface::proof) fn interpret_steps<S, P: LiveState<'a>, X: From<ClickError>>(
         &mut self,
         state: S,
         proof: P,
         steps: &[IndexedTactic],
-        view: impl Fn(&P) -> &Proof<'a>,
-        mut check: impl FnMut(S, P, &IndexedTactic, LiveStep<'_, O, E>) -> Result<ArmResult<S, P>, X>,
+        mut check: impl FnMut(
+            S,
+            P,
+            &IndexedTactic,
+            LiveStep<EnclosingArm<'r, 'a>, E>,
+        ) -> Result<ArmResult<S, P>, X>,
     ) -> Result<ArmResult<S, P>, X> {
         let mut steps = steps.iter();
         let checked = try_interpret_sequence(
             state,
             proof,
             |_| steps.next(),
-            |state, proof, step| {
+            |state, mut proof, step| {
                 let event = if matches!(step.tactic, ProofTactic::Finish) {
                     let (owner, evidence) = self.finish().ok_or_else(|| {
-                        view(&proof)
+                        proof
+                            .proof()
                             .at_source_tactic(step.source_index)
                             .step_error("`finish()` requires a split arm")
                             .with_failed_tactic("finish")
                     })?;
                     LiveStep::Finish(owner, evidence)
                 } else {
-                    LiveStep::Run(&mut self.owner)
+                    if matches!(step.tactic, ProofTactic::Step)
+                        && matches!(
+                            self.owner,
+                            Some(EnclosingArm {
+                                boundary: ExecutionBoundary::Private(_),
+                                ..
+                            })
+                        )
+                        && proof.proof().is_at_region_boundary()
+                    {
+                        let next =
+                            EnclosingArm::enter_parent(&mut self.owner, proof.proof().clone())?;
+                        proof = proof.replace(next);
+                    }
+                    LiveStep::Run(self.owner)
                 };
                 check(state, proof, step, event)
             },
@@ -231,12 +267,14 @@ impl<O: Copy, E> LiveArm<O, E> {
         {
             for step in steps {
                 ExecutionContinuation::Finished(ExecutionExit::LoopGuard)
-                    .check_indexed(view(&checked.evidence), step)?;
+                    .check_indexed(checked.evidence.proof(), step)?;
             }
         }
         Ok(checked)
     }
+}
 
+impl<O: Copy, E> LiveArm<O, E> {
     pub(in crate::surface::proof) fn function(owner: Option<O>, evidence: Option<E>) -> Self {
         Self::new(EnclosingGoal::Function, owner, evidence)
     }
