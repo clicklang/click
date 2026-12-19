@@ -17049,6 +17049,35 @@ fn open_scope_retains_a_decided_execution_branch_and_its_continuation() {
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_58")]
+fn nested_early_returns_retain_only_the_boundaries_they_cross() {
+    let click = r#"verifying "f.c";
+        int32 f(int32 x, int32 y) {
+            ensures result >= 1;
+        }"#;
+    for (body, private) in [
+        ("if (x) { if (y) return 1; return 2; } return 3;", false),
+        ("if (x) { if (y) return 1; } return 3;", true),
+    ] {
+        let c = format!("int32 f(int32 x, int32 y) {{ {body} }}");
+        let sources = [("f.c", c.as_str())];
+        let expanded = expand_function_proof_source(click, &sources, "f").unwrap();
+        // Only the second inner false path needs the outer successor.
+        // In the first proof return 3 belongs after the outer branch.
+        assert_eq!(
+            expanded.matches("finish();").count(),
+            if private { 2 } else { 0 },
+            "{body}\n{expanded}"
+        );
+        without_implicit_solve_for_claim(
+            &crate::surface::claim_labels::claim(&expanded, &sources, "ensures result >= 1 by {"),
+            || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
+        )
+        .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+    }
+}
+
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_58")]
 fn automatic_terminal_branch_retains_its_checked_proof_outcomes() {
     let c_source = r#"
             int32 choose(int32 value) {
@@ -27945,6 +27974,7 @@ test_batches! {
     expansion_batch_58: [
         open_scope_retains_its_checked_execution_branch,
         open_scope_retains_a_decided_execution_branch_and_its_continuation,
+        nested_early_returns_retain_only_the_boundaries_they_cross,
         automatic_terminal_branch_retains_its_checked_proof_outcomes,
     ],
     expansion_batch_59: [
