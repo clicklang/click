@@ -99,18 +99,14 @@ pub(in crate::surface::proof) enum LiveStep<O, E> {
 impl<O: Copy, E> LiveArm<O, E> {
     /// A written transfer consumes this arm's owner at this site. Neither
     /// the C checker nor an iteration leaf can inspect the remaining run.
-    pub(in crate::surface::proof) fn interpret_steps<'a, S, X: From<ClickError>>(
+    pub(in crate::surface::proof) fn interpret_steps<'a, S, P, X: From<ClickError>>(
         &mut self,
         state: S,
-        proof: Proof<'a>,
+        proof: P,
         steps: &[IndexedTactic],
-        mut check: impl FnMut(
-            S,
-            Proof<'a>,
-            &IndexedTactic,
-            LiveStep<O, E>,
-        ) -> Result<ArmResult<S, Proof<'a>>, X>,
-    ) -> Result<ArmResult<S, Proof<'a>>, X> {
+        view: impl Fn(&P) -> &Proof<'a>,
+        mut check: impl FnMut(S, P, &IndexedTactic, LiveStep<O, E>) -> Result<ArmResult<S, P>, X>,
+    ) -> Result<ArmResult<S, P>, X> {
         let mut steps = steps.iter();
         let checked = try_interpret_sequence(
             state,
@@ -119,7 +115,7 @@ impl<O: Copy, E> LiveArm<O, E> {
             |state, proof, step| {
                 let event = if matches!(step.tactic, ProofTactic::Finish) {
                     let (owner, evidence) = self.finish().ok_or_else(|| {
-                        proof
+                        view(&proof)
                             .at_source_tactic(step.source_index)
                             .step_error("`finish()` requires a split arm")
                             .with_failed_tactic("finish")
@@ -137,7 +133,7 @@ impl<O: Copy, E> LiveArm<O, E> {
         {
             for step in steps {
                 ExecutionContinuation::Finished(ExecutionExit::LoopGuard)
-                    .check_indexed(&checked.evidence, step)?;
+                    .check_indexed(view(&checked.evidence), step)?;
             }
         }
         Ok(checked)

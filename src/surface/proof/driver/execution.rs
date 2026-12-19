@@ -897,106 +897,7 @@ fn close_refuted_execution_path<'a>(
     Ok(Some(closed))
 }
 
-/// Advances the checked linear prefix following a structural branch. Every
-/// accepted explicit or smart operation returns the next Proof directly; the
-/// first unsupported tactic and its suffix remain untouched for the
-/// compatibility driver. A smart miss rejects the whole candidate path, so
-/// the caller can fall back from its unchanged root context.
-fn advance_checked_linear_continuation<'a>(
-    proof: Proof<'a>,
-    continuation: &InternalProofNode,
-    expansion_capture: Option<&mut ExpansionCapture>,
-    proof_site: Option<&ProofSite>,
-    owning_source_index: usize,
-    timing_claim_label: Option<&str>,
-) -> Driven<(Proof<'a>, Vec<IndexedTactic>)> {
-    let Some(tactics) = linear_execution_tactics(continuation) else {
-        return decline();
-    };
-    advance_checked_linear_tactics(
-        proof,
-        tactics,
-        expansion_capture,
-        proof_site,
-        owning_source_index,
-        timing_claim_label,
-    )
-}
-
-fn advance_checked_linear_tactics<'a>(
-    mut proof: Proof<'a>,
-    tactics: &[IndexedTactic],
-    mut expansion_capture: Option<&mut ExpansionCapture>,
-    proof_site: Option<&ProofSite>,
-    owning_source_index: usize,
-    timing_claim_label: Option<&str>,
-) -> Driven<(Proof<'a>, Vec<IndexedTactic>)> {
-    for (offset, indexed) in tactics.iter().enumerate() {
-        proof
-            .execution_continuation()
-            .check_indexed(&proof, indexed)?;
-        if let Some(closed) = close_refuted_execution_path(
-            &proof,
-            indexed,
-            expansion_capture.as_deref_mut(),
-            proof_site,
-            owning_source_index,
-        )? {
-            return Ok(Ok((closed, Vec::new())));
-        }
-        // The implicit tail runs the remaining C before closing outcome goals.
-        if matches!(indexed.tactic, ProofTactic::ImplicitSolve) && !proof.is_at_function_exit() {
-            check_verification_deadline()?;
-            proof = proof.start_source_tactic(indexed.source_index)?;
-            refuse_implicit_tail_when_disabled(&proof)?;
-            let execute = IndexedTactic {
-                index: indexed.index,
-                source_index: indexed.source_index,
-                tactic: ProofTactic::SmartExecute,
-            };
-            proof = driven!(apply_frontier_source_tactic(
-                proof,
-                &execute,
-                expansion_capture.as_deref_mut(),
-                proof_site,
-                owning_source_index,
-                timing_claim_label,
-            ));
-            return Ok(Ok((proof, tactics[offset..].to_vec())));
-        }
-        if !SourceContext::ExecutionFrontier.admits(&indexed.tactic) {
-            return Ok(Ok((proof, tactics[offset..].to_vec())));
-        }
-        check_verification_deadline()?;
-        // Every source driver starts a tactic with an empty step delta.
-        proof = proof.start_source_tactic(indexed.source_index)?;
-        // Once the common execution has returned, proposition and resource
-        // operations are interpreted once per concrete outcome. In
-        // particular, `result` has no single value on this joined Proof.
-        if proof.is_at_function_exit() {
-            return Ok(Ok((proof, tactics[offset..].to_vec())));
-        }
-        let next = driven!(apply_frontier_source_tactic(
-            proof,
-            indexed,
-            expansion_capture.as_deref_mut(),
-            proof_site,
-            owning_source_index,
-            timing_claim_label,
-        ));
-        proof = next;
-        // A checked function frame closes the execution-frontier portion of
-        // this continuation. Later tactics are ordered outcome operations:
-        // in particular, a `have` may name the path-local `result`, which has
-        // no single lowering on the joined execution Proof. Return that suffix
-        // to the post-execution driver instead of treating it as another
-        // execution-frontier transition.
-    }
-    Ok(Ok((proof, Vec::new())))
-}
-
-/// Linear and structural scripts are disjoint. The other driver would
-/// always decline with Shape, the least specific diagnostic.
+/// Check both flat and branching scripts from one function cursor.
 #[allow(clippy::too_many_arguments)]
 pub(in crate::surface::proof) fn try_check_function_proof<'a>(
     execution: &ExecutionProofState,
@@ -1015,13 +916,8 @@ pub(in crate::surface::proof) fn try_check_function_proof<'a>(
     function: &'a ProgramFunction,
     arguments: &'a [ProgramExpression],
 ) -> Driven<Proof<'a>> {
-    let linear = linear_execution_tactics(program);
-    let first_index = match linear {
-        Some([]) => return decline(),
-        Some(tactics) => tactics[0].index,
-        None => internal_proof_first_index(program).ok_or_else(|| {
-            ClickError::new(format!("`{claim_label}` has no structural proof tactics"))
-        })?,
+    let Some(first_index) = internal_proof_first_index(program) else {
+        return decline();
     };
     let root = Proof::for_execution_frontier(
         claim_label,
@@ -1040,12 +936,7 @@ pub(in crate::surface::proof) fn try_check_function_proof<'a>(
     );
     // Only a decline leaves the capture cursor untouched.
     let mut staged = expansion_capture.as_deref().cloned();
-    let check = if linear.is_some() {
-        try_check_flat_function_proof_inner
-    } else {
-        try_check_structural_function_proof_inner
-    };
-    let result = check(
+    let result = check_function_sequence(
         root,
         program,
         constants,
@@ -1059,60 +950,6 @@ pub(in crate::surface::proof) fn try_check_function_proof<'a>(
         *expansion_capture = staged;
     }
     result
-}
-
-/// Checks one flat function proof on a single persistent `Proof` lineage.
-/// The source shape excludes structural proof branches, resource scopes, and
-/// loop regions. Execution operations advance the frontier immediately;
-/// result-aware suffix operations are retained only as source-order metadata
-/// and are applied to the typed outcome goals during finalization. The exact
-/// empty-frame transport segment owns its continuation transactionally, so
-/// its smart statement steps may use the indexed selector without exporting a
-/// partial descendant; other direct and compatibility callers retain the
-/// narrower standalone-step policy.
-fn try_check_flat_function_proof_inner<'a>(
-    root: Proof<'a>,
-    program: &InternalProofNode,
-    constants: &ExecutionProofConstants,
-    generated_by_source_index: Option<usize>,
-    staged_expansion_capture: &mut Option<ExpansionCapture>,
-    claim_label: &'a crate::surface::ClaimId,
-) -> Driven<Proof<'a>> {
-    let (mut proof, remaining) = driven!(advance_checked_linear_continuation(
-        root,
-        program,
-        staged_expansion_capture.as_mut(),
-        constants.proof_site.as_ref(),
-        generated_by_source_index.unwrap_or(usize::MAX),
-        Some(claim_label.as_str()),
-    ));
-    check_verification_deadline()?;
-    if !proof.is_at_function_exit() {
-        if remaining.is_empty()
-            && let Some(error) = proof.unfinished_callback_script_error()
-        {
-            return Err(error);
-        }
-        if let Some((indexed, reason)) = remaining.first().and_then(|indexed| {
-            pre_exit_outcome_tactic_error(&proof, &indexed.tactic).map(|reason| (indexed, reason))
-        }) {
-            return Err(proof
-                .at_source_tactic(indexed.source_index)
-                .step_error(reason)
-                .with_failed_tactic(tactic_name(&indexed.tactic)));
-        }
-        return decline();
-    }
-    for indexed in remaining {
-        check_verification_deadline()?;
-        let next = driven!(defer_post_exit_outcome_tactic(
-            proof,
-            &indexed,
-            staged_expansion_capture.as_mut()
-        ));
-        proof = next;
-    }
-    Ok(Ok(proof))
 }
 
 /// A terminal closer after a proof-only prefix can refute its case at the
@@ -1441,13 +1278,9 @@ fn complete_case_join<'a>(
         .with_execution_continuation(ExecutionContinuation::after_split(exit, scoped))
 }
 
-/// Checks one function proof containing supported top-level resource scopes
-/// and execution branches without exporting any checked structure back into
-/// parallel semantic state. Linear prefixes, structural bodies and joins,
-/// intervening continuations, the frame, and the outcome suffix remain one
-/// persistent Proof lineage; a miss publishes neither semantic state nor
-/// expansion metadata.
-fn try_check_structural_function_proof_inner<'a>(
+/// Every arm and the intervening continuations extend one persistent
+/// proof lineage. Private return evidence is published once at block end.
+fn check_function_sequence<'a>(
     proof: Proof<'a>,
     program: &InternalProofNode,
     constants: &ExecutionProofConstants,
@@ -1457,38 +1290,18 @@ fn try_check_structural_function_proof_inner<'a>(
 ) -> Driven<Proof<'a>> {
     let proof_site = constants.proof_site.clone();
     let owning_source_index = generated_by_source_index.unwrap_or(usize::MAX);
-    let mut function = FunctionProgress {
-        claim_label,
-        remaining: Vec::new(),
-        saw_structure: false,
-    };
     let proof = driven!(advance_live_region(
         proof,
         program,
         staged_expansion_capture.as_mut(),
         proof_site.as_ref(),
         owning_source_index,
-        LiveScope::Function(&mut function),
+        LiveScope::Function(claim_label),
     ));
-    let FunctionProgress {
-        remaining,
-        saw_structure,
-        ..
-    } = function;
     check_verification_deadline()?;
     if !proof.is_at_function_exit() {
-        if remaining.is_empty()
-            && let Some(error) = proof.unfinished_callback_script_error()
-        {
+        if let Some(error) = proof.unfinished_callback_script_error() {
             return Err(error);
-        }
-        if let Some((indexed, reason)) = remaining.first().and_then(|indexed| {
-            pre_exit_outcome_tactic_error(&proof, &indexed.tactic).map(|reason| (indexed, reason))
-        }) {
-            return Err(proof
-                .at_source_tactic(indexed.source_index)
-                .step_error(reason)
-                .with_failed_tactic(tactic_name(&indexed.tactic)));
         }
         if proof
             .execution()
@@ -1496,9 +1309,6 @@ fn try_check_structural_function_proof_inner<'a>(
         {
             return decline_short_of_exit();
         }
-        return decline();
-    }
-    if !saw_structure && !proof.ends_with_frontier_close() {
         return decline();
     }
     Ok(Ok(proof.publish_arm_returns()?))
@@ -1970,7 +1780,7 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                 }
             }
             InternalProofNode::Linear { tactics, .. } => {
-                cursor.interpret_steps(last_tactic, proof, tactics, |mut last_tactic, mut proof, indexed, event| {
+                cursor.interpret_steps(last_tactic, proof, tactics, |proof| proof, |mut last_tactic, mut proof, indexed, event| {
                     let owner = match event {
                         LiveStep::Finish(owner, ()) => {
                             proof = leave_bounded_arm(proof.at_source_tactic(indexed.source_index), owner)?;
@@ -2037,36 +1847,36 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                             | ProofTactic::Step
                     );
                     if handled_by_linear_driver {
-                        let advanced = advance_checked_linear_tactics(
-                            proof.clone(),
-                            std::slice::from_ref(indexed),
+                        let advanced = apply_frontier_source_tactic(
+                            proof.start_source_tactic(indexed.source_index)?,
+                            indexed,
                             expansion_capture.as_deref_mut(),
                             proof_site,
                             owning_source_index,
                             Some(claim_label.as_str()),
                         )?;
                         let advanced = match advanced {
-                            Ok((advanced, remaining)) if remaining.is_empty() => advanced,
-                            declined => {
+                            Ok(advanced) => advanced,
+                            Err(declined) => {
                                 let diagnostic = ClickError::new(format!(
                                 "`{claim_label}` tactic {}: `{}` did not verify as a checked preservation operation",
                                 indexed.index,
                                 tactic_name(&indexed.tactic)
                                 )).with_failed_tactic(tactic_name(&indexed.tactic));
                                 let diagnostic = match declined {
-                                    Err(Decline::OutcomesAfterExit) => diagnostic
+                                    Decline::OutcomesAfterExit => diagnostic
                                         .with_context("`outcomes` requires a maybe-throwing call at the execution frontier"),
-                                    Err(Decline::ShortOfExit) => diagnostic
+                                    Decline::ShortOfExit => diagnostic
                                         .with_proof_refusal(ProofRefusal::IncompleteProof),
-                                    Err(Decline::RegionDepth) => diagnostic
+                                    Decline::RegionDepth => diagnostic
                                         .with_context(format!(
                                             "the checked execution region nesting limit is {MAX_CHECKED_EXECUTION_REGION_DEPTH}",
                                         ))
                                         .with_kind(ClickErrorKind::Unsupported),
-                                    Err(Decline::LoopArmTransfer) => diagnostic
+                                    Decline::LoopArmTransfer => diagnostic
                                         .with_context("loop control leaves this checked tactic region")
                                         .with_kind(ClickErrorKind::Unsupported),
-                                    Ok(_) | Err(Decline::Shape | Decline::Unplaced { .. }) => {
+                                    Decline::Shape | Decline::Unplaced { .. } => {
                                         diagnostic.with_kind(ClickErrorKind::Internal)
                                     }
                                 };
@@ -2972,118 +2782,136 @@ fn advance_focused_execution_arm<'a>(
     owning_source_index: usize,
 ) -> Driven<Proof<'a>> {
     let mut cursor = LiveArm::<EnclosingArm<'_, 'a>, FinishEvidence>::function(None, None);
-    advance_focused_execution_arm_in_branch(
-        proof,
+    let body = driven!(advance_execution_run(
+        LiveBody::Plain(proof),
         tactics,
         expansion_capture,
         proof_site,
         owning_source_index,
         &mut cursor,
-    )
+        None,
+    ));
+    Ok(Ok(body.complete()?))
 }
 
-fn advance_focused_execution_arm_in_branch<'a>(
-    proof: Proof<'a>,
+/// A function, a bounded arm and a lexical resource body all yield one
+/// leaf at a time. In particular no adapter can retain a slice to run
+/// after reaching the return or closing an impossible path.
+fn advance_execution_run<'a>(
+    body: LiveBody<'a>,
     tactics: &[IndexedTactic],
     mut expansion_capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
     cursor: &mut LiveArm<EnclosingArm<'_, 'a>, FinishEvidence>,
-) -> Driven<Proof<'a>> {
-    let result = cursor.interpret_steps((), proof, tactics, |(), mut proof, indexed, event| {
-        let enclosing_branch = match event {
-            LiveStep::Finish(owner, evidence) => {
-                proof = leave_bounded_arm(proof.at_source_tactic(indexed.source_index), owner)?;
-                if matches!(evidence, FinishEvidence::Written) {
-                    proof = proof.retain_proposition_arm_finish();
+    function: Option<&crate::surface::ClaimId>,
+) -> Driven<LiveBody<'a>> {
+    let checked = cursor.interpret_steps(
+        (),
+        body,
+        tactics,
+        LiveBody::proof,
+        |(), body, indexed, event| {
+            let owner = match event {
+                LiveStep::Finish(owner, evidence) => {
+                    let mut proof = leave_bounded_arm(
+                        body.proof().at_source_tactic(indexed.source_index),
+                        owner,
+                    )?;
+                    if matches!(evidence, FinishEvidence::Written) {
+                        proof = proof.retain_proposition_arm_finish();
+                    }
+                    return Ok(ArmResult::continuing((), body.replace(proof)));
                 }
-                return Ok(ArmResult::continuing((), proof));
-            }
-            LiveStep::Run(owner) => owner.map(|arm| arm.record),
-        };
-        if let Some(closed) = close_refuted_execution_path(
-            &proof,
-            indexed,
-            expansion_capture.as_deref_mut(),
-            proof_site,
-            owning_source_index,
-        )? {
-            return Ok(ArmResult::continuing((), closed).refute());
-        }
-        proof = proof.at_source_tactic(indexed.source_index);
-        // The implicit closer at a live frontier first runs the C that
-        // remains, as in a linear continuation, then closes at exit.
-        if matches!(indexed.tactic, ProofTactic::ImplicitSolve) && !proof.is_at_function_exit() {
-            refuse_implicit_tail_when_disabled(&proof)?;
-            let execute = IndexedTactic {
-                index: indexed.index,
-                source_index: indexed.source_index,
-                tactic: ProofTactic::SmartExecute,
+                LiveStep::Run(owner) => owner,
             };
-            let claim_label = proof.claim_label().as_str().to_string();
-            proof = apply_frontier_source_tactic(
-                proof,
-                &execute,
+            if let Some(closed) = close_refuted_execution_path(
+                body.proof(),
+                indexed,
                 expansion_capture.as_deref_mut(),
                 proof_site,
                 owning_source_index,
-                Some(&claim_label),
-            )?
-            .map_err(DriverStop::Declined)?;
-        }
-        if proof.is_at_function_exit() {
-            if let Some(reason) = post_exit_execution_tactic_error(&indexed.tactic) {
-                return Err(proof
-                    .at_source_tactic(indexed.source_index)
-                    .step_error(reason)
-                    .with_failed_tactic(tactic_name(&indexed.tactic))
-                    .into());
+            )? {
+                let closed = match body {
+                    LiveBody::Open(scope) => LiveBody::Open(scope.join_nested_result(closed)?),
+                    LiveBody::Plain(_) => LiveBody::Plain(closed),
+                };
+                return Ok(ArmResult::continuing((), closed).refute());
             }
-            let Some(post_tactic) = flat_post_execution_tactic(&indexed.tactic) else {
-                return Err(DriverStop::Declined(Decline::Shape));
+            if let LiveBody::Open(scope) = body {
+                let checked = advance_open_step(
+                    scope,
+                    indexed,
+                    expansion_capture.as_deref_mut(),
+                    proof_site,
+                    owning_source_index,
+                )?
+                .map_err(DriverStop::Declined)?;
+                return Ok(ArmResult::continuing((), LiveBody::Open(checked)));
+            }
+            let mut proof = body.proof().clone();
+            check_verification_deadline()?;
+            proof = if function.is_some() {
+                proof.start_source_tactic(indexed.source_index)?
+            } else {
+                proof.at_source_tactic(indexed.source_index)
             };
-            proof = proof.defer_post_execution_source_tactic(
-                indexed.index,
-                indexed.source_index,
-                post_tactic,
-                expansion_capture.as_deref_mut(),
-            )?;
-            return Ok(ArmResult::continuing((), proof));
-        }
-        if !SourceContext::ExecutionFrontier.admits(&indexed.tactic) {
-            if matches!(indexed.tactic, ProofTactic::Close | ProofTactic::Solve) {
-                let name = tactic_name(&indexed.tactic);
-                return Err(proof
-                    .at_source_tactic(indexed.source_index)
-                    .step_error(closer_before_exit_reason(&proof, name))
-                    .with_failed_tactic(name)
-                    .into());
+            let label = function
+                .unwrap_or_else(|| body.proof().claim_label())
+                .as_str();
+            // An implicit closer first executes any remaining C.
+            if matches!(indexed.tactic, ProofTactic::ImplicitSolve) && !proof.is_at_function_exit()
+            {
+                refuse_implicit_tail_when_disabled(&proof)?;
+                let execute = IndexedTactic {
+                    index: indexed.index,
+                    source_index: indexed.source_index,
+                    tactic: ProofTactic::SmartExecute,
+                };
+                proof = apply_frontier_source_tactic(
+                    proof,
+                    &execute,
+                    expansion_capture.as_deref_mut(),
+                    proof_site,
+                    owning_source_index,
+                    Some(label),
+                )?
+                .map_err(DriverStop::Declined)?;
             }
-            return Err(DriverStop::Declined(Decline::Shape));
-        }
-        if let (Some(branch), ProofTactic::Loop(clause)) = (enclosing_branch, &indexed.tactic) {
-            proof = proof.apply_frontier_local_loop_in_branch(
-                expansion_capture.as_deref_mut(),
-                clause,
-                indexed.index,
-                indexed.source_index,
-                branch,
-            )?;
-            return Ok(ArmResult::continuing((), proof));
-        }
-        let claim_label = proof.claim_label().as_str().to_string();
-        let next = apply_frontier_source_tactic(
-            proof,
-            indexed,
-            expansion_capture.as_deref_mut(),
-            proof_site,
-            owning_source_index,
-            Some(&claim_label),
-        )?
-        .map_err(DriverStop::Declined)?;
-        Ok(ArmResult::continuing((), next))
-    });
-    driven_result(result.map(|checked| checked.evidence))
+            let next = if proof.is_at_function_exit() {
+                defer_post_exit_outcome_tactic(proof, indexed, expansion_capture.as_deref_mut())?
+                    .map_err(DriverStop::Declined)?
+            } else if !SourceContext::ExecutionFrontier.admits(&indexed.tactic) {
+                if let Some(reason) = pre_exit_outcome_tactic_error(&proof, &indexed.tactic) {
+                    return Err(proof
+                        .step_error(reason)
+                        .with_failed_tactic(tactic_name(&indexed.tactic))
+                        .into());
+                }
+                return Err(DriverStop::Declined(Decline::Shape));
+            } else if let (Some(owner), ProofTactic::Loop(clause)) = (owner, &indexed.tactic) {
+                proof.apply_frontier_local_loop_in_branch(
+                    expansion_capture.as_deref_mut(),
+                    clause,
+                    indexed.index,
+                    indexed.source_index,
+                    owner.record,
+                )?
+            } else {
+                apply_frontier_source_tactic(
+                    proof,
+                    indexed,
+                    expansion_capture.as_deref_mut(),
+                    proof_site,
+                    owning_source_index,
+                    Some(label),
+                )?
+                .map_err(DriverStop::Declined)?
+            };
+            Ok(ArmResult::continuing((), LiveBody::Plain(next)))
+        },
+    );
+    driven_result(checked.map(|result| result.evidence))
 }
 
 /// Checks the proof prefix of a match arm that ends by refuting itself.
@@ -3637,16 +3465,9 @@ fn interpret_execution_arm<'a>(
     )
 }
 
-struct FunctionProgress<'a> {
-    claim_label: &'a crate::surface::ClaimId,
-    remaining: Vec<IndexedTactic>,
-    saw_structure: bool,
-}
-
-/// A function keeps its pending outcome tactics. An arm can transfer to
-/// its enclosing goal and must restore the enclosing diagnostic context.
+/// A nested arm restores the enclosing diagnostic context when it ends.
 enum LiveScope<'r, 'a> {
-    Function(&'r mut FunctionProgress<'a>),
+    Function(&'a crate::surface::ClaimId),
     Arm(ArmExecution<'r, 'a>),
 }
 
@@ -3768,7 +3589,7 @@ fn interpret_live_region<'a, 'n>(
                    frame: &mut LiveFrame<
         EnclosingArm<'n, 'a>,
         FinishEvidence,
-        &'n mut FunctionProgress<'a>,
+        &'a crate::surface::ClaimId,
     >| {
         let LiveFrame {
             cursor,
@@ -3784,7 +3605,7 @@ fn interpret_live_region<'a, 'n>(
             }
         };
         let enclosing_arm = cursor.owner();
-        let mut proof = state.proof().clone();
+        let proof = state.proof().clone();
         proof.check_execution_node(region)?;
         let scoped = state.scope().is_some();
         let owner = proof.clone();
@@ -3816,12 +3637,6 @@ fn interpret_live_region<'a, 'n>(
             region,
             proof.execution_frontier_index().unwrap_or_default(),
         );
-        if let Some(function) = function.as_mut() {
-            function.saw_structure |= !matches!(
-                region,
-                InternalProofNode::Done | InternalProofNode::Linear { .. }
-            );
-        }
         if proof.is_at_function_exit()
             && matches!(
                 region,
@@ -3893,60 +3708,20 @@ fn interpret_live_region<'a, 'n>(
                 return Ok(Ok(ExecutionStep::Stopped(state.replace(proof))));
             }
             InternalProofNode::Linear { tactics, .. } => {
-                if let LiveBody::Open(scope) = state {
-                    let scope = driven!(advance_linear_open_scope(
-                        scope,
-                        tactics,
-                        expansion_capture.as_deref_mut(),
-                        proof_site,
-                        owning_source_index
-                    ));
-                    return Ok(Ok(ExecutionStep::Applied(LiveBody::Open(scope))));
-                }
-                if let Some(function) = function.as_mut() {
-                    let (advanced, unconsumed) = driven!(advance_checked_linear_tactics(
-                        proof,
-                        tactics,
-                        expansion_capture.as_deref_mut(),
-                        proof_site,
-                        owning_source_index,
-                        Some(function.claim_label.as_str()),
-                    ));
-                    proof = advanced;
-                    if !unconsumed.is_empty() {
-                        if !proof.is_at_function_exit() {
-                            function.remaining = unconsumed;
-                            return Ok(Ok(ExecutionStep::Stopped(state.replace(proof))));
-                        }
-                        // Schedule on the owning exit before resolving pending
-                        // joins. This also handles the last linear run.
-                        for indexed in &unconsumed {
-                            check_verification_deadline()?;
-                            let next = driven!(defer_post_exit_outcome_tactic(
-                                proof,
-                                indexed,
-                                expansion_capture.as_deref_mut(),
-                            ));
-                            proof = next;
-                        }
-                        function.saw_structure = true;
-                    }
-                    return Ok(Ok(ExecutionStep::Applied(state.replace(proof))));
-                }
-                // Consume the transition at the written position. A nested
-                // arm consumes its own copy of the enclosing owner.
                 let start = usize::from(std::mem::take(skip_first));
                 let Some(tactics) = tactics.get(start..) else {
                     return decline();
                 };
-                proof = driven!(advance_focused_execution_arm_in_branch(
-                    proof,
+                let checked = driven!(advance_execution_run(
+                    state,
                     tactics,
                     expansion_capture.as_deref_mut(),
                     proof_site,
                     owning_source_index,
                     cursor,
+                    *function,
                 ));
+                return Ok(Ok(ExecutionStep::Applied(checked)));
             }
             InternalProofNode::SwitchBranch {
                 index,
@@ -4289,7 +4064,6 @@ fn interpret_live_region<'a, 'n>(
                 return accept(state, result, Some(ExecutionExit::If));
             }
         }
-        Ok(Ok(ExecutionStep::Applied(state.replace(proof))))
     };
     interpret_execution_sequence(
         initial,
@@ -5186,123 +4960,111 @@ fn expanded_execution_if_steps(
 /// Advances a linear resource scope one checked node at a time. A nested
 /// `have` is joined back through the scope API, so its selected theorem steps
 /// and its published proposition are retained by the same immutable proof.
-fn advance_linear_open_scope<'a>(
+fn advance_open_step<'a>(
     mut scope: ProofScope<'a>,
-    tactics: &[IndexedTactic],
+    indexed: &IndexedTactic,
     mut expansion_capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
 ) -> Driven<ProofScope<'a>> {
-    for indexed in tactics {
-        if let Some(closed) = close_refuted_execution_path(
-            scope.body(),
+    // A back-edge closure plans and retains an invariant-body proof, which
+    // this linear resource scope has no way to open. Decline rather than
+    // record a bare closure request the certificate cannot spell.
+    if closes_loop_invariants(&indexed.tactic) {
+        return decline();
+    }
+    // After execution reached function exit inside the scope, an ordered
+    // outcome operation (`close()`, `fold`, a `have` naming `result`, ...)
+    // is deferred on the scope body and follows the scope's join.
+    //
+    // A `have` written here is such an operation: only the outcome binds
+    // `result`, so lowering it at the scope's frontier would produce no
+    // path at all for the very proposition a smart tactic's expansion
+    // renders. The flat driver already defers a post-exit `have`; the
+    // scope driver defers the same tactic through its own body.
+    if scope.is_at_function_exit()
+        && let Some(post_tactic) = flat_post_execution_tactic(&indexed.tactic)
+    {
+        scope = scope.defer_post_execution_source_tactic(
+            indexed.index,
+            indexed.source_index,
+            post_tactic,
+            expansion_capture.as_deref_mut(),
+        )?;
+        return Ok(Ok(scope));
+    }
+    if matches!(indexed.tactic, ProofTactic::StepProved { .. }) {
+        let body = scope.body().with_execution_tactic_index(indexed.index)?;
+        let stepped = driven!(apply_frontier_source_tactic(
+            body,
             indexed,
             expansion_capture.as_deref_mut(),
             proof_site,
             owning_source_index,
-        )? {
-            return Ok(Ok(scope.join_nested_result(closed)?));
-        }
-        // A back-edge closure plans and retains an invariant-body proof, which
-        // this linear resource scope has no way to open. Decline rather than
-        // record a bare closure request the certificate cannot spell.
-        if closes_loop_invariants(&indexed.tactic) {
-            return decline();
-        }
-        // After execution reached function exit inside the scope, an ordered
-        // outcome operation (`close()`, `fold`, a `have` naming `result`, ...)
-        // is deferred on the scope body and follows the scope's join.
-        //
-        // A `have` written here is such an operation: only the outcome binds
-        // `result`, so lowering it at the scope's frontier would produce no
-        // path at all for the very proposition a smart tactic's expansion
-        // renders. The flat driver already defers a post-exit `have`; the
-        // scope driver defers the same tactic through its own body.
-        if scope.is_at_function_exit()
-            && let Some(post_tactic) = flat_post_execution_tactic(&indexed.tactic)
-        {
-            scope = scope.defer_post_execution_source_tactic(
-                indexed.index,
-                indexed.source_index,
-                post_tactic,
-                expansion_capture.as_deref_mut(),
-            )?;
-            continue;
-        }
-        if matches!(indexed.tactic, ProofTactic::StepProved { .. }) {
-            let body = scope.body().with_execution_tactic_index(indexed.index)?;
-            let stepped = driven!(apply_frontier_source_tactic(
-                body,
-                indexed,
-                expansion_capture.as_deref_mut(),
-                proof_site,
-                owning_source_index,
-                Some(scope.body().claim_label().as_str()),
-            ));
-            scope = scope.join_nested_result(stepped)?;
-            continue;
-        }
-        // Deferred tactics and proved steps are timed by their own drivers.
-        // Charge each operation checked here to its written source site,
-        // including the siblings reached after a private departure.
-        let _timing = TacticTiming::new(
-            scope.body().claim_label().as_str(),
-            indexed.index,
-            indexed.source_index,
-            &indexed.tactic,
-            scope.body().execution_frontier_index().unwrap_or_default(),
-        );
-        let _origin = crate::surface::proof::timing::trace_origin(&indexed.tactic);
-        if let Some(step) = SourceContext::ExecutionFrontier.leaf_step(&indexed.tactic) {
-            scope = scope.driver().apply_step(step)?;
-            continue;
-        }
-        let checkpoint = scope.checkpoint();
-        scope = if !scope.is_at_function_exit()
-            && let Some(applied) =
-                source_application(scope.body(), &indexed.tactic, |body, application| {
-                    body.driver().apply_theorem_application(application)
-                }) {
-            scope.driver().with_checked_body(applied?)
-        } else if matches!(indexed.tactic, ProofTactic::SmartExecute) {
-            let Some(executed) = scope.driver().try_execute_to_exit()? else {
-                return decline();
-            };
-            executed
-        } else if let ProofTactic::ExecuteUntil(point) = &indexed.tactic {
-            let Some(executed) = scope.driver().try_execute_until(point)? else {
-                return decline();
-            };
-            executed
-        } else if let ProofTactic::Have(have) = &indexed.tactic {
-            let nested = scope.driver().open_source_have(have)?;
-            let mut failed_check = None;
-            let selected = solve_nested_have(nested, have, &mut failed_check)?;
-            let Some(selected) = selected else {
-                let fact =
-                    crate::surface::diagnostics::describe_click_proposition(&have.proposition);
-                return Err(failed_check
-                    .map(|error| error.with_context(format!("Requires {fact}")))
-                    .unwrap_or_else(|| ClickError::new(format!("Requires {fact}"))));
-            };
-            scope.join_nested(selected)?
-        } else {
+            Some(scope.body().claim_label().as_str()),
+        ));
+        scope = scope.join_nested_result(stepped)?;
+        return Ok(Ok(scope));
+    }
+    // Deferred tactics and proved steps are timed by their own drivers.
+    // Charge each operation checked here to its written source site,
+    // including the siblings reached after a private departure.
+    let _timing = TacticTiming::new(
+        scope.body().claim_label().as_str(),
+        indexed.index,
+        indexed.source_index,
+        &indexed.tactic,
+        scope.body().execution_frontier_index().unwrap_or_default(),
+    );
+    let _origin = crate::surface::proof::timing::trace_origin(&indexed.tactic);
+    if let Some(step) = SourceContext::ExecutionFrontier.leaf_step(&indexed.tactic) {
+        scope = scope.driver().apply_step(step)?;
+        return Ok(Ok(scope));
+    }
+    let checkpoint = scope.checkpoint();
+    scope = if !scope.is_at_function_exit()
+        && let Some(applied) =
+            source_application(scope.body(), &indexed.tactic, |body, application| {
+                body.driver().apply_theorem_application(application)
+            }) {
+        scope.driver().with_checked_body(applied?)
+    } else if matches!(indexed.tactic, ProofTactic::SmartExecute) {
+        let Some(executed) = scope.driver().try_execute_to_exit()? else {
             return decline();
         };
-        // A smart have is a selectable source site just like an application
-        // or execution step. Only materialize a certificate for the selected site.
-        if indexed.source_index != owning_source_index
-            && let Some(site) = proof_site
-            && capture_selects_source(expansion_capture.as_deref(), site, indexed.source_index)
-        {
-            let certificate = scope.certificate_since(&checkpoint)?;
-            record_proof_site_tactic_expansion(
-                expansion_capture.as_deref_mut(),
-                site,
-                indexed.source_index,
-                &certificate.to_proof_tactics(),
-            );
-        }
+        executed
+    } else if let ProofTactic::ExecuteUntil(point) = &indexed.tactic {
+        let Some(executed) = scope.driver().try_execute_until(point)? else {
+            return decline();
+        };
+        executed
+    } else if let ProofTactic::Have(have) = &indexed.tactic {
+        let nested = scope.driver().open_source_have(have)?;
+        let mut failed_check = None;
+        let selected = solve_nested_have(nested, have, &mut failed_check)?;
+        let Some(selected) = selected else {
+            let fact = crate::surface::diagnostics::describe_click_proposition(&have.proposition);
+            return Err(failed_check
+                .map(|error| error.with_context(format!("Requires {fact}")))
+                .unwrap_or_else(|| ClickError::new(format!("Requires {fact}"))));
+        };
+        scope.join_nested(selected)?
+    } else {
+        return decline();
+    };
+    // A smart have is a selectable source site just like an application
+    // or execution step. Only materialize a certificate for the selected site.
+    if indexed.source_index != owning_source_index
+        && let Some(site) = proof_site
+        && capture_selects_source(expansion_capture.as_deref(), site, indexed.source_index)
+    {
+        let certificate = scope.certificate_since(&checkpoint)?;
+        record_proof_site_tactic_expansion(
+            expansion_capture.as_deref_mut(),
+            site,
+            indexed.source_index,
+            &certificate.to_proof_tactics(),
+        );
     }
     Ok(Ok(scope))
 }
