@@ -1,5 +1,6 @@
 //! Drives ordinary proposition obligations before deferred outcome splits.
 use super::*;
+use crate::surface::proof::driver::branching::{ReturnSequence, interpret_return_prefix};
 use crate::surface::proof::driver::{OutcomeSplitFailure, ProofDriver};
 use crate::surface::proof::proof_object::{OutcomeBindings, OutcomeMatchInput};
 
@@ -11,61 +12,40 @@ fn advance_return_sequence<'a>(
     evidence: &mut OutcomeEvidence,
 ) -> Result<(Proof<'a>, Vec<Proposition>), ClickError> {
     use crate::surface::proof::claim_proofs::check_return_operation;
-    use crate::surface::proof::driver::branching::interpret_linear_sequence;
-    let rest = match pending.split_first() {
-        Some((first, rest))
-            if evidence
-                .branch_decisions
-                .checked_joins
-                .get(&first.source_index)
-                .is_some() =>
+    let (end, certificates) = interpret_return_prefix(entry.clone(), pending, |state, step| {
+        if let PostExecutionTactic::Open {
+            resource,
+            body: None,
+            ..
+        } = &step.tactic
         {
-            rest
+            let (opened, template) = state
+                .at_source_tactic(step.source_index)
+                .open_outcome_resource_scope(resource)?;
+            evidence.branch_decisions.opened_scopes.insert(
+                step.source_index,
+                ReturnScopeEvidence {
+                    restoration: template,
+                    closed: None,
+                },
+            );
+            return Ok((opened, None));
         }
-        _ => pending,
-    };
-    // An operation on an enclosing claim belongs to that claim's cursor.
-    // No outcome operation can move across that boundary.
-    let rest = rest
-        .iter()
-        .take_while(|step| !step.tactic.enters_contract_cursor());
-    let (end, certificates) =
-        interpret_linear_sequence(entry.clone(), rest.clone(), |state, step| {
-            if let PostExecutionTactic::Open {
-                resource,
-                body: None,
-                ..
-            } = &step.tactic
-            {
-                let (opened, template) = state
-                    .at_source_tactic(step.source_index)
-                    .open_outcome_resource_scope(resource)?;
-                evidence.branch_decisions.opened_scopes.insert(
-                    step.source_index,
-                    ReturnScopeEvidence {
-                        restoration: template,
-                        closed: None,
-                    },
-                );
-                return Ok((opened, None));
-            }
-            let (checked, certificate) = check_return_operation(state, step, None)?;
-            let retained = ReturnStepEvidence::new(&checked, certificate);
-            Ok((checked, Some(retained)))
-        })?;
+        let (checked, certificate) = check_return_operation(state, step, None)?;
+        let retained = ReturnStepEvidence::new(&checked, certificate);
+        Ok((checked, Some(retained)))
+    })?;
     evidence.branch_decisions.sequence_locals = Some(Arc::new(end.state.locals().clone()));
     let delta = end
         .facts()
         .introduced_since(entry.facts())
         .ok_or_else(|| entry.step_error("shared return sequence lost its fact root"))?;
     let decisions = &mut evidence.branch_decisions;
-    for (step, certificate) in rest.zip(certificates) {
+    for (site, certificate) in certificates {
         let Some(certificate) = certificate else {
             continue;
         };
-        decisions.sequence_steps = decisions
-            .sequence_steps
-            .with_inserted(step.source_index, certificate);
+        decisions.sequence_steps = decisions.sequence_steps.with_inserted(site, certificate);
     }
     evidence.surface_propositions = end
         .focused_outcome_data()
@@ -163,38 +143,22 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             .post_execution_tactics
             .suffix_since(&execution.presentation.partitioned_post_execution_tactics)
             .ok_or_else(|| driver_proof.step_error("deferred case proof lost its source prefix"))?;
-        let mut incoming = checked.paths().iter().enumerate().filter_map(|(i, _)| {
+        let incoming = checked.paths().iter().enumerate().filter_map(|(i, _)| {
             let evidence = execution.evidence_for_outcome(i);
             (!evidence.branch_decisions.departed).then_some(evidence)
         });
-        let sole = incoming.next().filter(|_| incoming.next().is_none());
-        let logical_split = matches!(
-            split.tactic,
-            PostExecutionTactic::If {
-                execution_route: None,
-                ..
-            } | PostExecutionTactic::Match { .. }
-        );
-        let can_resume = sole.as_ref().is_some_and(|ev| {
-            if logical_split
-                && execution
-                    .presentation
-                    .partitioned_post_execution_tactics
-                    .is_empty()
-            {
-                return true;
-            }
-            pending.first().is_some_and(|first| {
-                ev.branch_decisions
-                    .checked_joins
-                    .get(&first.source_index)
-                    .is_some()
-            })
-        });
-        if split.reads_deferred_binding && !can_resume {
+        let Some(sequence) = ReturnSequence::prepare(
+            &pending,
+            split,
+            execution
+                .presentation
+                .partitioned_post_execution_tactics
+                .is_empty(),
+            incoming,
+            |evidence, site| evidence.branch_decisions.checked_joins.get(&site).is_some(),
+        ) else {
             return Ok(ArmResult::continuing((), driver_proof.clone()));
-        }
-        let resumed = can_resume && !pending.is_empty();
+        };
         let ambient_delta = execution
             .presentation
             .outcome_fact_root
@@ -257,12 +221,12 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             let mut authority = driver_proof.facts().clone();
             let advanced;
             let mut sequence_end = None;
-            let path = if resumed {
+            let path = if let Some(steps) = sequence.shared {
                 let mut entry = driver_proof.open_continuing_outcome(path_index)?;
                 if let Some(scope) = &path_evidence.branch_decisions.sequence_locals {
                     entry = entry.with_kernel_state(entry.state.with_locals((**scope).clone()));
                 }
-                let (end, delta) = advance_return_sequence(entry, &pending, &mut path_evidence)
+                let (end, delta) = advance_return_sequence(entry, steps, &mut path_evidence)
                     .map_err(OutcomeSplitFailure::Obligation)?;
                 // A resumed sequence has a single checked continuation. Split
                 // that exact proof prefix, including facts from earlier joins.
@@ -351,10 +315,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             let mut live = Vec::new();
             let mut original = None;
             let mut partitioner = OutcomePartitioner {
-                join_root: sole
-                    .as_ref()
-                    .filter(|_| logical_split)
-                    .map(|_| split.source_index),
+                join_root: sequence.join_root,
                 joining: false,
                 base: base_len,
                 leaves: Vec::new(),
@@ -536,9 +497,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             };
             path_evidence.branch_decisions.return_sites = Default::default();
             let mut cursor = outcome_cursor(std::slice::from_ref(split), None);
-            if !resumed && !pending.is_empty() {
-                cursor.enter(&pending, None, None, None);
-            }
+            sequence.enter(&mut cursor);
             let fork = partition_outcome_cases(
                 &mut partitioner,
                 cursor,
@@ -562,7 +521,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             // Never combine different C outcomes. Every alternative here
             // was checked against the very same incoming candidate.
             if (split_path || !coverage.nested.is_empty())
-                && logical_split
                 && let Some((common, mut joined)) = original
             {
                 let mut survivors = live.iter().copied().peekable();

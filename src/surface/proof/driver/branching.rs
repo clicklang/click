@@ -1176,20 +1176,67 @@ pub(in crate::surface::proof) fn interpret_sequence<S, T, E>(
     })
 }
 
-/// A linear prefix or restoration scope supplies only continuing operations.
-pub(in crate::surface::proof) fn interpret_linear_sequence<S, T, E>(
+/// Between returned splits, a proven join (or a unique first input)
+/// supplies one cursor. Until then coverage owns any unchecked prefix.
+/// An empty shared prefix still carries the preceding join's bindings.
+pub(in crate::surface::proof) struct ReturnSequence<'a> {
+    pub(in crate::surface::proof) join_root: Option<usize>,
+    pub(in crate::surface::proof) shared: Option<&'a [DeferredPostExecutionTactic]>,
+    deferred: &'a [DeferredPostExecutionTactic],
+}
+
+impl<'a> ReturnSequence<'a> {
+    pub(in crate::surface::proof) fn prepare<T>(
+        pending: &'a [DeferredPostExecutionTactic],
+        split: &DeferredPostExecutionTactic,
+        first: bool,
+        mut incoming: impl Iterator<Item = T>,
+        checked: impl FnOnce(&T, usize) -> bool,
+    ) -> Option<Self> {
+        let sole = incoming.next().filter(|_| incoming.next().is_none());
+        let join_root = (sole.is_some() && matches!(
+            split.tactic,
+            PostExecutionTactic::If { execution_route: None, .. } | PostExecutionTactic::Match { .. }
+        )).then_some(split.source_index);
+        let shared = match (sole, pending.split_first()) {
+            (Some(sole), Some((join, rest))) if checked(&sole, join.source_index) => Some(rest),
+            _ if first && join_root.is_some() => Some(pending),
+            _ if split.reads_deferred_binding => return None,
+            _ => None,
+        };
+        Some(Self {
+            join_root,
+            shared: shared.filter(|_| !pending.is_empty()),
+            deferred: if shared.is_none() { pending } else { &[] },
+        })
+    }
+
+    pub(in crate::surface::proof) fn enter(
+        &self,
+        cursor: &mut SequenceStack<'a, DeferredPostExecutionTactic, Option<usize>, ()>,
+    ) {
+        if !self.deferred.is_empty() {
+            cursor.enter(self.deferred, None, None, None);
+        }
+    }
+}
+
+/// Hand the remaining operations to the contract cursor as soon as an
+/// enclosing obligation is reached. Certificates carry their own sites.
+pub(in crate::surface::proof) fn interpret_return_prefix<S, E>(
     state: S,
-    steps: impl IntoIterator<Item = T>,
-    mut advance: impl FnMut(S, T) -> Result<(S, E), ClickError>,
-) -> Result<(S, Vec<E>), ClickError> {
-    let result = interpret_sequence(state, steps, |state, step| {
+    steps: &[DeferredPostExecutionTactic],
+    mut advance: impl FnMut(S, &DeferredPostExecutionTactic) -> Result<(S, E), ClickError>,
+) -> Result<(S, Vec<(usize, E)>), ClickError> {
+    let prefix = steps
+        .iter()
+        .take_while(|step| !step.tactic.enters_contract_cursor());
+    let result = interpret_sequence(state, prefix, |state, step| {
         let (next, evidence) = advance(state, step)?;
-        Ok(ArmResult::continuing(next, evidence))
+        Ok(ArmResult::continuing(next, (step.source_index, evidence)))
     })?;
     Ok((
-        result
-            .continuation
-            .expect("linear operation always continues"),
+        result.continuation.expect("prefix operations continue"),
         result.evidence,
     ))
 }

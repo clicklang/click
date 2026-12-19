@@ -2933,25 +2933,34 @@ fn advance_refuting_bridge<'a>(
             presentation.refuting_exit_match_arm = true;
         })?;
     }
-    for indexed in tactics {
-        proof = proof.at_source_tactic(indexed.source_index);
-        // Leaving a join does not make an impossible constructor a
-        // function return. Keep the finish at its position in the proof.
-        if matches!(indexed.tactic, ProofTactic::Finish) {
-            proof = proof.retain_proposition_arm_finish();
-            continue;
-        }
-        let claim_label = proof.claim_label().as_str().to_string();
-        proof = driven!(apply_frontier_source_tactic(
-            proof,
-            indexed,
-            expansion_capture.as_deref_mut(),
-            proof_site,
-            owning_source_index,
-            Some(&claim_label),
-        ));
-    }
-    Ok(Ok(proof))
+    let mut cursor = LiveArm::function(None::<()>, Some(()));
+    let checked = cursor.interpret_steps(
+        (),
+        proof,
+        tactics,
+        |proof| proof,
+        |(), proof, indexed, event| {
+            let proof = proof.at_source_tactic(indexed.source_index);
+            let proof = match event {
+                // A constructor refutation has no C return to attach.
+                LiveStep::Finish(..) => proof.retain_proposition_arm_finish(),
+                LiveStep::Run(_) => {
+                    let claim_label = proof.claim_label().as_str().to_string();
+                    apply_frontier_source_tactic(
+                        proof,
+                        indexed,
+                        expansion_capture.as_deref_mut(),
+                        proof_site,
+                        owning_source_index,
+                        Some(&claim_label),
+                    )?
+                    .map_err(DriverStop::Declined)?
+                }
+            };
+            Ok(ArmResult::continuing((), proof))
+        },
+    );
+    driven_result(checked.map(|result| result.evidence))
 }
 
 fn execution_region_leading_tactic(region: &InternalProofNode) -> Option<&IndexedTactic> {
@@ -3008,7 +3017,7 @@ fn live_closer_error(proof: Proof<'_>, last: &IndexedTactic) -> ClickError {
 
 fn refuting_arm_prefix(
     arm: &InternalProofNode,
-    mut can_finish: bool,
+    can_finish: bool,
 ) -> Option<(&[IndexedTactic], &IndexedTactic)> {
     let InternalProofNode::Linear {
         tactics,
@@ -3023,7 +3032,7 @@ fn refuting_arm_prefix(
         ProofTactic::Close | ProofTactic::CloseUnreachable
     ) && matches!(continuation.as_ref(), InternalProofNode::Done)
         && prefix.iter().all(|indexed| match indexed.tactic {
-            ProofTactic::Finish => std::mem::take(&mut can_finish),
+            ProofTactic::Finish => can_finish,
             _ => bridges_without_executing(&indexed.tactic),
         }))
     .then_some((prefix, last))
