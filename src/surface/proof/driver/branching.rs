@@ -233,6 +233,11 @@ impl<'r, 'a, E> LiveArm<EnclosingArm<'r, 'a>, E> {
             proof,
             |_| steps.next(),
             |state, mut proof, step| {
+                // A loop can finish the last path inside a linear run.
+                let current = proof.proof();
+                current
+                    .execution_continuation()
+                    .check_indexed(current, step)?;
                 let event = if matches!(step.tactic, ProofTactic::Finish) {
                     let (owner, evidence) = self.finish().ok_or_else(|| {
                         proof

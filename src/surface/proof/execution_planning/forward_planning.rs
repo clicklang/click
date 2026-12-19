@@ -159,7 +159,7 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
                     clause.initialize_proof().unwrap_or(&default_initialization),
                 )
             });
-            let mut iteration_contexts = Vec::new();
+            let mut contexts = contexts;
             let mut initialization_path_certificates = Vec::new();
             let mut checked_initializations = Vec::new();
             let mut preservation_path_certificates = Vec::new();
@@ -173,7 +173,7 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
                 .and_then(StructuralClause::otherwise_proof)
                 .and_then(SourceProof::tactics)
                 .is_some_and(|tactics| !tactics.is_empty());
-            for context in &contexts {
+            for context in &mut contexts {
                 let mut final_exit_candidates = Vec::new();
                 let mut early_exits = Vec::new();
                 let mut back_edges = Vec::new();
@@ -336,6 +336,10 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
                                 },
                             )
                         })?;
+                        // A body join can leave fresh identities in the exit state.
+                        context.next_kernel_variable = context
+                            .next_kernel_variable
+                            .max(result.next_kernel_variable);
                         verified_loop_rules.extend(result.nested_loop_rules);
                         final_exit_candidates.extend(result.final_exit_candidates);
                         early_exits.extend(result.early_exits);
@@ -352,20 +356,6 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
                         }
                         entry_certificates.push(result.certificate);
                     }
-                    iteration_contexts.push(PlanningExecutionContext {
-                        state: preservation.state().clone(),
-                        pure_facts,
-                        surface_propositions: context.surface_propositions.clone(),
-                        recorded_states: context.recorded_states.clone(),
-                        case_path: context.case_path.clone(),
-                        next_opaque_call: context.next_opaque_call,
-                        // The head state this context carries holds the
-                        // identities the head invented; continue from where
-                        // that left the counter, not from where it started.
-                        next_kernel_variable: preservation.next_kernel_variable(),
-                        finishes_loop_guard: context.finishes_loop_guard,
-                        resume_at_statement: context.resume_at_statement,
-                    });
                 }
                 // Keep the existing identical-certificate path. Only differing
                 // proofs need a tree of the guard decisions that distinguish them.

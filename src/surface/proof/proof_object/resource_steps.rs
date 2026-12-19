@@ -2416,9 +2416,9 @@ impl<'a> Proof<'a> {
         &self,
         resource: &OpenTarget,
         restoration: &OpenResourceRestoration,
-    ) -> Option<ProofTactic> {
+    ) -> Result<Option<ProofTactic>, ClickError> {
         use crate::kernel::IteratedStep;
-        match (resource, restoration) {
+        Ok(match (resource, restoration) {
             (
                 _,
                 OpenResourceRestoration::Declared {
@@ -2430,28 +2430,31 @@ impl<'a> Proof<'a> {
             }
             (OpenTarget::Iterated(target), OpenResourceRestoration::Iterated(step)) => {
                 let mut target = target.clone();
-                if let IteratedStep::FoldSlot { index, .. } = step.as_ref()
-                    && let ProofContext::Execution(context) = self.context.as_ref()
-                    && let Some(view) = self.outcome_fixed_state_view()
-                {
-                    let frame = view.fixed_state;
+                if let IteratedStep::FoldSlot { index, .. } = step.as_ref() {
+                    let view = self.outcome_fixed_state_view().ok_or_else(|| {
+                        self.step_error("the returned slot requires a checked function outcome")
+                    })?;
+                    let _names = self.requirement_binder_name_scope();
                     let _points = surface_synthesis::SynthesisRecordedPointsScope::enter(
-                        frame.recorded_states,
+                        view.fixed_state.recorded_states,
                     );
-                    if let Some(spelling) =
-                        surface_synthesis::synthesize_surface_machine_operand_expression(
-                            index.operand_view(),
-                            context.parameter_binding(),
-                            frame.state,
-                        )
-                    {
-                        target.index = Some(spelling);
-                    }
+                    let site = surface_synthesis::RaisingSite {
+                        parameter_binding: view.parameter_binding,
+                        entry: Some(view.fixed_state.pre_state),
+                        state: view.fixed_state.state,
+                        names: &BTreeMap::new(),
+                    };
+                    target.index =
+                        Some(site.machine_operand(index.operand_view()).ok_or_else(|| {
+                            self.step_error(
+                                "cannot raise the selected slot index at the iteration return",
+                            )
+                        })?);
                 }
                 Some(ProofTactic::Iterated(IteratedTactic::Fold(target)))
             }
             _ => unreachable!("with records its selected restoration"),
-        }
+        })
     }
 
     pub(in crate::surface::proof) fn holds_iterated_scope(

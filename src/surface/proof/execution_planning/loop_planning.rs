@@ -1463,6 +1463,8 @@ fn preservation_step_paths<'a>(
 }
 
 pub(in crate::surface::proof) struct LoopPreservationProofResult {
+    /// The highest identity counter reached by any checked body arm.
+    pub(in crate::surface::proof) next_kernel_variable: u64,
     pub(in crate::surface::proof) return_proofs: Vec<Arc<LoopReturnProof>>,
     pub(in crate::surface::proof) certificate: ProofCertificate,
     pub(in crate::surface::proof) final_exit_candidates: Vec<LoopFinalExitCandidate>,
@@ -1779,6 +1781,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
     let mut seen_final_exits = SeenLoopExits::default();
     let mut seen_early_exits = SeenLoopExits::default();
     let mut back_edge_states = Vec::new();
+    let mut next_kernel_variable = preservation.next_kernel_variable();
 
     let mut nested_loop_rules = Vec::new();
 
@@ -1994,6 +1997,8 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             back_edge_states.push(state.clone());
         }
         let checked_execution = checked.execution_view()?.execution.clone();
+        next_kernel_variable =
+            next_kernel_variable.max(checked_execution.core.kernel_variable_mark());
         // An inner loop may return while this iteration continues. Export
         // those checked terminal paths through the outer rule as well.
         for pending in checked_execution.core.pending_loop_returns() {
@@ -2297,6 +2302,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
         }
     }
     Ok(LoopPreservationProofResult {
+        next_kernel_variable,
         return_proofs,
         certificate,
         final_exit_candidates,

@@ -6833,11 +6833,16 @@ fn trace_completion_from_entry<E: std::borrow::Borrow<CheckedExecutionEvent>>(
     // Only the last checked statement can be the function's implicit return.
     // Earlier normal statements may still have resource exchanges before a
     // source tail. One reverse pass keeps this decision linear in the trace.
-    let last_statement = checked_void_fallthrough
+    // A checked refutation ends a live path before implicit fallthrough.
+    // An explicit return still completes the trace at its statement.
+    let last_control = checked_void_fallthrough
         .then(|| {
-            events
-                .iter()
-                .rposition(|event| matches!(event.borrow(), CheckedExecutionEvent::Statement(_)))
+            events.iter().rposition(|event| {
+                matches!(
+                    event.borrow(),
+                    CheckedExecutionEvent::Statement(_) | CheckedExecutionEvent::RefutedFrontier(_)
+                )
+            })
         })
         .flatten();
     let mut interface_execution_facts: crate::kernel::ExecutionFacts = Vec::new().into();
@@ -6866,7 +6871,7 @@ fn trace_completion_from_entry<E: std::borrow::Borrow<CheckedExecutionEvent>>(
                             value: ProgramValue::Void.into(),
                             state: state.clone(),
                         };
-                        if last_statement == Some(index) {
+                        if last_control == Some(index) {
                             return_origin = Some(outcome.clone());
                             completed = Some((returning, context));
                         } else {

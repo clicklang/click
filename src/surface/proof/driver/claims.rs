@@ -6336,7 +6336,7 @@ fn finish_ordered_proof<'a>(
                                     }
                                     if !already_restored
                                         && let Some(tactic) = required_outcome(&outcome_proof)?
-                                            .iteration_return_fold(resource, restoration)
+                                            .iteration_return_fold(resource, restoration)?
                                     {
                                         path_surface_post_tactics.push(tactic);
                                     }
