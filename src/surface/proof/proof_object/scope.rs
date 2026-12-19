@@ -1337,7 +1337,7 @@ impl<'a> Proof<'a> {
                 // frontier can carry the range spelling without a lowering
                 // chain. Its scoped binder opens the guard on replay too.
                 None => matches!(
-                    self.surface_goal(),
+                    self.goal_spelling(),
                     Some(SyntaxProposition::RangeAll { .. })
                 ),
                 _ => false,
@@ -1370,7 +1370,7 @@ impl<'a> Proof<'a> {
                 // that proof as a fact inside the scope opened by the guard.
                 // Recheck the shortened goal before publishing the replacement.
                 _ => {
-                    let Some(proposition) = introduced.surface_goal().cloned() else {
+                    let Some(proposition) = introduced.goal_spelling() else {
                         return Ok(completed);
                     };
                     let tactics = [
@@ -1462,8 +1462,7 @@ impl<'a> Proof<'a> {
         }
         let body = completed.certificate_since(&self.checkpoint())?;
         let proposition = self
-            .surface_goal()
-            .cloned()
+            .goal_spelling()
             .ok_or_else(|| self.step_error("completed application has no source goal"))?;
         let kernel = self
             .goal()
