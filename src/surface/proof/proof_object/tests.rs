@@ -5402,10 +5402,10 @@ fn smart_retry_falls_back_from_mismatching_registry_to_exact_synthesized_existen
     )
     .unwrap();
     let actual = at_call
-        .lower_surface_proposition_direct(proposition, "synthesized retry")
+        .lower_surface_proposition(proposition, "synthesized retry")
         .unwrap();
     let expected = at_call
-        .lower_surface_proposition_direct(&expected, "expected retry")
+        .lower_surface_proposition(&expected, "expected retry")
         .unwrap();
     assert!(crate::kernel::proof::propositions_are_alpha_equal(
         &actual, &expected
@@ -15448,7 +15448,7 @@ fn proposed_goal_spelling_retains_unproved_domains_for_the_driver() {
         &theorems,
     );
     let (target_kernel, requirements) =
-        probe_open_obligations(|| root.lower_surface_proposition_direct(target, "target"));
+        probe_open_obligations(|| root.lower_surface_proposition(target, "target"));
     let target_kernel = target_kernel.unwrap();
     assert!(!requirements.recorded.is_empty());
     let mut recorded = SurfacePropositionMap::default();

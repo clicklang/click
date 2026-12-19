@@ -3636,13 +3636,6 @@ impl<'a> Proof<'a> {
         self.state().locals().values.get(name)
     }
 
-    pub(super) fn has_proof_local_binding(&self, name: &SurfaceBinder) -> bool {
-        let locals = self.state().locals();
-        locals.values.contains_key(name)
-            || locals.integer_values.contains_key(name)
-            || locals.algebraic_values.contains_key(name)
-    }
-
     /// Every proof local in scope at this point, by name: a proof `match`
     /// arm's bindings, `let { ... } = unfold(...)` names, call-result binders, loop
     /// binders. Loop clauses written in this scope are resolved through it.
@@ -3974,7 +3967,7 @@ impl<'a> Proof<'a> {
         candidate: &SyntaxProposition,
     ) -> Result<Proposition, ClickError> {
         super::execution_planning::without_open_obligation_probe(|| {
-            self.lower_surface_proposition_direct(candidate, "proposition spelling")
+            self.lower_surface_proposition(candidate, "proposition spelling")
         })
     }
 

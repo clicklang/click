@@ -1703,8 +1703,7 @@ impl<'a> Proof<'a> {
                 operator: ComparisonOperator::Equal,
                 right: SyntaxTerm::IntegerLiteral("0".into()),
             };
-            let Ok(lowered) =
-                self.lower_surface_proposition_direct(&probe, "signed arithmetic step term")
+            let Ok(lowered) = self.lower_surface_proposition(&probe, "signed arithmetic step term")
             else {
                 continue;
             };
@@ -1762,7 +1761,7 @@ impl<'a> Proof<'a> {
             right: SyntaxTerm::IntegerLiteral("0".into()),
         };
         let Ok(Proposition::ConditionIs(condition, true)) =
-            self.lower_surface_proposition_direct(&probe, "signed arithmetic step term")
+            self.lower_surface_proposition(&probe, "signed arithmetic step term")
         else {
             return false;
         };

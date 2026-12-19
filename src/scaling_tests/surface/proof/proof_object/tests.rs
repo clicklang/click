@@ -80,7 +80,7 @@ fn a_missing_premise_spelling_walks_recorded_history_only_once() {
             crate::surface::proof::ProofSearch::available_surface_fact(&(root), &surfaces, &named)
                 .expect("a named current value remains available");
         assert_eq!(
-            root.lower_surface_proposition_direct(&spelled, "named control")
+            root.lower_surface_proposition(&spelled, "named control")
                 .unwrap(),
             named
         );
@@ -1433,10 +1433,12 @@ fn completed_goal_retention_validates_current_source_after_stale_recording() {
             &theorems,
             &[],
         );
+        // A recorded spelling never changes what a written proposition
+        // means: `len` is read in the current state.
         assert_eq!(
             root.lower_surface_proposition(&surface, "stale source")
                 .unwrap(),
-            old_goal
+            current_goal
         );
         let completed = root.driver().apply_step(ProofStep::CloseByFact).unwrap();
         let (retained, units) = crate::instrumentation::measure_deterministic_work(|| {
@@ -1674,7 +1676,7 @@ fn current_scalar_premise_spelling_ignores_unrelated_recorded_states() {
         assert!(!proposition_contains_at_expression(&surface));
         assert!(!proposition_contains_old_expression(&surface));
         assert_eq!(
-            root.lower_surface_proposition_direct(&surface, "current premise control")
+            root.lower_surface_proposition(&surface, "current premise control")
                 .unwrap(),
             current
         );
@@ -1688,7 +1690,7 @@ fn current_scalar_premise_spelling_ignores_unrelated_recorded_states() {
                 || proposition_contains_old_expression(&old_surface)
         );
         assert_eq!(
-            root.lower_surface_proposition_direct(&old_surface, "old premise control")
+            root.lower_surface_proposition(&old_surface, "old premise control")
                 .unwrap(),
             old
         );
@@ -1784,7 +1786,7 @@ fn mixed_entry_and_current_premise_spelling_ignores_unrelated_states() {
         let spelled = spelled.expect("entry and current states together name this fact");
         assert!(proposition_contains_old_expression(&spelled));
         assert_eq!(
-            root.lower_surface_proposition_direct(&spelled, "mixed premise control")
+            root.lower_surface_proposition(&spelled, "mixed premise control")
                 .unwrap(),
             kernel
         );
@@ -2025,7 +2027,7 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
         );
         assert_eq!(
             recorded
-                .lower_surface_proposition_direct(&alias_surface, "retained store source control")
+                .lower_surface_proposition(&alias_surface, "retained store source control")
                 .unwrap(),
             facts[0]
         );
@@ -2392,7 +2394,7 @@ fn smart_goal_spelling_does_not_scan_ambient_facts_or_same_value_names() {
         });
         let spelled = spelled.expect("a smart goal retains its structural name");
         assert_eq!(
-            root.lower_surface_proposition_direct(&spelled, "round trip")
+            root.lower_surface_proposition(&spelled, "round trip")
                 .unwrap(),
             goal
         );
@@ -2947,7 +2949,7 @@ fn retained_conditional_premise_spelling_does_not_search_state_history() {
         });
         let spelled = spelled.expect("the selected conditional equality has a source form");
         let lowered = root
-            .lower_surface_proposition_direct(&spelled, "conditional round trip")
+            .lower_surface_proposition(&spelled, "conditional round trip")
             .unwrap();
         assert!(
             crate::kernel::proof::fact_reasoning::listed_comparison_fact_is_available(

@@ -480,10 +480,6 @@ impl<'a> Proof<'a> {
         theorem_environment: &'a TheoremEnvironment,
         effect_facts: &(impl ExecutionFactSource + ?Sized),
     ) -> Self {
-        let lowering_context = resource_context_observable_facts_for_proof(
-            fixed_state.state.resources(),
-            facts.clone(),
-        );
         let goal = goal(BranchState {
             facts,
             execution: None,
@@ -501,7 +497,6 @@ impl<'a> Proof<'a> {
                 spec_definitions,
                 theorem_environment,
                 effect_facts: effect_facts.persistent_facts(),
-                lowering_context,
                 nested_tactic_capture: None,
                 clause_scope: None,
             })),

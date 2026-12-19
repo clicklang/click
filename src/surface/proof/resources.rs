@@ -2362,15 +2362,6 @@ fn append_resource_context_observable_facts_with_store<F: ResourcePureFacts>(
     }
 }
 
-pub(super) fn resource_context_observable_facts_for_proof(
-    resources: &ResourceContext,
-    facts: PureFactStore,
-) -> PureFactStore {
-    let mut facts = ProofResourcePureFacts::new(facts);
-    append_resource_context_observable_facts_with_store(resources, &mut facts);
-    facts.facts
-}
-
 fn describe_resource_context_validity_error(
     error: ResourceContextValidityError,
     parameter_binding: ParameterBinding<'_>,

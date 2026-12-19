@@ -80,7 +80,7 @@ impl Proof<'_> {
         {
             recorded.clone()
         } else {
-            self.lower_surface_proposition_direct(target, "reveal application")?
+            self.lower_surface_proposition(target, "reveal application")?
         };
         let body_surface = self
             .unfold_predicate_surface(definitions.predicates, target, std::slice::from_ref(name))

@@ -731,7 +731,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 // to succeed using only the listed premises.
                 let fields = crate::kernel::TransportFieldScope::enter();
                 if input
-                    .lower_surface_proposition_direct(target, "preserve goal")
+                    .lower_surface_proposition(target, "preserve goal")
                     .is_err()
                 {
                     continue;
@@ -7235,7 +7235,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 })
                 .filter_map(|surface| {
                     let lowered = search_input
-                        .lower_surface_proposition_direct(&surface, "conditional goal guard")
+                        .lower_surface_proposition(&surface, "conditional goal guard")
                         .ok()?;
                     Some((lowered, surface))
                 })
@@ -9747,8 +9747,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_projected_state_transport");
-        let Ok(lowered) = search_input
-            .lower_surface_proposition_direct(source, "smart projected transport source")
+        let Ok(lowered) =
+            search_input.lower_surface_proposition(source, "smart projected transport source")
         else {
             check_verification_deadline()?;
             return Ok(None);
@@ -11418,7 +11418,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let named =
             crate::surface::rewrite_click_proposition_by_surface_equality(surface, &equality)?;
         search_input
-            .lower_surface_proposition_direct(&named, "returned pointer premise form")
+            .lower_surface_proposition(&named, "returned pointer premise form")
             .is_ok_and(|lowered| {
                 lowered == *kernel || condition_polarity_equivalent(&lowered, kernel)
             })
@@ -12445,7 +12445,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 // certificate it expands to is planned from the premises'
                 // kernel forms and spells the goal from their operands.
                 let nonnegative_kernel = joined
-                    .lower_surface_proposition_direct(
+                    .lower_surface_proposition(
                         &nonnegative_surface,
                         "nonnegative predecessor premise",
                     )
@@ -12569,7 +12569,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         };
         let equality = comparison(left.clone(), right.clone());
         let lowered = input
-            .lower_surface_proposition_direct(&equality, "excluded word equality")
+            .lower_surface_proposition(&equality, "excluded word equality")
             .ok()?;
         let Proposition::ConditionIs(condition, truth) = &lowered else {
             return None;
@@ -12858,8 +12858,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_ordinary_fact_transport");
-        let source_fact =
-            search_input.lower_surface_proposition_direct(source, "selected fact source")?;
+        let source_fact = search_input.lower_surface_proposition(source, "selected fact source")?;
         let source_known = search_input.facts().pure_known_available(&source_fact);
         if source_known
             && let Some(proof) = attempt::candidate_outcome(
@@ -12985,7 +12984,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 single_statement_preservation_premise(source, target, premises)
             && let Some(execution) = search_input.execution()
             && let Some(Proposition::ResourceSeparate { left, .. }) = attempt::candidate_outcome(
-                search_input.lower_surface_proposition_direct(&separation, "transport separation"),
+                search_input.lower_surface_proposition(&separation, "transport separation"),
             )?
             && let crate::kernel::Resource::Footprint(footprint) = left.as_ref()
             && crate::kernel::MemoryStateIdentity::of(&footprint.after)
@@ -13001,7 +13000,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         }
         if let Some((steps, narrow_range)) = viewability_restriction_steps(source, target, premises)
             && let Some(target_fact) = attempt::candidate_outcome(
-                search_input.lower_surface_proposition_direct(target, "transport target"),
+                search_input.lower_surface_proposition(target, "transport target"),
             )?
         {
             let same_state = match (source_fact, &target_fact) {
@@ -13766,7 +13765,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             // Select the exact semantic premise before constructing its
             // `have`: a cached historical spelling may read a newer cell.
             let cited = proof
-                .lower_surface_proposition_direct(&source, "selected atomic premise")
+                .lower_surface_proposition(&source, "selected atomic premise")
                 .map_err(|_| ())?;
             if &cited != premise {
                 return Err(());
