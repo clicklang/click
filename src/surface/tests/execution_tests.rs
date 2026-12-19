@@ -1312,21 +1312,15 @@ fn bounded_execute_resumes_and_explores_symbolic_branches() {
                 theorem.expansion_blocker()
             )
         });
-        let proof_if = expanded
+        let branch = expanded
             .iter()
             .find_map(|tactic| match tactic {
-                ProofTactic::If(proof_if) => Some(proof_if),
+                ProofTactic::Branch(branch) => Some(branch),
                 _ => None,
             })
             .expect("bounded branch execution should retain its surface branch");
-        assert_eq!(
-            proof_if.then_tactics.last(),
-            Some(&ProofTactic::CloseByFact)
-        );
-        assert_eq!(
-            proof_if.else_tactics.last(),
-            Some(&ProofTactic::CloseByFact)
-        );
+        assert_eq!(branch.then_tactics.last(), Some(&ProofTactic::CloseByFact));
+        assert_eq!(branch.else_tactics.last(), Some(&ProofTactic::CloseByFact));
         ProofCertificate::from_proof_tactics(&expanded)
             .expect("bounded branch expansion should be a surface certificate");
     }
