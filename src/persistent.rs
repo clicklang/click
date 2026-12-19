@@ -80,8 +80,9 @@ pub(crate) fn record_persistent_work(units: usize) {
 #[cfg(not(any(test, feature = "test-support")))]
 pub(crate) fn record_persistent_work(_units: usize) {}
 
-/// A persistent AVL map. Clones share the complete root; updating one key
-/// copies only the search path and any rotation nodes.
+/// A persistent AVL map. Clones share the complete root. Mutable updates
+/// reuse exclusive nodes and copy only the search path and rotation nodes
+/// where sharing requires it.
 #[derive(Clone)]
 pub struct PersistentMap<K, V> {
     root: Option<Arc<Node<K, V>>>,
@@ -296,11 +297,15 @@ impl<K: Ord, V> PersistentMap<K, V> {
 
     /// Update one binding while retaining structural sharing with cloned maps.
     pub fn insert(&mut self, key: K, value: V) {
-        *self = self.with_inserted(key, value);
+        self.len += usize::from(Node::insert_mut(
+            &mut self.root,
+            Arc::new(key),
+            Arc::new(value),
+        ));
     }
 
     pub fn remove(&mut self, key: &K) {
-        *self = self.without_key(key);
+        self.len -= usize::from(Node::remove_mut(&mut self.root, key));
     }
 
     pub(crate) fn without_key(&self, key: &K) -> Self {
@@ -470,9 +475,9 @@ impl<'a, K: Ord, V> Iterator for PersistentMapDiff<'a, K, V> {
 
 impl<K: Ord, V> FromIterator<(K, V)> for PersistentMap<K, V> {
     fn from_iter<T: IntoIterator<Item = (K, V)>>(iter: T) -> Self {
-        iter.into_iter().fold(Self::default(), |map, (key, value)| {
-            map.with_inserted(key, value)
-        })
+        let mut map = Self::default();
+        map.extend(iter);
+        map
     }
 }
 
@@ -990,6 +995,156 @@ pub(crate) fn remove_node<N: AvlNode<Key: Ord>>(
     }
 }
 
+// A shared ancestor makes its entire subtree observable by another snapshot,
+// even when an individual child has a single strong reference. Descend only
+// through exclusive links. Arc::get_mut also protects weak memo identities.
+impl<K: Ord, V> Node<K, V> {
+    fn insert_mut(link: &mut Option<Arc<Self>>, key: Arc<K>, value: Arc<V>) -> bool {
+        let Some(node) = link.as_mut().and_then(Arc::get_mut) else {
+            let (root, inserted) = insert_node(link.as_ref(), key, value);
+            *link = Some(root);
+            return inserted;
+        };
+        record_persistent_work(1);
+        let inserted = match key.cmp(&node.key) {
+            Ordering::Less => Self::insert_mut(&mut node.left, key, value),
+            Ordering::Greater => Self::insert_mut(&mut node.right, key, value),
+            Ordering::Equal => {
+                node.key = key;
+                node.value = value;
+                false
+            }
+        };
+        if inserted {
+            node.rebalance();
+        }
+        inserted
+    }
+
+    fn remove_mut(link: &mut Option<Arc<Self>>, key: &K) -> bool {
+        let Some(node) = link.as_mut().and_then(Arc::get_mut) else {
+            let (root, removed) = remove_node(link.as_ref(), key);
+            if removed {
+                *link = root;
+            }
+            return removed;
+        };
+        record_persistent_work(1);
+        let removed = match key.cmp(&node.key) {
+            Ordering::Less => Self::remove_mut(&mut node.left, key),
+            Ordering::Greater => Self::remove_mut(&mut node.right, key),
+            Ordering::Equal => {
+                if node.left.is_none() || node.right.is_none() {
+                    *link = node.left.take().or_else(|| node.right.take());
+                    return true;
+                }
+                (node.key, node.value) = Self::pop_first(&mut node.right);
+                true
+            }
+        };
+        if removed {
+            node.rebalance();
+        }
+        removed
+    }
+
+    fn pop_first(link: &mut Option<Arc<Self>>) -> (Arc<K>, Arc<V>) {
+        let root = link.as_mut().expect("successor subtree");
+        let Some(node) = Arc::get_mut(root) else {
+            let (rest, key, value) = remove_leftmost(root);
+            *link = rest;
+            return (key, value);
+        };
+        record_persistent_work(1);
+        if node.left.is_none() {
+            let first = (node.key.clone(), node.value.clone());
+            *link = node.right.take();
+            return first;
+        }
+        let first = Self::pop_first(&mut node.left);
+        node.rebalance();
+        first
+    }
+}
+
+impl<K, V> Node<K, V> {
+    fn refresh(&mut self) {
+        record_persistent_work(1);
+        self.height = 1 + node_height(self.left.as_ref()).max(node_height(self.right.as_ref()));
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            self.subtree_len = 1
+                + self.left.as_ref().map_or(0, |n| n.subtree_len)
+                + self.right.as_ref().map_or(0, |n| n.subtree_len);
+        }
+    }
+
+    fn skew(&self) -> i32 {
+        i32::from(node_height(self.left.as_ref())) - i32::from(node_height(self.right.as_ref()))
+    }
+
+    fn rebalance(&mut self) {
+        let skew = self.skew();
+        if skew > 1 {
+            let left = self.left.as_mut().unwrap();
+            if left.skew() < 0 {
+                Self::rotation_node(left).rotate_left();
+            }
+            self.rotate_right();
+        } else if skew < -1 {
+            let right = self.right.as_mut().unwrap();
+            if right.skew() > 0 {
+                Self::rotation_node(right).rotate_right();
+            }
+            self.rotate_left();
+        } else {
+            self.refresh();
+        }
+    }
+
+    // Removal can promote a sibling shared with another snapshot. make_mut
+    // clones shared nodes and detaches weak memo entries on otherwise unique ones.
+    fn rotation_node(link: &mut Arc<Self>) -> &mut Self {
+        #[cfg(any(test, feature = "test-support"))]
+        if Arc::get_mut(link).is_none() {
+            NODE_ALLOCATIONS.with(|n| n.set(n.get() + 1));
+        }
+        Arc::make_mut(link)
+    }
+
+    fn rotate_left(&mut self) {
+        let mut right = self.right.take().unwrap();
+        let demoted = Self::rotation_node(&mut right);
+        std::mem::swap(self, demoted);
+        demoted.right = self.left.take();
+        demoted.refresh();
+        self.left = Some(right);
+        self.refresh();
+    }
+
+    fn rotate_right(&mut self) {
+        let mut left = self.left.take().unwrap();
+        let demoted = Self::rotation_node(&mut left);
+        std::mem::swap(self, demoted);
+        demoted.left = self.right.take();
+        demoted.refresh();
+        self.right = Some(left);
+        self.refresh();
+    }
+}
+
+// Rotations during removal may promote a sibling still in another snapshot.
+impl<K, V> Clone for Node<K, V> {
+    fn clone(&self) -> Self {
+        build_node(
+            self.key.clone(),
+            self.value.clone(),
+            self.left.clone(),
+            self.right.clone(),
+        )
+    }
+}
+
 fn make_node<K, V>(
     key: Arc<K>,
     value: Arc<V>,
@@ -1035,8 +1190,84 @@ pub fn measure_persistent_work<R>(operation: impl FnOnce() -> R) -> (R, usize) {
 }
 
 #[cfg(test)]
+#[path = "scaling_tests/persistent.rs"]
+mod scaling_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rotation_preserves_shared_and_memoized_siblings() {
+        let mut map: PersistentMap<_, _> = [(2, 100), (1, 1), (4, 4), (3, 3), (5, 5)]
+            .into_iter()
+            .collect();
+        let snapshot = map.clone();
+        let mut memo = PersistentMapMaxMemo::new(|v: &usize| Some(*v));
+        assert_eq!(memo.maximum(&map), Some(100));
+        // Copy the left path, then rotate through the untouched right sibling.
+        map.insert(1, 101);
+        assert_eq!(memo.maximum(&snapshot), Some(100));
+        map.remove(&1);
+        assert_eq!(memo.maximum(&map), Some(100));
+        assert_eq!(snapshot.get(&1), Some(&1));
+        assert_eq!(snapshot.len(), 5);
+
+        // With just weak memo entries left, a rotation must still detach
+        // the old sibling identity before changing its cached maximum.
+        let mut map = snapshot;
+        map.insert(1, 101);
+        map.remove(&1);
+        assert_eq!(memo.maximum(&map), Some(100));
+        map.insert(1, 101);
+        assert_eq!(memo.maximum(&map), Some(101));
+        map.remove(&1);
+        assert_eq!(memo.maximum(&map), Some(100));
+    }
+
+    #[test]
+    fn mutable_updates_agree_with_path_copying_across_forks() {
+        fn compare(a: Option<&Node<u32, u32>>, b: Option<&Node<u32, u32>>) {
+            match (a, b) {
+                (None, None) => (),
+                (Some(a), Some(b)) => {
+                    assert_eq!(
+                        (&a.key, &a.value, a.height, a.subtree_len),
+                        (&b.key, &b.value, b.height, b.subtree_len)
+                    );
+                    assert!(a.skew().abs() <= 1);
+                    compare(a.left.as_deref(), b.left.as_deref());
+                    compare(a.right.as_deref(), b.right.as_deref());
+                }
+                _ => panic!("different tree shapes"),
+            }
+        }
+        let mut actual = PersistentMap::default();
+        let mut expected = PersistentMap::default();
+        let mut seed = 17u32;
+        for round in 0..256 {
+            let snapshot = actual.clone();
+            let old = expected.clone();
+            for _ in 0..32 {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                let key = (seed >> 16) % 200;
+                if seed & 1 == 0 {
+                    actual.insert(key, seed);
+                    expected = expected.with_inserted(key, seed);
+                } else {
+                    actual.remove(&key);
+                    expected = expected.without_key(&key);
+                }
+                assert_eq!(actual.len(), expected.len());
+                compare(actual.root.as_deref(), expected.root.as_deref());
+            }
+            compare(snapshot.root.as_deref(), old.root.as_deref());
+            if round % 5 == 0 {
+                actual = snapshot;
+                expected = old;
+            }
+        }
+    }
 
     #[test]
     fn ordinal_lookup_tracks_rotations_removals_and_forks() {
