@@ -8021,63 +8021,9 @@ pub(in crate::surface) fn validate_region_proof_clause(
         CodeRegion::Loop(_) => {}
     }
 
-    validate_loop_phase_proof("initialize", region_proof_clause.initialize_proof())?;
-    validate_loop_phase_proof("maintain", region_proof_clause.preserve_proof())?;
-    Ok(())
-}
-
-pub(in crate::surface) fn validate_loop_phase_proof(
-    phase: &str,
-    proof: Option<&SourceProof>,
-) -> Result<(), ClickError> {
-    let Some(SourceProof::Script(tactics)) = proof else {
-        return Ok(());
-    };
-    if phase == "maintain" {
-        return Ok(());
-    }
-    validate_loop_initialization_tactics(tactics)
-}
-
-pub(in crate::surface) fn validate_loop_initialization_tactics(
-    tactics: &[ProofTactic],
-) -> Result<(), ClickError> {
-    for tactic in tactics {
-        match tactic {
-            ProofTactic::All(all) => {
-                for arm in &all.arms {
-                    validate_loop_initialization_tactics(&arm.tactics)?;
-                }
-            }
-            ProofTactic::Both(both) => {
-                validate_loop_initialization_tactics(&both.left_tactics)?;
-                validate_loop_initialization_tactics(&both.right_tactics)?;
-            }
-            ProofTactic::Reveal(_)
-            | ProofTactic::ApplyTheorem(_)
-            | ProofTactic::PlannedStep(_)
-            | ProofTactic::Have(_)
-            | ProofTactic::CloseByFact
-            | ProofTactic::Close
-            | ProofTactic::Rewrite(_)
-            | ProofTactic::Solve => {}
-            ProofTactic::If(proof_if) => {
-                validate_loop_initialization_tactics(&proof_if.then_tactics)?;
-                validate_loop_initialization_tactics(&proof_if.else_tactics)?;
-            }
-            ProofTactic::Cases(proof_cases) => {
-                for arm in proof_cases.arms() {
-                    validate_loop_initialization_tactics(arm.tactics())?;
-                }
-            }
-            tactic => {
-                return Err(ClickError::new(format!(
-                    "`initialize` is a pure proof and cannot use `{}`",
-                    validation::tactic_name(tactic)
-                )));
-            }
-        }
-    }
+    // The proposition driver checks an initializer at its fixed state.
+    // A second list of permitted operations here would drift from ordinary
+    // proposition proofs, including their nested arms.
     Ok(())
 }
 

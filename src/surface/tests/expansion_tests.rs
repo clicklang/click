@@ -5879,34 +5879,28 @@ fn a_conditional_produces_clause_is_located_in_its_place() {
     }
 }
 
-/// A `close()` closing an `initialize` script that several invariants share
-/// expands to one step per invariant. A predicate `unfold` is local to its
-/// application: it adds the definition's equivalence as a fact, so the
-/// leading `unfold` stays written once before the generated steps, and each
-/// step closes from it instead of unfolding again.
+/// Selecting the closer never replaces earlier steps, even when a step
+/// established one of the invariant declarations exactly.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.0s in the parallel gate"]
-fn shared_initialize_closer_expansion_replaces_the_script_before_it() {
+fn initialize_closer_expansion_keeps_the_written_prefix() {
     let anchor = "initialize by { reveal(head(box)); ";
     let expanded = expand_mdtest_site_and_reverify(
         "mdtests/loop_decreases_pure_expression.md",
         anchor,
         anchor.len(),
     );
-    assert!(
-        expanded.contains("initialize by { reveal(head(box)); have 0 <= box[0] by {"),
-        "{expanded}"
-    );
-    assert!(
-        expanded.contains("have head(box) == box[0] by {"),
-        "{expanded}"
-    );
     let initialize = &expanded
         [expanded.find("initialize by {").unwrap()..expanded.find("maintain by {").unwrap()];
+    assert!(initialize.starts_with(anchor), "{expanded}");
     assert_eq!(
         initialize.matches("reveal(head(box))").count(),
         1,
+        "{expanded}"
+    );
+    assert!(
+        !initialize.contains("have head(box) == box[0] by"),
         "{expanded}"
     );
 }
@@ -5932,8 +5926,11 @@ fn initialize_expansion_states_the_quantified_span_bound() {
                 .contains("have forall (k: int32) { 0 <= k and k <= n implies k <= 1073741823 }"),
             "{initialization}"
         );
-        assert!(
-            initialization.contains("implies viewable(a[0..k]) }"),
+        assert_eq!(
+            initialization
+                .matches("implies viewable(a[0..k]) }")
+                .count(),
+            1,
             "{initialization}"
         );
         let selected = crate::surface::claim_labels::claim_after_expansion(
@@ -10951,6 +10948,79 @@ fn count_up_with_initialize(phase: &str) -> String {
     )
 }
 
+/// A single conjunction is in focus for the whole script. An independently
+/// finishing arm can split it with `all`; the other arm leaves the same goal
+/// for the shared continuation. A per-declaration interpreter cannot do this.
+#[test]
+fn initialize_has_one_joint_goal_across_finishing_and_continuing_arms() {
+    let source = count_up_with_initialize(
+        r#"            if n == 0 {
+                finish();
+                all {
+                    i <= n => { close(); }
+                    i >= 0 => { close(); }
+                }
+            } else {
+                have i <= n by close();
+            }
+            have i >= 0 by close();
+"#,
+    );
+    let sources = [("count_up.c", COUNT_UP_C)];
+    let claim = crate::surface::claim_labels::claim(&source, &sources, "} ‸by {");
+    let expanded = expand_c_claim_source_by_label(&source, &sources, &claim)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    let entry = expanded
+        .split_once("initialize by")
+        .unwrap()
+        .1
+        .split_once("maintain by")
+        .unwrap()
+        .0;
+    assert_eq!(entry.matches("if n == 0").count(), 1, "{entry}");
+    assert_eq!(entry.matches("finish()").count(), 1, "{entry}");
+    let selected =
+        crate::surface::claim_labels::claim_after_expansion(&source, &expanded, &sources, &claim);
+    without_proof_search_for_claim(&selected, || {
+        verify_c_sources(&expanded, &sources).map_err(|error| error.report())
+    })
+    .unwrap();
+}
+
+#[test]
+fn initialize_joint_goal_rejects_an_unproved_member() {
+    let source = count_up_with_initialize("            have i >= 0 by close();\n")
+        .replace("invariant i <= n;", "invariant i > 0;");
+    let error = verify_c_sources(&source, &[("count_up.c", COUNT_UP_C)])
+        .expect_err("proving only the first invariant cannot establish both");
+    assert!(
+        error.message().contains("invariant 1 entry"),
+        "{}",
+        error.report()
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: select and recheck the nested step and its enclosing arm"]
+fn initialize_arm_script_keeps_each_selected_source_site() {
+    let source = count_up_with_initialize(
+        r#"            if n == 0 {
+                have n == 0 by {
+                    have i >= 0 by close();
+                    close();
+                }
+            } else {
+                have i <= n by close();
+            }
+            have i >= 0 by close();
+"#,
+    );
+    for (line, column) in [(15, 21), (19, 17), (21, 13)] {
+        assert_mixed_have_body_solve_expands(&source, &[("count_up.c", COUNT_UP_C)], line, column);
+    }
+}
+
 /// A loop `initialize` phase addresses the tactics written in a helper
 /// `have`'s body as other phases do, so the smart `close()` there expands on
 /// its own.
@@ -10968,8 +11038,8 @@ fn source_expander_rewrites_a_have_body_tactic_in_a_loop_initialize_helper() {
     assert_mixed_have_body_solve_expands(&click_source, &[("count_up.c", COUNT_UP_C)], 15, 17);
 }
 
-/// The same holds for the body of the `have` that is one invariant's own
-/// initialization proof.
+/// Matching a declaration exactly has no effect on the address of a
+/// tactic inside a `have`.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 3.4s in the parallel gate"]
@@ -21436,8 +21506,8 @@ fn a_helper_have_in_a_loop_initialize_script_is_expanded_once() {
         "the helper `have` should be kept once, where it was written: {expanded}"
     );
     assert!(
-        expanded.contains("have i >= 0 by") && expanded.contains("have i <= n by"),
-        "the closer should expand to one `have` per invariant: {expanded}"
+        expanded.contains("have n + 0 == n by { close(); }"),
+        "expanding a later tactic must leave the written helper alone: {expanded}"
     );
     verify_c_sources(&expanded, &sources).unwrap_or_else(|error| {
         panic!("the expanded initialize closer should reverify: {error:?}\n{expanded}")
@@ -21462,7 +21532,7 @@ fn loop_initialization_duplicate_clauses_keep_distinct_bodies() {
         "have i >= 0 by { apply(missing_entry_theorem()); }",
     );
     let error = verify_c_sources(&invalid_second, &sources)
-        .expect_err("the second declaration's body must be checked independently");
+        .expect_err("each written body must be checked, even when its goal is already known");
     assert!(
         error.message().contains("missing_entry_theorem"),
         "{error:?}"
@@ -22795,10 +22865,8 @@ void put(int32* p, int32* q, int32 i, int32 n) {
     );
 }
 
-/// A loop with no invariant has nothing to initialize, so a `close()` that is
-/// its `initialize` block's only tactic contributes no step. A `by { ... }`
-/// block must hold a tactic, so the expansion keeps `close();` there
-/// rather than emptying the block, and the rewritten proof verifies.
+/// The empty conjunction is true. Its checked proof has one closing step
+/// whether the author wrote a block or a single tactic.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
@@ -22820,6 +22888,16 @@ fn expanding_the_only_tactic_of_an_empty_initialize_phase_keeps_a_step() {
         \x20   close();\n\
         }\n";
     let c_sources = [("drain.c", c_source)];
+    let check_entry = |expanded: &str| {
+        let (_, phase) = expanded.split_once("initialize by").unwrap();
+        let (entry, _) = phase.split_once("maintain by").unwrap();
+        let entry = entry.split_whitespace().collect::<String>();
+        assert!(
+            matches!(entry.as_str(), "{close();}" | "close();"),
+            "{expanded}"
+        );
+        verify_c_sources(expanded, &c_sources).expect("expanded entry proof verifies");
+    };
     for proof in ["close();", "{ close(); }"] {
         let source = click_source.replace(
             "initialize by { close(); }",
@@ -22829,12 +22907,7 @@ fn expanding_the_only_tactic_of_an_empty_initialize_phase_keeps_a_step() {
         let column = source.lines().nth(6).unwrap().find(name).unwrap() + 1;
         let expanded = expand_c_tactic_source_at(&source, &c_sources, 7, column)
             .expect("the initialize call expands");
-        assert!(
-            expanded.contains("initialize by { close(); }")
-                || expanded.contains("initialize by close();"),
-            "{expanded}"
-        );
-        verify_c_sources(&expanded, &c_sources).expect("the expanded proof verifies");
+        check_entry(&expanded);
         let batch = expand_c_tactics_source_at(
             &source,
             &c_sources,
@@ -22846,8 +22919,7 @@ fn expanding_the_only_tactic_of_an_empty_initialize_phase_keeps_a_step() {
             )],
         )
         .expect("the initialize call expands in a batch");
-        assert!(batch.source.contains("close();"));
-        verify_c_sources(&batch.source, &c_sources).expect("the batch expansion verifies");
+        check_entry(&batch.source);
     }
 }
 

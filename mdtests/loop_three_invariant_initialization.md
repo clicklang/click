@@ -1,9 +1,8 @@
-# Earlier invariant guards do not consume the user's introductions
+# Earlier invariants leave the universal proof's introductions unchanged
 
-Splitting the bounds into separate declarations must not change the proof of
-the empty prefix. Initialization retains the checked guarded form of every
-earlier invariant, so the universal proof still introduces only its written
-binder and range guard. The C is the unchanged symbolic-empty-range fixture.
+Splitting the bounds into separate declarations leaves the same proof
+of the empty prefix. The two bounds are separate conjuncts at entry.
+The universal proof introduces its written binder and range guard.
 
 ```c filename=probe_fill.c
 int32 probe_fill(int32 p[], int32 lo, int32 hi, int32 v) {

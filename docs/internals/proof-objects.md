@@ -95,14 +95,24 @@ Statement steps, mid-execution `have`, frontier-local `loop`, and resource
 scope entry/closure submit their checked successors through a frontier-shaped
 kernel operation that preserves unrelated branches, the obligation, and unfold
 state. Terminal branch-arm continuation uses the same operation.
-Loop initialization obtains exact entry judgments and introduction metadata
-from the kernel, indexed by invariant declaration even when a goal is already
-satisfied. One fixed-state proof retains the helper steps and checked invariant
-scopes. Each source body contributes its own completion and certificate; a kernel
-implication rule can restore the leading guards removed at selection without
-changing that completion's root assumptions. Initialization never checks the
-serialized body to recover its result. Expanded Surface proofs are still
-verified independently. Frontier clause binding replaces an earlier registration
+
+Loop initialization focuses one balanced conjunction in the fixed state
+at entry. The kernel retains each invariant's reading, its introduction
+metadata and its separate side conditions. Earlier members are already
+conjuncts, so the joint proof can use `A and B` for `A and (A implies B)`
+when the loop rule would have supplied the guard `A`. Actual path guards
+and written implications stay in the goal. Lowering carries forward the
+prepared assumptions for the next reading without copying the list of
+earlier judgments.
+
+The proposition driver checks the script once. After an exact closure
+miss, the closer opens ordinary `have` scopes for the remaining members
+and closes the root from their facts. One kernel completion and one
+certificate cover that entry state. Expansion uses the written tactic's
+own checked steps and the generated members' actual propositions. A
+checked-only replay needs no invariant-specific interpretation of `have`.
+
+Frontier clause binding replaces an earlier registration
 for the same C loop identity while preserving the current proof-local scope.
 
 Wide generated invariant bundles use balanced conjunctions, keeping all members

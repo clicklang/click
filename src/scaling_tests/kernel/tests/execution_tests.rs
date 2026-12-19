@@ -112,6 +112,76 @@ fn verified_loop_rule_selection_is_flat_in_unrelated_ambient_facts() {
     }
 }
 
+fn ordered_invariant_bounds(size: usize) -> Vec<LoopInvariantCheck> {
+    (0..size)
+        .map(|index| {
+            LoopInvariantCheck::new(
+                SpecProposition::Comparison {
+                    left: SpecExpression::ProgramExpression(
+                        crate::kernel::program_expression::variable("i"),
+                    ),
+                    operator: ComparisonOperator::LessEqual,
+                    right: SpecExpression::value(int32(1000 + index as u32)),
+                },
+                None,
+                Some(format!("member {index}")),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn loop_entry_joint_goal_scales_with_declarations_and_ignores_ambient_facts() {
+    let state = ExecutionState::new().with_local(
+        "i",
+        crate::kernel::test_terms::int32_variable_value(912_346),
+    );
+    let mut ambient = PureFactContext::new();
+    for index in 0..512 {
+        ambient = ambient.assume_proposition(Proposition::Predicate {
+            name: format!("unrelated_{index}"),
+            arguments: vec![],
+        });
+    }
+
+    let mut samples = Vec::new();
+    for size in [8usize, 16, 32, 64] {
+        let checks = ordered_invariant_bounds(size);
+        let work = [&PureFactContext::new(), &ambient].map(|assumptions| {
+            crate::kernel::clear_machine_observation_memo();
+            let before = crate::kernel::reasoning::path_facts::context_rebuild_entries();
+            let (goal, work) = crate::instrumentation::measure_deterministic_work(|| {
+                loop_entry_goals(&state, &checks, assumptions)
+                    .unwrap()
+                    .proposition()
+            });
+            let entries = crate::kernel::reasoning::path_facts::context_rebuild_entries() - before;
+            assert_eq!(entries, size);
+            // A distinct comparison per declaration, with no prefixes of
+            // earlier guards. Check the actual output size and depth too.
+            let mut stack = vec![(&goal, 0)];
+            let mut leaves = 0;
+            while let Some((node, depth)) = stack.pop() {
+                if let Proposition::And(left, right) = node {
+                    stack.push((left, depth + 1));
+                    stack.push((right, depth + 1));
+                } else {
+                    assert!(node.machine_comparison_kind().is_some());
+                    assert_eq!(depth, size.ilog2());
+                    leaves += 1;
+                }
+            }
+            assert_eq!(leaves, size);
+            work
+        });
+        assert!(work[0] > 0 && work[1] <= work[0] + 64, "{size}: {work:?}");
+        samples.push(work[0]);
+    }
+    for pair in samples.windows(2) {
+        assert!(pair[1] <= 2 * pair[0] + pair[0] / 2 + 64, "{samples:?}");
+    }
+}
+
 // The back-edge closer must extend its checked assumptions once per member,
 // rather than rebuilding the growing guard prefix for every declaration.
 #[test]
@@ -122,21 +192,7 @@ fn invariant_back_edge_context_extension_scales_with_members_not_ambient_facts()
     );
     let mut samples = Vec::new();
     for size in [8usize, 16, 32] {
-        let checks = (0..size)
-            .map(|index| {
-                LoopInvariantCheck::new(
-                    SpecProposition::Comparison {
-                        left: SpecExpression::ProgramExpression(
-                            crate::kernel::program_expression::variable("i"),
-                        ),
-                        operator: ComparisonOperator::LessEqual,
-                        right: SpecExpression::value(int32(1000 + index as u32)),
-                    },
-                    None,
-                    Some(format!("member {index}")),
-                )
-            })
-            .collect::<Vec<_>>();
+        let checks = ordered_invariant_bounds(size);
         let mut ambient_samples = Vec::new();
         for ambient in [0usize, 128, 512] {
             // Keep term-bridge imports cold at every sample size.

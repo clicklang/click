@@ -187,19 +187,14 @@ fn record_loop_entry_invariants(
 /// visits these members. Written steps run against the whole proposition.
 pub(in crate::surface::proof) struct LoopEntryMember {
     pub(in crate::surface::proof) obligation: crate::kernel::ProofObligation,
-    pub(in crate::surface::proof) surface: SyntaxProposition,
+    pub(in crate::surface::proof) declaration: Option<SyntaxProposition>,
     location: String,
     written_iterator: Option<SyntaxProposition>,
 }
 
 impl LoopEntryMember {
-    fn report(&self, error: ClickError) -> ClickError {
-        if self.obligation.is_impossible_goal()
-            && let Some(reason) = self.obligation.context()
-        {
-            return error.with_rewritten_place(|detail| Some(format!("{reason}\n{detail}")));
-        }
-        let owed = crate::surface::printing::source_click_proposition(&self.surface);
+    fn report(&self, surface: &SyntaxProposition, error: ClickError) -> ClickError {
+        let owed = crate::surface::printing::source_click_proposition(surface);
         let error = if let Some(written) = &self.written_iterator {
             let written = crate::surface::printing::source_click_proposition(written);
             error.with_rewritten_place(|reason| {
@@ -228,8 +223,32 @@ impl<'a> crate::surface::proof::driver::ProofDriver<'_, Proof<'a>> {
             if phase.facts().contains(goal.proposition()) {
                 continue;
             }
+            // A failed reading carries the actual refusal. Only a refuted
+            // path can close it, and that closes the entire conjunction.
+            if goal.is_impossible_goal()
+                && let Some(reason) = goal.context()
+            {
+                return phase
+                    .driver()
+                    .apply_step(ProofStep::CloseByFact)
+                    .map_err(|error| {
+                        error.with_rewritten_place(|detail| Some(format!("{reason}\n{detail}")))
+                    });
+            }
+            // Raise a generated condition only when the closer needs to
+            // publish it, in the context where its `have` will be printed.
+            let surface = member
+                .declaration
+                .clone()
+                .or_else(|| phase.structural_proposition_candidate(goal.proposition()))
+                .ok_or_else(|| {
+                    phase.step_error(format!(
+                        "could not express entry obligation for {}",
+                        member.location
+                    ))
+                })?;
             let scope = phase.begin_have_of(
-                member.surface.clone(),
+                surface.clone(),
                 goal.proposition().clone(),
                 goal.introductions().cloned(),
             )?;
@@ -237,7 +256,7 @@ impl<'a> crate::surface::proof::driver::ProofDriver<'_, Proof<'a>> {
                 .body()
                 .driver()
                 .apply_close()
-                .map_err(|error| member.report(error))?;
+                .map_err(|error| member.report(&surface, error))?;
             phase = scope.join_with_completed_body(checked)?;
         }
         phase.driver().apply_step(ProofStep::CloseByFact)
@@ -349,21 +368,9 @@ pub(in crate::surface::proof) fn verify_loop_initialization_pure_proof(
         .enumerate()
     {
         for goal in goals {
-            let surface = if goal.uses_declaration {
-                item.proposition().clone()
-            } else {
-                phase
-                    .structural_proposition_candidate(goal.obligation.proposition())
-                    .ok_or_else(|| {
-                        phase.step_error(format!(
-                            "could not express entry obligation for loop {loop_index} {}",
-                            item.title(index)
-                        ))
-                    })?
-            };
             members.push(LoopEntryMember {
                 obligation: goal.obligation.clone(),
-                surface,
+                declaration: goal.uses_declaration.then(|| item.proposition().clone()),
                 location: format!("loop {loop_index} {}", item.title(index)),
                 written_iterator: range_iterator.then(|| item.proposition().clone()),
             });

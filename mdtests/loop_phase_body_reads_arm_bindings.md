@@ -6,29 +6,10 @@ the proof scope into a loop's *clauses*. Its `initialize` and `maintain`
 `have` inside a phase body is as much part of the enclosing arm as a `have`
 written beside the `loop`.
 
-Each phase runs as its own sub-proof, built from a fresh root at the loop's
-entry or body-entry state. A fresh root carries no proof locals, so before
-this fixture a phase body that named an arm binding was refused with
-"`left_model` is not an algebraic binding in this scope", and, where the goal
-lowered to nothing at all, with the contentless "body did not construct a
-completed proof object". The scope is now attached to all three phase roots:
-the per-invariant entry planner, the automatic preservation walk, and the
-written `maintain` body.
-
-What is *not* a trigger, checked while reducing this: whether the loop is
-ranked, and whether an earlier `have` in the same body was proved by `close()`.
-A `close()`-proved `have` kept working only because its goal named no binding, and
-a `have` whose goal names none still works after one that does. The same `have`
-written beside the `loop` in the arm, rather than in a phase body, always
-worked. Both loops below carry a measure, as every loop must; they differ in
-which phase bodies name the arm's bindings, `spin` from `initialize` and
-`maintain` and `spin_ranked` only from `maintain`, and both phase bodies prove
-the same definitional equation by `unfold` and `normalize`.
-
-`spin`'s `initialize` is written in the shape the entry planner checks: one
-`have` per invariant, then `close()`. The helper `have` that needs the
-arm's bindings is nested inside the invariant's own body, which is where a
-phase body of any depth now resolves them.
+Both the fixed-state entry proof and the iteration proof inherit the match
+arm's bindings. In `spin`, the initializer uses `left_model` in a nested
+`have` and the iteration uses it again. In `spin_ranked`, only the iteration
+uses it. Each proof uses `reveal` to establish the same equation.
 
 ```c filename=loop_phase_body_reads_arm_bindings.c
 struct node { int value; struct node *left; };

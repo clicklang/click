@@ -20,7 +20,7 @@ impl<'a> Proof<'a> {
         let proof = self
             .focus_fixed_state_goal_with_surface(
                 goals.proposition(),
-                single.map(|member| member.surface.clone()),
+                single.and_then(|member| member.declaration.clone()),
             )?
             .with_recorded_goal_introductions(
                 single.and_then(|member| member.obligation.introductions().cloned()),

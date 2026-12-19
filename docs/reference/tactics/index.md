@@ -849,6 +849,12 @@ function `return`: a `continue` is the back edge; a `break` closes no invariant
 and joins the loop's ordinary exits; and a `return` is terminal for the function
 and owes neither the invariant nor ranking bundle.
 
+An `initialize by { ... }` script proves [one conjunction at loop entry](../../concepts/loops-and-invariants.md#what-initialize-proves).
+It includes every invariant and the conditions required to read it. The
+script runs once. A `have` establishes the fact it states, in any order,
+and the explicit or implicit `close()` handles the remaining obligations.
+The program cannot advance during initialization.
+
 A `maintain by { ... }` script works like a function proof. When it ends, or
 when its tactics stop inside the body and the rest of the body runs implicitly
 to the back edge (splitting at C `if`s like a function's implicit tail,
