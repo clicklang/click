@@ -481,7 +481,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         let step = if matches!(step, ProofStep::Intro)
             && matches!(driver_proof.goal(), Some(Proposition::ForAll { .. }))
         {
-            match driver_proof.surface_goal() {
+            match driver_proof.goal_spelling().as_ref() {
                 Some(SyntaxProposition::ForAll {
                     name,
                     written_name: None,

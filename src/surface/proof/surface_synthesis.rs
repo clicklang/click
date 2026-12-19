@@ -2308,16 +2308,18 @@ fn synthesize_surface_quantified_proposition(
             };
             // The binder keeps the name it was written with when nothing the
             // body can name is spelled the same; otherwise a generated
-            // binder, which never captures a source name.
+            // binder, which never captures a source name, that still records
+            // the written name, as a capture-avoiding substitution does.
             let written = match proposition {
                 Proposition::ForAll { name, .. } => name.as_str(),
                 Proposition::Exists { name, .. } => Some(name.as_str()),
                 _ => None,
-            }
-            .filter(|name| {
+            };
+            let free = written.filter(|name| {
                 written_binder_name_is_free(name, parameter_binding, state, bound_variables)
             });
-            let name = written
+            let written_name = written.filter(|_| free.is_none()).map(str::to_string);
+            let name = free
                 .map(|name| SurfaceBinder::Written(name.to_string()))
                 .unwrap_or_else(SurfaceBinder::fresh);
             let _binder = folds::Binding::enter((carrier, **var), name.clone());
@@ -2334,13 +2336,13 @@ fn synthesize_surface_quantified_proposition(
                 Proposition::ForAll { .. } => SyntaxProposition::ForAll {
                     click_type: click_type.clone(),
                     name,
-                    written_name: None,
+                    written_name,
                     body,
                 },
                 Proposition::Exists { .. } => SyntaxProposition::Exists {
                     click_type: click_type.clone(),
                     name,
-                    written_name: None,
+                    written_name,
                     body,
                 },
                 _ => unreachable!(),

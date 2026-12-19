@@ -1062,8 +1062,12 @@ lowering records that it was written as a range
 `close()`'s frame rule takes its code regions from the kernel goal's
 reads and memory states (the recorded point that names each read, and the
 region that wrote the memory it reads) and selects a resource field by
-lowering the goal's raised spelling. The remaining `surface_goal()` readers
-are goal-refining steps, the `intro` binder name and diagnostic text. A
+lowering the goal's raised spelling. `intro` takes the binder name, range
+bounds and C typing from the raised goal: a binder whose written name the
+body could capture raises as a generated binder that records the written
+name (`written_name`), so `intro()` still introduces that name and the
+shadowed value stays reachable as `outer.<name>`. The remaining
+`surface_goal()` readers are goal-refining steps and diagnostic text. A
 diagnostic names a goal as its author wrote it when there is written text,
 and by its raised form otherwise. The copy is why expansion can print a
 goal the way the author wrote it while raising is incomplete. It also has

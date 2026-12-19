@@ -4967,8 +4967,8 @@ fn written_range_spelling(
     let SyntaxProposition::ForAll {
         click_type,
         name,
+        written_name,
         body,
-        ..
     } = candidate
     else {
         return None;
@@ -5014,7 +5014,7 @@ fn written_range_spelling(
         start,
         end: end.clone(),
         item: name.clone(),
-        written_item: None,
+        written_item: written_name.clone(),
         body: inner.clone(),
     })
 }

@@ -1137,8 +1137,10 @@ impl<'a> Proof<'a> {
             )));
         }
         // A range quantifier keeps its variable in the lambda:
-        // `(lo..hi).all(|k| { ... })`.
-        let (binder, body, c_typed) = match self.surface_goal() {
+        // `(lo..hi).all(|k| { ... })`. The goal is raised from the kernel
+        // goal's retained binder names and range records.
+        let spelled = self.goal_spelling();
+        let (binder, body, c_typed) = match spelled.as_ref() {
             Some(SyntaxProposition::ForAll {
                 click_type,
                 name: binder,
@@ -1172,7 +1174,7 @@ impl<'a> Proof<'a> {
         if let Some(name) = name.written() {
             let mut referenced = BinderSet::new();
             crate::surface::lowering::collect_click_proposition_referenced_binders(
-                self.surface_goal().expect("matched above"),
+                spelled.as_ref().expect("matched above"),
                 &mut referenced,
             );
             for reference in referenced {
@@ -1191,7 +1193,7 @@ impl<'a> Proof<'a> {
                 }
             }
         }
-        let range_bounds = match self.surface_goal() {
+        let range_bounds = match spelled.as_ref() {
             Some(SyntaxProposition::RangeAll { start, end, .. }) => Some((
                 crate::surface::lowering::substitute_contract_expression(start, &shadowing)
                     .map_err(|message| self.step_error(message))?,
@@ -1214,7 +1216,7 @@ impl<'a> Proof<'a> {
         }
         let body = crate::surface::lowering::substitute_click_proposition(body, &shadowing)
             .map_err(|message| self.step_error(message))?;
-        Ok(match self.surface_goal() {
+        Ok(match spelled.as_ref() {
             Some(SyntaxProposition::RangeAll { .. }) => {
                 let (start, end) = range_bounds.expect("matched range bounds");
                 SyntaxProposition::RangeAll {
@@ -1248,7 +1250,7 @@ impl<'a> Proof<'a> {
         let inherited_name = if rename.is_none()
             && matches!(self.goal(), Some(Proposition::ForAll { .. }))
         {
-            match self.surface_goal() {
+            match self.goal_spelling().as_ref() {
                 Some(SyntaxProposition::ForAll {
                     name, written_name, ..
                 })
