@@ -398,29 +398,10 @@ impl<'a> ProofScope<'a> {
         Ok(())
     }
 
-    /// Opens the C branch at this scope body's frontier as an in-`Proof`
-    /// sibling split. The returned proof advances by focusing each recorded
-    /// arm; `join_execution_split` accepts the direct joined successor.
-    pub(in crate::surface::proof) fn split_execution_branch(
-        &self,
-    ) -> Result<(Proof<'a>, ExecutionSplit<'a>), ClickError> {
-        self.body.split_focused_execution_branch()
-    }
-
-    /// Prepares a join at function entry on the scope body's checked state.
-    pub(in crate::surface::proof) fn prepare_entry_interface(mut self) -> Result<Self, ClickError> {
-        self.body = self.body.prepare_entry_interface()?;
-        Ok(self)
-    }
-
-    /// Opens a proof-level case split at this scope body's frontier. The
-    /// returned proof advances by focusing each recorded case;
-    /// `join_execution_if` accepts the direct joined successor.
-    pub(in crate::surface::proof) fn split_execution_if(
-        &self,
-        condition: SyntaxProposition,
-    ) -> Result<(Proof<'a>, ExecutionProofCaseSplit<'a>), ClickError> {
-        self.body.split_focused_execution_if(condition)
+    /// Move the lexical scope to a prepared marker or a surviving arm.
+    /// Its fact delta is only published at the corresponding checked join.
+    pub(in crate::surface::proof) fn set_execution_body(&mut self, body: Proof<'a>) {
+        self.body = body;
     }
 
     /// A continuing frontier can be inside an arm. Only a completed join
@@ -470,49 +451,6 @@ impl<'a> ProofScope<'a> {
         }
         next.body = body;
         Ok(next)
-    }
-
-    /// Joins an advanced in-`Proof` execution split as the next direct
-    /// structural node of this scope. The split's marker identity prevents
-    /// a region searched from a sibling scope from being spliced here, and
-    /// only the audited join's output-sized fact delta is exposed.
-    pub(in crate::surface::proof) fn join_execution_split(
-        &self,
-        advanced: &Proof<'a>,
-        record: &ExecutionSplit<'a>,
-        empty: bool,
-        ensuring: Option<Vec<ProofAssertion>>,
-    ) -> Result<Self, ClickError> {
-        let body = advanced.join_focused_execution_split(record, empty, ensuring)?;
-        let Some(parent) = body.node.parent.as_ref() else {
-            return Err(self
-                .root
-                .step_error("execution branch join produced a root without lineage"));
-        };
-        if !Arc::ptr_eq(parent, &self.body.node) {
-            return Err(self
-                .root
-                .step_error("execution branch join did not produce one direct checked successor"));
-        }
-        let mut next = self.clone();
-        for fact in body.added_facts() {
-            if !next.introduced_facts.contains(fact) {
-                next.introduced_facts.push(fact.clone());
-            }
-        }
-        next.body = body;
-        Ok(next)
-    }
-
-    /// Applies an already-expanded logical C branch inside this resource
-    /// scope without constructing or comparing a parallel certificate.
-    /// Whether the scope body's frontier is the C `if` whose condition is
-    /// `surface_condition`.
-    pub(in crate::surface::proof) fn frontier_is_execution_branch(
-        &self,
-        surface_condition: &SyntaxProposition,
-    ) -> Result<bool, ClickError> {
-        self.body.frontier_is_execution_branch(surface_condition)
     }
 
     /// Incorporate the direct branch successor after the driver runs its arms.

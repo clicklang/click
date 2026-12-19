@@ -873,6 +873,21 @@ fn region_nodes(mut node: &InternalProofNode) -> impl Iterator<Item = &InternalP
     }))
 }
 
+/// The checked evidence of a split determines who owns the suffix. The
+/// enclosing sequence alone is allowed to install a join or move its cursor.
+/// A last arm replaces its parent frame without growing the Rust stack.
+pub(in crate::surface::proof) enum CheckedSplit<'n, S, J> {
+    Joined(S),
+    Refuted(S),
+    Survivor(S, J),
+    LastArm {
+        state: S,
+        join: J,
+        arm: &'n InternalProofNode,
+        consumed_entry: bool,
+    },
+}
+
 pub(in crate::surface::proof) enum ExecutionNext<'n> {
     Sibling,
     Enter(&'n InternalProofNode),
@@ -929,7 +944,37 @@ impl<J> PendingJoins<J> {
         Ok(Ok(proof))
     }
 
-    pub(in crate::surface::proof) fn retain(&mut self, join: J) {
+    /// Only an immediate join can publish a fact delta into a resource
+    /// scope. A survivor still belongs to its own proof lineage.
+    pub(in crate::surface::proof) fn accept<'n, S, E>(
+        &mut self,
+        parent: E,
+        split: CheckedSplit<'n, S, J>,
+        publish: impl FnOnce(E, S) -> Result<E, ClickError>,
+        carry: impl FnOnce(E, S) -> E,
+        enter: impl FnOnce(bool),
+    ) -> Result<(E, ExecutionNext<'n>), ClickError> {
+        Ok(match split {
+            CheckedSplit::Joined(state) => (publish(parent, state)?, ExecutionNext::Sibling),
+            CheckedSplit::Refuted(state) => (publish(parent, state)?, ExecutionNext::Complete),
+            CheckedSplit::Survivor(state, join) => {
+                self.retain(join);
+                (carry(parent, state), ExecutionNext::Sibling)
+            }
+            CheckedSplit::LastArm {
+                state,
+                join,
+                arm,
+                consumed_entry,
+            } => {
+                self.retain(join);
+                enter(consumed_entry);
+                (carry(parent, state), ExecutionNext::Enter(arm))
+            }
+        })
+    }
+
+    fn retain(&mut self, join: J) {
         self.0.push(join);
     }
 }
