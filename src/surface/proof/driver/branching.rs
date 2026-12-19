@@ -1,6 +1,7 @@
 //! A split retains evidence from every arm, including arms which left the
 //! enclosing proof. Only continuing states are arguments to the join.
 use crate::surface::ClickError;
+use crate::surface::proof::{IndexedTactic, InternalProofNode, Proof, ProofTactic};
 use std::ops::ControlFlow;
 
 /// Pending lexical continuations, shared by all arms at a split. Each
@@ -570,7 +571,7 @@ pub(in crate::surface::proof) fn try_interpret_arms<A, S, E, X>(
 pub(in crate::surface::proof) enum PairRoute {
     Join,
     Resume(bool),
-    Complete { all_refuted: bool },
+    Complete,
 }
 
 pub(in crate::surface::proof) enum Survivors<S> {
@@ -622,9 +623,7 @@ pub(in crate::surface::proof) fn interpret_pair<A, X>(
         }))
     })?;
     Ok(match result.continuation {
-        None => PairRoute::Complete {
-            all_refuted: !result.departures.finished,
-        },
+        None => PairRoute::Complete,
         Some(Survivors::One(side)) if whole_arm_left => PairRoute::Resume(side),
         Some(_) => PairRoute::Join,
     })
@@ -912,6 +911,116 @@ pub(in crate::surface::proof) fn interpret_linear_sequence<S, T, E>(
     ))
 }
 
+/// Follow sibling links lazily. Arm bodies belong to the split that
+/// checks them, and a departed path never asks for its next sibling.
+fn region_nodes(mut node: &InternalProofNode) -> impl Iterator<Item = &InternalProofNode> {
+    std::iter::once(node).chain(std::iter::from_fn(move || {
+        node = node.continuation()?.as_ref();
+        Some(node)
+    }))
+}
+
+pub(in crate::surface::proof) enum ExecutionNext<'n> {
+    Sibling,
+    Enter(&'n InternalProofNode),
+    /// A selected expanded arm executes at the same level as its siblings.
+    Inline(&'n InternalProofNode),
+    Complete,
+}
+
+/// Most nodes fall through to their sibling. A split may consume the suffix
+/// or transfer control to a remaining arm at this same stack depth. Replacing
+/// the iterator discards the old suffix, so it cannot be scheduled twice.
+pub(in crate::surface::proof) fn interpret_execution_sequence<'n, E, D>(
+    proof: E,
+    region: &'n InternalProofNode,
+    refuted: impl Fn(&E) -> bool,
+    mut advance: impl FnMut(
+        E,
+        &'n InternalProofNode,
+    ) -> Result<Result<(E, ExecutionNext<'n>), D>, ClickError>,
+) -> Result<Result<E, D>, ClickError> {
+    let result = try_interpret_sequence(
+        (region_nodes(region), Vec::new()),
+        proof,
+        |(nodes, pending)| {
+            let mut node = nodes.next()?;
+            while matches!(node, InternalProofNode::Done) {
+                let Some(siblings) = pending.pop() else { break };
+                *nodes = siblings;
+                node = nodes.next()?;
+            }
+            Some(node)
+        },
+        |(mut nodes, mut pending), proof, node| {
+            let (proof, next) = match advance(proof, node) {
+                Ok(Ok(checked)) => checked,
+                Ok(Err(reason)) => return Err(Ok(reason)),
+                Err(error) => return Err(Err(error)),
+            };
+            match next {
+                ExecutionNext::Enter(arm) => nodes = region_nodes(arm),
+                ExecutionNext::Inline(arm) => {
+                    pending.push(nodes);
+                    nodes = region_nodes(arm);
+                }
+                _ => {}
+            }
+            if refuted(&proof) {
+                return Ok(ArmResult::continuing((nodes, pending), proof).refute());
+            }
+            let complete = matches!(next, ExecutionNext::Complete);
+            if complete && let Some(siblings) = pending.pop() {
+                nodes = siblings;
+            } else if complete {
+                return Ok(ArmResult::continuing((nodes, pending), proof).finish());
+            }
+            Ok(ArmResult::continuing((nodes, pending), proof))
+        },
+    );
+    match result {
+        Ok(checked) => Ok(Ok(checked.evidence)),
+        Err(Ok(reason)) => Ok(Err(reason)),
+        Err(Err(error)) => Err(error),
+    }
+}
+
+/// Once an iteration leaves a split, its remaining source operations
+/// have no frontier. A deferred return already took the entire region.
+pub(in crate::surface::proof) fn interpret_iteration_sequence<'a, S>(
+    state: S,
+    proof: Proof<'a>,
+    node: &InternalProofNode,
+    mut advance: impl FnMut(
+        S,
+        Proof<'a>,
+        &InternalProofNode,
+    ) -> Result<ArmResult<S, Proof<'a>>, ClickError>,
+) -> Result<ArmResult<S, Proof<'a>>, ClickError> {
+    let mut nodes = region_nodes(node);
+    let mut stopped = None;
+    let checked =
+        interpret_sequence_with_evidence(state, proof, &mut nodes, |state, proof, node| {
+            let delegated = proof.is_at_function_exit();
+            let checked = advance(state, proof, node)?;
+            if !delegated && checked.continuation.is_none() {
+                stopped = match node {
+                    InternalProofNode::Linear { .. } if checked.departures.finished => {
+                        Some(ExecutionExit::LoopGuard)
+                    }
+                    _ => ExecutionExit::split(node),
+                };
+            }
+            Ok(checked)
+        })?;
+    if let Some(exit) = stopped {
+        for node in nodes {
+            ExecutionContinuation::Finished(exit).check_node(&checked.evidence, node)?;
+        }
+    }
+    Ok(checked)
+}
+
 /// The reason a written execution sequence has no successor. Names are
 /// rendered only when reporting a rejected tactic.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -926,6 +1035,19 @@ pub(in crate::surface::proof) enum ExecutionExit {
 }
 
 impl ExecutionExit {
+    fn split(node: &InternalProofNode) -> Option<Self> {
+        use InternalProofNode::*;
+        Some(match node {
+            If { .. } => Self::If,
+            Cases { .. } => Self::Cases,
+            Branch { .. } | SwitchBranch { .. } => Self::Branch,
+            Match { .. } => Self::Match,
+            CallOutcomes { .. } => Self::Outcomes,
+            Open { .. } => Self::With,
+            Linear { .. } | Done => return None,
+        })
+    }
+
     pub(in crate::surface::proof) fn logical(cases: bool) -> Self {
         if cases { Self::Cases } else { Self::If }
     }
@@ -960,6 +1082,60 @@ pub(in crate::surface::proof) enum ScheduledStep {
 }
 
 impl ExecutionContinuation {
+    pub(in crate::surface::proof) fn check_indexed(
+        self,
+        proof: &Proof<'_>,
+        step: &IndexedTactic,
+    ) -> Result<(), ClickError> {
+        let kind = if matches!(step.tactic, ProofTactic::ImplicitSolve) {
+            ScheduledStep::ImplicitClose
+        } else {
+            ScheduledStep::Written
+        };
+        self.check(proof, step.source_index, kind)
+    }
+
+    pub(in crate::surface::proof) fn check_node(
+        self,
+        proof: &Proof<'_>,
+        node: &InternalProofNode,
+    ) -> Result<(), ClickError> {
+        if self == Self::Ready {
+            return Ok(());
+        }
+        use InternalProofNode::*;
+        match node {
+            Done => Ok(()),
+            Linear { tactics, .. } => tactics
+                .iter()
+                .try_for_each(|step| self.check_indexed(proof, step)),
+            If { source_index, .. }
+            | Cases { source_index, .. }
+            | Branch { source_index, .. }
+            | SwitchBranch { source_index, .. }
+            | Match { source_index, .. }
+            | CallOutcomes { source_index, .. }
+            | Open { source_index, .. } => self.check(proof, *source_index, ScheduledStep::Written),
+        }
+    }
+
+    pub(in crate::surface::proof) fn check(
+        self,
+        proof: &Proof<'_>,
+        source_index: usize,
+        step: ScheduledStep,
+    ) -> Result<(), ClickError> {
+        let Some(exit) = self.blocked(step) else {
+            return Ok(());
+        };
+        let proof = proof.clone().at_source_tactic(source_index);
+        Err(match exit {
+            ExecutionExit::LoopGuard => proof
+                .step_error("the loop's finishing guard leaves no continuation for this tactic"),
+            split => proof.no_split_continuation(split.name()),
+        })
+    }
+
     pub(in crate::surface::proof) fn after_split(exit: ExecutionExit, scoped: bool) -> Self {
         if scoped {
             Self::PrivateArms(exit)
@@ -1344,14 +1520,8 @@ mod tests {
         assert_eq!(route([live(), None]), PairRoute::Join);
         assert_eq!(route([finished(), live()]), PairRoute::Resume(false));
         assert_eq!(route([partial(), refuted()]), PairRoute::Resume(true));
-        assert_eq!(
-            route([finished(), refuted()]),
-            PairRoute::Complete { all_refuted: false }
-        );
-        assert_eq!(
-            route([None, refuted()]),
-            PairRoute::Complete { all_refuted: true }
-        );
+        assert_eq!(route([finished(), refuted()]), PairRoute::Complete);
+        assert_eq!(route([None, refuted()]), PairRoute::Complete);
     }
 
     #[test]

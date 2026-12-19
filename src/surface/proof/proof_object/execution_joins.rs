@@ -111,11 +111,18 @@ impl<'a> Proof<'a> {
         &self,
         surface_condition: &SyntaxProposition,
     ) -> Result<bool, ClickError> {
+        Ok(self.frontier_branch_entries(surface_condition)?.is_some())
+    }
+
+    pub(in crate::surface::proof) fn frontier_branch_entries(
+        &self,
+        surface_condition: &SyntaxProposition,
+    ) -> Result<Option<[usize; 2]>, ClickError> {
         let ProofContext::Execution(context) = self.context.as_ref() else {
-            return Ok(false);
+            return Ok(None);
         };
         let Some(execution) = self.execution() else {
-            return Ok(false);
+            return Ok(None);
         };
         // A proof-level split retains the case's continuation on both paths.
         // An `if` inside the case can transfer control to that continuation.
@@ -125,12 +132,12 @@ impl<'a> Proof<'a> {
                 .source_layout
                 .branch_may_exit_switch(execution.core.frontier.next_statement_index)
         {
-            return Ok(false);
+            return Ok(None);
         }
         if self.state().open_branches().is_discharged()
             || !matches!(self.focused_obligation(), Some(Obligation::Frontier(_)))
         {
-            return Ok(false);
+            return Ok(None);
         }
         let statement_index = execution.core.frontier.next_statement_index;
         if !context
@@ -139,21 +146,30 @@ impl<'a> Proof<'a> {
             .statement(statement_index)
             .is_some_and(|region| matches!(region.kind, SourceStatementKind::If { .. }))
         {
-            return Ok(false);
+            return Ok(None);
         }
-        let Ok((_, current_state, ProgramStatement::If { condition, .. }, _)) =
-            next_top_level_statement_from_frontier_position(
-                execution.view(),
-                &execution.core.state,
-                context.function,
-                context.arguments,
-                context.claim_label.printed(),
-                context.tactic_index,
-                "branch",
-            )
+        let Ok((
+            _,
+            current_state,
+            ProgramStatement::If {
+                condition,
+                then_branch,
+                else_branch,
+            },
+            _,
+        )) = next_top_level_statement_from_frontier_position(
+            execution.view(),
+            &execution.core.state,
+            context.function,
+            context.arguments,
+            context.claim_label.printed(),
+            context.tactic_index,
+            "branch",
+        )
         else {
-            return Ok(false);
+            return Ok(None);
         };
+        let entries = [then_branch.as_ref(), else_branch.as_ref()].map(branch_entry_steps);
         let entry_point = ProgramPointRef {
             region: CodeRegionRef::Region(statement_index),
             kind: ProgramPointKind::Entry,
@@ -165,20 +181,20 @@ impl<'a> Proof<'a> {
         )?;
         let checked = surface_at_program_point(&source_condition, &entry_point)?;
         if super::same_branch_condition(&checked, surface_condition) {
-            return Ok(true);
+            return Ok(Some(entries));
         }
         // A current source condition follows the ordinary proof-if path.
         // Call results contain a region reference without being a condition
         // anchored at a different statement entry.
         if super::same_branch_condition(&source_condition, surface_condition) {
-            return Ok(false);
+            return Ok(None);
         }
         if proposition_contains_at_expression(surface_condition) {
             let legacy = if context.constants.source_layout.has_call_captures() {
                 let legacy = surface_program_condition(&condition, &current_state, None)?;
                 let legacy = surface_at_program_point(&legacy, &entry_point)?;
                 if super::same_branch_condition(&legacy, surface_condition) {
-                    return Ok(true);
+                    return Ok(Some(entries));
                 }
                 Some(legacy)
             } else {
@@ -195,7 +211,7 @@ impl<'a> Proof<'a> {
                 ));
             }
         }
-        Ok(false)
+        Ok(None)
     }
 
     /// `split` is the frontier condition's checked split when the caller
@@ -793,7 +809,7 @@ impl<'a> Proof<'a> {
         } else {
             else_branch.as_ref()
         };
-        let entry_steps = 1 + usize::from(matches!(source_arm, ProgramStatement::Skip));
+        let entry_steps = branch_entry_steps(source_arm);
         let mut selected_steps = Vec::with_capacity(entry_steps + arm.certificate.steps().len());
         selected_steps.push(ProofStep::Step);
         selected_steps.resize_with(entry_steps, || ProofStep::Step);
@@ -3794,7 +3810,7 @@ impl<'a> Proof<'a> {
         } else {
             else_branch.as_ref()
         };
-        let entry_steps = 1 + usize::from(matches!(source_arm, ProgramStatement::Skip));
+        let entry_steps = branch_entry_steps(source_arm);
         let mut expected = vec![ProofStep::Step];
         expected.resize_with(entry_steps, || ProofStep::Step);
         Ok(expected)
@@ -4195,23 +4211,26 @@ impl<'a> Proof<'a> {
         source_index: usize,
         step: ScheduledStep,
     ) -> Result<(), ClickError> {
-        let Some(exit) = self
-            .execution()
-            .and_then(|state| state.presentation.continuation.blocked(step))
-        else {
-            return Ok(());
-        };
-        let proof = self.clone().at_source_tactic(source_index);
-        Err(match exit {
-            ExecutionExit::LoopGuard => proof
-                .step_error("the loop's finishing guard leaves no continuation for this tactic"),
-            split => proof.no_split_continuation(split.name()),
-        })
+        self.execution_continuation()
+            .check(self, source_index, step)
+    }
+
+    pub(in crate::surface::proof) fn execution_continuation(&self) -> ExecutionContinuation {
+        self.execution()
+            .map(|state| state.presentation.continuation)
+            .unwrap_or_default()
+    }
+
+    pub(in crate::surface::proof) fn check_execution_node(
+        &self,
+        node: &InternalProofNode,
+    ) -> Result<(), ClickError> {
+        self.execution_continuation().check_node(self, node)
     }
 
     pub(in crate::surface::proof) fn no_split_continuation(&self, tactic: &str) -> ClickError {
         self.step_error(format!(
-            "no `{tactic}` arm reaches the continuation. Prove the postconditions inside the returning arms"
+            "no `{tactic}` arm reaches the continuation. Move the remaining proof into the arms that need it"
         ))
     }
 
@@ -4910,4 +4929,9 @@ fn bind_interface_scope_names(execution: &mut ExecutionProofState, assertions: &
                 .bind_scope_name(&binding.name, identity, name);
         }
     }
+}
+
+/// Empty C arms need one more transition to reach their successor.
+fn branch_entry_steps(arm: &ProgramStatement) -> usize {
+    1 + usize::from(matches!(arm, ProgramStatement::Skip))
 }
