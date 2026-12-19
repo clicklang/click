@@ -15,20 +15,11 @@ use crate::kernel::{
 use std::collections::HashMap;
 
 mod addresses;
-use addresses::{AddressRole, Bounds, cell, plain_pointer_name};
+use crate::kernel::primitives::structure::{
+    BindingStack, Declaration, Head, carrier, plain_pointer_name,
+};
+use addresses::{AddressRole, Bounds, cell};
 
-type Declaration = (Variable, KernelType);
-
-// A change of machine interpretation preserves the variable's binder.
-// Mathematical and algebraic names can reuse the same variable number.
-fn carrier(ty: &KernelType) -> BindingCarrier {
-    match ty {
-        KernelType::Integer => BindingCarrier::Integer,
-        KernelType::Algebraic(_) => BindingCarrier::Algebraic,
-        KernelType::Program(_) | KernelType::Bool => BindingCarrier::Program,
-        KernelType::ArrayRef(_) | KernelType::Sequence(_) => unreachable!("binder sort"),
-    }
-}
 type Arm = (String, Vec<KernelType>);
 
 /// The scope, order and sorts of declarations are semantic. The spellings
@@ -114,93 +105,49 @@ pub(in crate::kernel::equality_graph::terms) enum Template {
 impl Template {
     fn operation(term: &KernelTerm) -> Option<Self> {
         use ConditionKind as C;
-        Some(match term.node() {
-            K::Constructor(c) => Self::Constructor(c.variant.as_str().into()),
-            K::AlgebraicCall(c) => Self::Call(Arc::from(&*c.name), None),
-            K::FloatCall(c) => Self::Call(Arc::from(&*c.name), None),
-            K::Call { name, .. } => Self::Call(
-                name.as_str().into(),
-                declared_machine(term.declared_result()),
-            ),
-            K::MachineWordCall { name, .. } => Self::Words(name.as_str().into()),
-            K::If { .. } => Self::If,
-            K::ProgramParameter { .. } => Self::Parameter,
-            K::ArrayReference { point, .. } => {
+        Some(match term.node().layer().head {
+            Head::Constructor(c) => Self::Constructor(c.variant.as_str().into()),
+            Head::AlgebraicCall(c) => Self::Call(Arc::from(&*c.name), None),
+            Head::FloatCall(c) => Self::Call(Arc::from(&*c.name), None),
+            Head::Call(name) => Self::Call(name.into(), declared_machine(term.declared_result())),
+            Head::Words(name) => Self::Words(name.into()),
+            Head::If => Self::If,
+            Head::Parameter => Self::Parameter,
+            Head::Array(point) => {
                 Self::Array(point.as_ref().map(ProgramPoint::congruence_read_key))
             }
-            K::ObservedPointer(_) => Self::ObservedPointer,
-            K::IntegerOperation { operator, .. } => Self::Integer(*operator),
-            K::MachineObservation { format, .. } => Self::Observe(*format),
-            K::IntegerToMachine { .. } => Self::IntegerToMachine,
-            K::BoolCast { .. } => Self::BooleanToMachine,
-            K::MachineBinary {
-                format, operator, ..
-            } => Self::MachineBinary(*format, *operator),
-            K::MachineUnary {
-                format, operator, ..
-            } => Self::MachineUnary(*format, *operator),
-            K::MachineCast {
-                encoding,
-                source,
-                destination,
-                ..
-            } => Self::MachineCast(*encoding, *source, *destination),
-            K::FloatNegate { .. } => Self::FloatNegate,
-            K::FloatBinary { operator, .. } => Self::FloatBinary(*operator),
-            K::FloatConvert {
-                source,
-                destination,
-                ..
-            } => Self::FloatConvert(*source, *destination),
-            K::FloatCompare {
-                format, operator, ..
-            } => Self::Predicate(C::FloatCompare(*format, *operator)),
-            K::FloatIdentity { format, .. } => Self::Predicate(C::FloatIdentity(*format)),
-            K::FloatClassify {
-                format,
-                classification,
-                ..
-            } => Self::Classify(*format, *classification),
-            K::BoolEqual { .. } => Self::Predicate(C::BoolEq),
-            K::AlgebraicEqual { .. } => Self::Predicate(C::AlgebraicEq),
-            K::PointerTermEqual { .. } => Self::Predicate(C::PointerCasesEq),
-            K::IntegerCompare { operator, .. } => Self::Predicate(C::Integer(*operator)),
-            K::BoolCompare {
-                format, relation, ..
-            } => Self::Predicate(if *relation == CompareRelation::Equal {
-                C::MachineEq(W::native(*format))
-            } else {
-                C::Order(*format, *relation)
-            }),
-            K::BoolOverflow {
-                format, operation, ..
-            } => Self::Predicate(C::Overflow(*format, *operation)),
-            K::Variable(_)
-            | K::ThreadHandle(_)
-            | K::IntegerLiteral(_)
-            | K::MachineLiteral(_)
-            | K::BoolLiteral(_)
-            | K::FloatLiteral { .. }
-            | K::Fold(_)
-            | K::Match(_) => unreachable!("leaf or binder"),
-            K::ApplicationCount(_)
-            | K::AlgebraicRead(_)
-            | K::FloatRead(_)
-            | K::MemoryLoad { .. }
-            | K::Pointer(_)
-            | K::PointerRead { .. }
-            | K::PointerEqual(_)
-            | K::AddressEqual { .. }
-            | K::AddressOffsetEqual { .. }
-            | K::IntegerAddress { .. }
-            | K::WrittenMachine(_)
-            | K::ImportedScalar(_)
-            | K::MachineObservationInput { .. }
-            | K::CallArgument(_)
-            | K::NativeDescriptor(_)
-            | K::ObservedArgument(_)
-            | K::PointerCall { .. }
-            | K::PointerArithmetic { .. } => return None,
+            Head::ObservedPointer => Self::ObservedPointer,
+            Head::Integer(op) => Self::Integer(op),
+            Head::Observe(format) => Self::Observe(format),
+            Head::IntegerToMachine(_) => Self::IntegerToMachine,
+            Head::BooleanToMachine(_) => Self::BooleanToMachine,
+            Head::MachineBinary(format, op) => Self::MachineBinary(format, op),
+            Head::MachineUnary(format, op) => Self::MachineUnary(format, op),
+            Head::MachineCast(encoding, source, destination) => {
+                Self::MachineCast(encoding, source, destination)
+            }
+            Head::FloatNegate => Self::FloatNegate,
+            Head::FloatBinary(op) => Self::FloatBinary(op),
+            Head::FloatConvert(source, destination) => Self::FloatConvert(source, destination),
+            Head::FloatCompare(format, op) => Self::Predicate(C::FloatCompare(format, op)),
+            Head::FloatIdentity(format) => Self::Predicate(C::FloatIdentity(format)),
+            Head::FloatClassify(format, kind) => Self::Classify(format, kind),
+            Head::BoolEqual => Self::Predicate(C::BoolEq),
+            Head::AlgebraicEqual => Self::Predicate(C::AlgebraicEq),
+            Head::PointerTermEqual => Self::Predicate(C::PointerCasesEq),
+            Head::IntegerCompare(op) => Self::Predicate(C::Integer(op)),
+            Head::BoolCompare(format, relation) => {
+                Self::Predicate(if relation == CompareRelation::Equal {
+                    C::MachineEq(W::native(format))
+                } else {
+                    C::Order(format, relation)
+                })
+            }
+            Head::BoolOverflow(format, op) => Self::Predicate(C::Overflow(format, op)),
+            Head::Variable(_) | Head::Atom | Head::Fold(_) | Head::Match(_) => {
+                unreachable!("leaf or binder")
+            }
+            Head::Input(_) => return None,
         })
     }
 }
@@ -249,55 +196,21 @@ enum Task<'a> {
 
 #[derive(Default)]
 struct Scope {
-    positions: HashMap<(Variable, BindingCarrier), Vec<usize>>,
-    stack: Vec<Declaration>,
-    // A lexical scope id is local to this traversal. Restore the previous
-    // id after an arm so a shared free child keeps its memoized result.
-    frames: Vec<usize>,
-    next: usize,
+    bindings: BindingStack,
     // Exact keys for opaque inputs are needed only along paths that use one.
     exact: Vec<u64>,
 }
 
 impl Scope {
-    fn enter(&mut self, declarations: Vec<Declaration>) {
-        self.next += 1;
-        self.frames.push(self.next);
-        for decl in declarations {
-            self.positions
-                .entry((decl.0, carrier(&decl.1)))
-                .or_default()
-                .push(self.stack.len());
-            self.stack.push(decl);
-        }
-    }
-
-    fn leave(&mut self, count: usize) {
-        self.frames.pop();
-        for (name, ty) in self.stack.drain(self.stack.len() - count..) {
-            let key = (name, carrier(&ty));
-            let positions = self.positions.get_mut(&key).unwrap();
-            positions.pop();
-            if positions.is_empty() {
-                self.positions.remove(&key);
-            }
-        }
-        self.exact.truncate(self.stack.len() + 1);
-    }
-
-    fn position(&self, name: Variable, carrier: BindingCarrier) -> Option<usize> {
-        self.positions.get(&(name, carrier))?.last().copied()
-    }
-
     fn bound<'a>(&self, graph: &mut TermClasses, ty: &KernelType, first: usize) -> Part<'a> {
-        let position = self.stack.len() - first - 1;
+        let position = self.bindings.stack.len() - first - 1;
         let node = graph.template(ty, Template::Bound(position), 0);
         Part::Open { node, first }
     }
 
     fn native<'a>(&mut self, graph: &mut TermClasses, term: &'a KernelTerm) -> Part<'a> {
         if term_rewrite::independent_of_binders(term, |v, sort| {
-            self.positions.contains_key(&(v, sort))
+            self.bindings.position(v, sort).is_some()
         }) {
             Part::Free(term)
         } else {
@@ -317,7 +230,7 @@ impl Scope {
         if self.exact.is_empty() {
             self.exact.push(graph.intern_node(Node::EmptyScope));
         }
-        for (name, ty) in &self.stack[self.exact.len() - 1..] {
+        for (name, ty) in &self.bindings.stack[self.exact.len() - 1..] {
             let head = graph.template(ty, Template::Scope(*name), 1);
             self.exact
                 .push(graph.apply(head, *self.exact.last().unwrap()));
@@ -468,15 +381,16 @@ impl TermClasses {
         let mut parts = Vec::new();
         while let Some(task) = pending.pop() {
             crate::instrumentation::record_deterministic_work(1);
-            let frame = scope.frames.last().copied();
+            let frame = scope.bindings.frame();
             let key = |term: &KernelTerm| (term.id(), frame);
             let (term, part) = match task {
                 Task::Enter(vars) => {
-                    scope.enter(vars);
+                    scope.bindings.enter(vars);
                     continue;
                 }
                 Task::Leave(count) => {
-                    scope.leave(count);
+                    scope.bindings.leave(count);
+                    scope.exact.truncate(scope.bindings.stack.len() + 1);
                     continue;
                 }
                 Task::Offset(offset) => {
@@ -517,7 +431,10 @@ impl TermClasses {
                             continue;
                         }
                         Offset::Variable(v)
-                            if scope.positions.contains_key(&(*v, BindingCarrier::Program)) =>
+                            if scope
+                                .bindings
+                                .position(*v, BindingCarrier::Program)
+                                .is_some() =>
                         {
                             // A raw offset variable has no declared scalar format.
                             let head =
@@ -550,7 +467,7 @@ impl TermClasses {
                     let local = scope.bound_base(address.atom());
                     if local.is_none()
                         && !term_rewrite::independent_address_base(address.atom(), |v, sort| {
-                            scope.positions.contains_key(&(v, sort))
+                            scope.bindings.position(v, sort).is_some()
                         })
                     {
                         pending.push(Task::Payload(term));
@@ -596,53 +513,39 @@ impl TermClasses {
                         continue;
                     }
                     let part = match term.node() {
-                        K::Fold(fold) => {
+                        K::Fold(_) | K::Match(_) => {
                             pending.push(Task::Finish(
                                 term,
                                 Template::Binder(Binder::of(term)),
                                 parts.len(),
                             ));
-                            pending.push(Task::Leave(2));
-                            pending.push(Task::Visit(&fold.arguments[3]));
-                            pending.push(Task::Enter(fold.body_binders().into()));
-                            pending.extend(fold.arguments[..3].iter().rev().map(Task::Visit));
-                            continue;
-                        }
-                        K::Match(matched) => {
-                            pending.push(Task::Finish(
-                                term,
-                                Template::Binder(Binder::of(term)),
-                                parts.len(),
-                            ));
-                            for (arm, body) in matched.scoped_arms().rev() {
-                                let Some(vars) = arm
-                                    .bindings
-                                    .iter()
-                                    .map(declaration)
-                                    .collect::<Option<Vec<_>>>()
-                                else {
-                                    // A foreign binding with no variable view must never
-                                    // expose a possibly bound name as a free capture.
+                            for slot in term.node().layer().slots().rev() {
+                                let Some(scope) = slot.bindings else {
+                                    pending.push(Task::Visit(slot.value));
+                                    continue;
+                                };
+                                let Some(vars) = scope.declarations() else {
+                                    // No free capture through a foreign declaration.
                                     pending.push(Task::Payload(term));
                                     continue;
                                 };
                                 pending.push(Task::Leave(vars.len()));
-                                pending.push(Task::Visit(body));
+                                pending.push(Task::Visit(slot.value));
                                 pending.push(Task::Enter(vars));
                             }
-                            pending.push(Task::Visit(&matched.arguments[0]));
                             continue;
                         }
-                        _ if scope.stack.is_empty() => Part::Free(term),
+                        _ if scope.bindings.stack.is_empty() => Part::Free(term),
                         K::Variable(name) => {
-                            if let Some(first) = scope.position(*name, carrier(term.ty())) {
+                            if let Some(first) = scope.bindings.position(*name, carrier(term.ty()))
+                            {
                                 scope.bound(self, term.ty(), first)
                             } else if let Some(first) = name
                                 .counted_slice()
-                                .and_then(|v| scope.position(v, BindingCarrier::Program))
-                                && matches!(&scope.stack[first].1, KernelType::Program(ty) if ty.is_slice_pointer())
+                                .and_then(|v| scope.bindings.position(v, BindingCarrier::Program))
+                                && matches!(&scope.bindings.stack[first].1, KernelType::Program(ty) if ty.is_slice_pointer())
                             {
-                                let position = scope.stack.len() - first - 1;
+                                let position = scope.bindings.stack.len() - first - 1;
                                 let node = self.template(term.ty(), Template::Count(position), 0);
                                 Part::Open { node, first }
                             } else if name.counted_slice().is_some()
@@ -728,7 +631,7 @@ impl TermClasses {
                 Task::Finish(term, op, base) => {
                     let args = &mut parts[base..];
                     let first = args.iter().map(Part::first).min().unwrap_or(usize::MAX);
-                    let part = if first >= scope.stack.len() {
+                    let part = if first >= scope.bindings.stack.len() {
                         if let Template::Binder(binder) = op {
                             self.finish_binder(term, binder, args);
                         }
@@ -757,17 +660,4 @@ pub(in crate::kernel::equality_graph::terms) fn scalar_width(ty: ProgramType) ->
     } else {
         MachineIntegerType::from_program_type(ty).map(W::native)
     }
-}
-
-fn declaration(term: &KernelTerm) -> Option<Declaration> {
-    let var = match term.node() {
-        K::ProgramParameter { operand } => operand,
-        _ => term,
-    };
-    let name = match var.node() {
-        K::Variable(name) => *name,
-        K::Pointer(value) => plain_pointer_name(value)?,
-        _ => return None,
-    };
-    Some((name, var.ty().clone()))
 }

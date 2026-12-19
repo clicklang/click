@@ -76,9 +76,7 @@ impl IntegerResult {
         self.0
     }
     pub(super) fn old_form(&self) -> SharedIntegerTerm {
-        KernelTermExport::default()
-            .integer(&self.0)
-            .expect("Integer result compatibility boundary")
+        SharedIntegerTerm::from_operand(&self.0).expect("Integer result")
     }
     // The census attributes this native reading to its caller.
     #[cfg_attr(feature = "omt-census", track_caller)]
@@ -128,9 +126,7 @@ impl KernelTerm {
                     }
                     pending.extend(a[1..].iter().zip(&b[1..]));
                 }
-                // These leaves retain their separate compatibility contracts.
-                // The machine case reconstructs only an observation handle;
-                // call/fold/match payload migration remains separately scoped.
+                // Exact Integer handles already retain these producers.
                 (
                     KernelTermNode::MachineObservation { .. },
                     KernelTermNode::MachineObservation { .. },
@@ -138,9 +134,8 @@ impl KernelTerm {
                 | (KernelTermNode::Call { .. }, KernelTermNode::Call { .. })
                 | (KernelTermNode::Fold(_), KernelTermNode::Fold(_))
                 | (KernelTermNode::Match(_), KernelTermNode::Match(_)) => {
-                    let mut export = KernelTermExport::default();
-                    if export.integer(left).expect("Integer equality leaf")
-                        != export.integer(right).expect("Integer equality leaf")
+                    if SharedIntegerTerm::from_root(left.clone())
+                        != SharedIntegerTerm::from_root(right.clone())
                     {
                         return false;
                     }

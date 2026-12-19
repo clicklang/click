@@ -1,4 +1,4 @@
-//! Prepared match readers. Preserve the separate native meanings of free
+//! Match readers. Preserve the separate native meanings of free
 //! Integer variables, expression connections, capture reservations and binders.
 use super::retained_folds::{FoldVariableRead, common_variables, union};
 use super::*;
@@ -22,32 +22,13 @@ pub(super) fn scope_summary(
     summaries: &mut ScopeSummaries,
     read_body: fn(&KernelTerm, &mut ScopeSummaries) -> IntegerScopeSummary,
 ) -> IntegerScopeSummary {
-    let mut export = KernelTermExport::default();
-    let scrutinee = export
-        .algebraic(&matched.arguments[0])
-        .expect("match scrutinee");
-    let mut result = collect_algebraic_scope_summary(&scrutinee, summaries);
+    let mut result = super::term_scope::selected_summary(&matched.arguments[0], summaries);
     for (arm, arm_body) in matched.scoped_arms() {
         for binding in &arm.bindings {
             if checked_collection_checkpoint() {
                 return IntegerScopeSummary::default();
             }
-            let field = if binding.is_shared_machine_operand() {
-                collect_machine_operand_scope_summary(
-                    MachineOperandView::Shared(binding),
-                    summaries,
-                )
-            } else if binding.ty() == &KernelType::Integer {
-                collect_integer_scope_summary_shared(
-                    &SharedIntegerTerm::from_root(binding.clone()),
-                    summaries,
-                )
-            } else {
-                collect_scope_summary_in_argument(
-                    &export.argument(binding).expect("match binding"),
-                    summaries,
-                )
-            };
+            let field = super::term_scope::selected_summary(binding, summaries);
             result.merge(field);
         }
         if checked_collection_checkpoint() {
@@ -63,61 +44,64 @@ pub(crate) fn collect_match_variables(
     mode: FoldVariableRead,
     variables: &mut BTreeSet<Variable>,
 ) {
-    let mut summaries = std::collections::HashMap::new();
-    let result = match_variables(matched, mode, &mut summaries);
+    let mut summaries = Default::default();
+    let mut result = scrutinee(matched, mode)
+        .unwrap_or_else(|| common_variables(&matched.arguments[0], mode, &mut summaries));
+    for (arm, body) in matched.scoped_arms() {
+        if checked_collection_checkpoint() {
+            return;
+        }
+        let input = common_variables(body, mode, &mut summaries);
+        let body = under_arm(arm, &matched.result_type, input, mode, &mut summaries);
+        result = union(&result, &body);
+    }
     variables.extend(result.iter().copied());
 }
 
-pub(super) fn match_variables(
-    matched: &KernelMatch,
-    mode: FoldVariableRead,
-    summaries: &mut std::collections::HashMap<u64, Variables>,
-) -> Variables {
-    let integer_result = matched.result_type == KernelType::Integer;
-    let machine_result = matches!(matched.result_type, KernelType::Program(_));
-    let scrutinee = &matched.arguments[0];
-    let mut result = if mode == FoldVariableRead::ExpressionFree
-        && machine_result
+/// The selected reading of a scrutinee can differ from the ordinary
+/// reading of a value in an argument position.
+pub(super) fn scrutinee(matched: &KernelMatch, mode: FoldVariableRead) -> Option<Variables> {
+    if mode == FoldVariableRead::ExpressionFree
+        && matches!(matched.result_type, KernelType::Program(_))
         && !collecting_connection_variables()
     {
-        Variables::default()
-    } else if mode == FoldVariableRead::IntegerFree && integer_result {
-        // The native Integer match uses the algebraic *free* Integer reader;
-        // ordinary argument collection deliberately has a different meaning.
-        super::retained_folds::algebraic_integer_variables(scrutinee, true)
+        Some(Variables::default())
+    } else if mode == FoldVariableRead::IntegerFree && matched.result_type == KernelType::Integer {
+        Some(super::retained_folds::algebraic_integer_variables(
+            &matched.arguments[0],
+            true,
+        ))
     } else {
-        common_variables(scrutinee, mode, summaries)
-    };
-    for (arm, body) in matched.scoped_arms() {
+        None
+    }
+}
+
+pub(super) fn under_arm(
+    arm: &crate::kernel::KernelMatchArm,
+    result_type: &KernelType,
+    mut body: Variables,
+    mode: FoldVariableRead,
+    summaries: &mut crate::id_hash::U64Map<Variables>,
+) -> Variables {
+    // Capture/binder readers visit declarations too. Expression connections
+    // include them only for the algebraic result family.
+    for binding in &arm.bindings {
         if checked_collection_checkpoint() {
             break;
         }
-        let mut body = common_variables(body, mode, summaries);
-        if mode == FoldVariableRead::IntegerFree && integer_result {
-            for binding in &arm.bindings {
-                if checked_collection_checkpoint() {
-                    break;
-                }
-                if binding.ty() == &KernelType::Integer
-                    && let KernelTermNode::Variable(variable) = binding.node()
-                {
-                    body = body.without_value(variable);
-                }
+        if mode == FoldVariableRead::IntegerFree && *result_type == KernelType::Integer {
+            if binding.ty() == &KernelType::Integer
+                && let KernelTermNode::Variable(variable) = binding.node()
+            {
+                body = body.without_value(variable);
             }
-        } else if mode != FoldVariableRead::ExpressionFree || (!integer_result && !machine_result) {
-            // Capture/binder readers visit declarations too. Expression
-            // connections include them only for the algebraic result family.
-            for binding in &arm.bindings {
-                if checked_collection_checkpoint() {
-                    break;
-                }
-                let binding = common_variables(binding, mode, summaries);
-                body = union(&body, &binding);
-            }
+        } else if mode != FoldVariableRead::ExpressionFree
+            || !matches!(result_type, KernelType::Integer | KernelType::Program(_))
+        {
+            body = union(&body, &common_variables(binding, mode, summaries));
         }
-        result = union(&result, &body);
     }
-    result
+    body
 }
 
 #[cfg(test)]

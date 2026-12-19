@@ -562,14 +562,14 @@ impl TermClasses {
                     let (_, value) = crate::kernel::MachineOperandView::Shared(term)
                         .stored_integer_conversion()
                         .expect("Integer conversion");
-                    if let crate::kernel::IntegerTerm::Machine(source) = value.as_ref()
+                    if let Some(source) = value.root().exact_shared_integer_observation()
                         && source.ty() == *destination
                     {
                         let word = self.intern_shared_machine(source.producer(), width);
                         self.intern_observation_round_trip(*destination, word)
                     } else {
                         let head = self.intern_node(Node::IntegerToMachine(*destination));
-                        let integer = self.intern_integer(&value);
+                        let integer = self.intern_shared_integer(&value);
                         self.apply(head, integer)
                     }
                 }

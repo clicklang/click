@@ -65,44 +65,6 @@ impl KernelTerm {
         }
     }
 
-    /// Visit dependencies for the legacy variable and read collectors.
-    /// Only those collectors may flatten an unrepresentable choice into its
-    /// guard and branches. Identity and rewrites always retain the slots.
-    pub(in crate::kernel) fn with_call_dependencies(
-        &self,
-        collect: impl FnOnce(&[PureFunctionArgument]),
-    ) {
-        if let Some(application) = self.integer_application() {
-            return collect(application.arguments());
-        }
-        let KernelTermNode::Call { arguments, .. } = self.node() else {
-            unreachable!("expected a call")
-        };
-        let mut dependencies = Vec::new();
-        let mut seen = std::collections::HashSet::new();
-        let mut pending: Vec<_> = arguments.iter().rev().collect();
-        let mut export = KernelTermExport::default();
-        while let Some(input) = pending.pop() {
-            if !seen.insert(input.id()) {
-                continue;
-            }
-            crate::instrumentation::record_deterministic_work(1);
-            // An algebraic call or constructor can itself contain an
-            // unselected pointer. Its operands are dependencies too.
-            let descriptor = if matches!(input.ty(), KernelType::Algebraic(_)) {
-                export.argument(input)
-            } else {
-                export.retained_call_argument(input)
-            };
-            if let Ok(descriptor) = descriptor {
-                dependencies.push(descriptor);
-            } else {
-                pending.extend(input.children().iter().rev());
-            }
-        }
-        collect(&dependencies);
-    }
-
     /// Exact rewrites preserve each declared slot, including signedness.
     /// An observation of the result does not alter the parameter types.
     pub(in crate::kernel) fn with_call_arguments(&self, arguments: Vec<Self>) -> Option<Self> {
@@ -120,6 +82,45 @@ impl KernelTerm {
                 .any(|(before, after)| before.ty() != after.ty())
         {
             return None;
+        }
+        if original == &arguments {
+            return Some(self.clone());
+        }
+        if let Some(format) = self.ty().machine_integer_type()
+            && let Some(application) = self.captured_machine_application()
+        {
+            // The producer owns the selected envelopes. A changed descriptor
+            // outside the numeric slot API needs its owner to replay the call.
+            // In particular, never discard a captured application just because
+            // its replacement has the right type.
+            use ApplicationSlotRewrite as Rewrite;
+            let slots = original
+                .iter()
+                .zip(arguments)
+                .enumerate()
+                .map(|(index, (old, new))| {
+                    if old == &new {
+                        return Some(Rewrite::Keep);
+                    }
+                    if application.written_machine_argument(index).is_some() {
+                        return Some(Rewrite::MachineRoot(new));
+                    }
+                    let descriptor = match application.descriptor_argument(index)? {
+                        PureFunctionArgument::Integer(_) if new.ty() == &KernelType::Integer => {
+                            PureFunctionArgument::Integer(SharedIntegerTerm::from_root(new))
+                        }
+                        PureFunctionArgument::SharedMachine(MachineCallArgument(word)) => {
+                            SharedMachineIntegerTerm::from_shared(word.ty(), new)?.into()
+                        }
+                        _ => return None,
+                    };
+                    Some(Rewrite::Descriptor(descriptor))
+                })
+                .collect::<Option<_>>()?;
+            return Some(KernelTermImport::click_call_root(
+                format,
+                &application.rebuild_slots(slots)?,
+            ));
         }
         let declared = self.declared_result().clone();
         if declared.get().is_none() && self.ty().machine_integer_type().is_some() {

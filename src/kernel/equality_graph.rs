@@ -472,40 +472,7 @@ pub(in crate::kernel) enum IntegerOperand<'a> {
     Root(&'a crate::kernel::KernelTerm),
 }
 
-/// An algebraic operand of an equality-graph query or assertion: a written
-/// term, or the root it was lowered to, read from that root.
-#[derive(Clone, Copy)]
-pub(in crate::kernel) enum AlgebraicOperand<'a> {
-    Written(&'a AlgebraicTerm),
-    Root(&'a crate::kernel::KernelTerm),
-}
-
-impl<'a> From<&'a AlgebraicTerm> for AlgebraicOperand<'a> {
-    fn from(term: &'a AlgebraicTerm) -> Self {
-        Self::Written(term)
-    }
-}
-
-impl<'a> AlgebraicOperand<'a> {
-    /// The operand's root when it has one, else its written term.
-    pub(in crate::kernel) fn stored(term: &'a crate::kernel::StoredAlgebraicTerm) -> Self {
-        match term.root() {
-            Some(root) => Self::Root(root),
-            // A rootless algebraic term carries its written form.
-            None => Self::Written(term.old_form()),
-        }
-    }
-
-    pub(in crate::kernel) fn algebraic_type(self) -> &'a crate::kernel::AlgebraicType {
-        match self {
-            Self::Written(term) => &term.algebraic_type,
-            Self::Root(root) => match root.ty() {
-                crate::kernel::KernelType::Algebraic(ty) => ty,
-                _ => unreachable!("algebraic root"),
-            },
-        }
-    }
-}
+pub(in crate::kernel) use crate::kernel::primitives::AlgebraicOperand;
 
 /// Whether an asserted algebraic operand is well formed. A lowered root is
 /// formed by construction, so only a written term is checked.
@@ -1750,12 +1717,12 @@ impl EqualityGraph {
         }
     }
 
-    pub(in crate::kernel) fn known_algebraic_constructor(
+    pub(in crate::kernel) fn known_stored_algebraic_constructor(
         &self,
-        model: &AlgebraicTerm,
-    ) -> Option<AlgebraicTerm> {
+        model: AlgebraicOperand<'_>,
+    ) -> Option<crate::kernel::StoredAlgebraicTerm> {
         let mut state = self.state.lock().expect("equality graph");
-        self.register_expression_operands(&mut state, [], [model.into()], []);
+        self.register_expression_operands(&mut state, [], [model], []);
         let constructor = state.terms.known_algebraic_constructor(model);
         state.close(Vec::new());
         constructor
@@ -1826,6 +1793,7 @@ impl EqualityGraph {
             SharedMachine(&'a crate::kernel::KernelTerm),
             Machine(MachineOperandView<'a>),
             Algebraic(&'a AlgebraicTerm),
+            ArgumentRoot(&'a crate::kernel::KernelTerm),
             Integer(&'a crate::kernel::IntegerTerm),
             IntegerRoot(&'a crate::kernel::KernelTerm),
             Value(&'a ProgramValue),
@@ -1864,37 +1832,12 @@ impl EqualityGraph {
                 MachineOperandView::Shared(term) => Work::SharedMachine(term),
             })
         }
-        // An algebraic root is walked at its root; one with no root reading
-        // here walks its export instead.
-        let (mut root_work, mut pointers, mut unread) = (Vec::new(), Vec::new(), Vec::new());
-        let mut written = Vec::new();
-        for operand in algebraic {
-            match operand {
-                AlgebraicOperand::Written(term) => written.push(term),
-                AlgebraicOperand::Root(root) => {
-                    let (start, registered) = (root_work.len(), pointers.len());
-                    if argument_root_work(root, &mut root_work, &mut pointers).is_none() {
-                        root_work.truncate(start);
-                        pointers.truncate(registered);
-                        unread.push(root);
-                    }
-                }
-            }
-        }
-        // TODO(M5): Read match, conditional and call subroots directly.
-        let exported: Vec<AlgebraicTerm> = unread
-            .into_iter()
-            .map(|root| {
-                crate::kernel::KernelTermExport::default()
-                    .algebraic(root)
-                    .expect("algebraic root")
-            })
-            .collect();
-        let pending: Vec<_> = machine.into_iter().filter_map(machine_child).collect();
-        let mut pending: Vec<Work<'_>> = pending;
-        pending.extend(written.into_iter().map(Work::Algebraic));
-        pending.extend(root_work);
-        pending.extend(exported.iter().map(Work::Algebraic));
+        let mut pointers = Vec::new();
+        let mut pending: Vec<_> = machine.into_iter().filter_map(machine_child).collect();
+        pending.extend(algebraic.into_iter().map(|term| match term {
+            AlgebraicOperand::Written(term) => Work::Algebraic(term),
+            AlgebraicOperand::Root(root) => Work::ArgumentRoot(root),
+        }));
         // Every Integer root is walked from its root, one item per node as
         // the native walk does, never through a native reading.
         fn integer_child(root: &crate::kernel::KernelTerm) -> Work<'_> {
@@ -1907,80 +1850,65 @@ impl EqualityGraph {
         for call in pointer_calls {
             pending.extend(call.argument_views().filter_map(argument_work));
         }
-        /// Collect addresses from argument roots and queue their scalar children.
-        /// Return `None` when a root needs the caller's fallback.
-        fn argument_root_work<'a>(
-            root: &'a crate::kernel::KernelTerm,
-            pending: &mut Vec<Work<'a>>,
-            pointers: &mut Vec<Address>,
-        ) -> Option<()> {
-            use crate::kernel::{KernelTermNode as N, KernelType as T, ProgramType as P};
-            let mut roots = vec![root];
-            while let Some(root) = roots.pop() {
-                crate::instrumentation::record_deterministic_work(1);
-                if let Some(slot) = root.written_scalar_slot() {
-                    pending.extend(argument_work(ApplicationArgumentView::Scalar(slot)));
-                    continue;
-                }
-                if let Some(argument) = root.written_argument() {
-                    pending.push(Work::Argument(argument));
-                    continue;
-                }
-                match (root.ty(), root.node()) {
-                    (T::Algebraic(_), N::Variable(_) | N::Match(_) | N::If { .. }) => {}
-                    (T::Algebraic(_), N::AlgebraicRead(read)) => {
-                        pointers.push(read.parts().1.written().ok()?.clone())
-                    }
-                    (T::Algebraic(_), N::Constructor(constructor)) => {
-                        roots.extend(constructor.fields.iter())
-                    }
-                    (T::Algebraic(_), N::AlgebraicCall(call)) => {
-                        for (argument, shared) in
-                            call.arguments.iter().zip(&call.shared_machine_arguments)
-                        {
-                            if let Some(value) = shared {
-                                pending.push(Work::SharedMachine(value.producer()));
-                            } else {
-                                roots.push(argument);
-                            }
-                        }
-                    }
-                    (T::Integer, _) => pending.push(Work::IntegerRoot(root)),
-                    (T::ArrayRef(_), N::ArrayReference { pointer, .. }) => roots.push(pointer),
-                    (T::Program(_), N::ProgramParameter { operand }) => roots.push(operand),
-                    // Neither pointer arm is an unconditional premise.
-                    // The argument's class retains the guard and both arms.
-                    _ if root.pointer_choice_type().is_some() => {}
-                    (T::Program(_), _) if let Some(pointer) = root.pointer_payload() => {
-                        pointers.push(pointer.node().address.written().ok()?.clone())
-                    }
-                    // Boolean arguments are stored as opaque casts.
-                    (T::Bool, _) | (T::Program(P::Bool), _) => {}
-                    (
-                        T::Program(
-                            P::Int8
-                            | P::Int16
-                            | P::Int32
-                            | P::UInt8
-                            | P::UInt16
-                            | P::UInt32
-                            | P::Int64
-                            | P::UInt64
-                            | P::Int128
-                            | P::UInt128,
-                        ),
-                        _,
-                    ) => pending.push(Work::SharedMachine(root)),
-                    (T::Program(P::Void | P::Float32 | P::Float64), _) => {}
-                    _ => return None,
-                }
-            }
-            Some(())
-        }
+        let mut argument_seen = std::collections::HashSet::new();
         let mut integer_seen = std::collections::BTreeSet::new();
         while let Some(work) = pending.pop() {
             crate::instrumentation::record_deterministic_work(1);
             match work {
+                // Register only unconditional addresses. A match, a
+                // conditional or a Boolean cast supplies no independent
+                // premise about its children. An application, including
+                // one with no native spelling, exposes its actual slots.
+                Work::ArgumentRoot(root) => {
+                    use crate::kernel::primitives::structure::{Head as H, Payload, Read};
+                    use crate::kernel::{KernelType as T, ProgramType as P};
+                    if !argument_seen.insert(root.id()) {
+                        continue;
+                    }
+                    if let Some(slot) = root.written_scalar_slot() {
+                        pending.extend(argument_work(ApplicationArgumentView::Scalar(slot)));
+                        continue;
+                    }
+                    if let Some(argument) = root.written_argument() {
+                        pending.push(Work::Argument(argument));
+                        continue;
+                    }
+                    let layer = root.node().layer();
+                    match (root.ty(), layer.head) {
+                        (T::Algebraic(_), H::Input(Payload::Read(Read::Algebraic(read)))) => {
+                            if let Ok(address) = read.parts().1.written() {
+                                pointers.push(address.clone());
+                            }
+                        }
+                        (T::Algebraic(_), H::AlgebraicCall(call)) => {
+                            for slot in layer.slots() {
+                                pending.push(match &call.shared_machine_arguments[slot.index] {
+                                    Some(value) => Work::SharedMachine(value.producer()),
+                                    None => Work::ArgumentRoot(slot.value),
+                                });
+                            }
+                        }
+                        (T::Algebraic(_), H::Constructor(_))
+                        | (T::ArrayRef(_), H::Array(_))
+                        | (T::Program(_), H::Parameter) => {
+                            pending
+                                .extend(layer.slots().map(|slot| Work::ArgumentRoot(slot.value)));
+                        }
+                        (T::Integer, _) => pending.push(integer_child(root)),
+                        (T::Program(_), _) if let Some(pointer) = root.pointer_payload() => {
+                            if let Ok(address) = pointer.node().address.written() {
+                                pointers.push(address.clone());
+                            }
+                        }
+                        (T::Program(P::Bool | P::Void | P::Float32 | P::Float64), _) => {}
+                        (T::Program(ty), _)
+                            if MachineIntegerType::from_program_type(*ty).is_some() =>
+                        {
+                            pending.push(Work::SharedMachine(root))
+                        }
+                        _ => {}
+                    }
+                }
                 // As in the native walk, arithmetic visits its arguments, an
                 // observation its machine word and a call its arguments;
                 // literals, variables, conditionals, folds and matches have
@@ -2000,11 +1928,16 @@ impl EqualityGraph {
                             pending.push(Work::SharedMachine(operand))
                         }
                         N::Call { .. } => {
-                            if root.integer_application().is_some()
-                                && let Some(application) = root.captured_machine_application()
-                            {
+                            if let Some(application) = root.captured_machine_application() {
                                 pending
-                                    .extend(application.argument_views().filter_map(argument_work))
+                                    .extend(application.argument_views().filter_map(argument_work));
+                            } else {
+                                pending.extend(
+                                    root.node()
+                                        .layer()
+                                        .slots()
+                                        .map(|slot| Work::ArgumentRoot(slot.value)),
+                                );
                             }
                         }
                         _ => {}
@@ -2064,19 +1997,10 @@ impl EqualityGraph {
                     | PureFunctionArgument::ArrayRef { pointer: value, .. } => {
                         pending.push(Work::Value(value))
                     }
-                    // A root-formed argument is read at its root, as its old
-                    // form would be walked; a node with no root reading here
-                    // walks the old form instead.
-                    PureFunctionArgument::Algebraic(term) => {
-                        let (start, registered) = (pending.len(), pointers.len());
-                        if term.root().is_none_or(|root| {
-                            argument_root_work(root, &mut pending, &mut pointers).is_none()
-                        }) {
-                            pending.truncate(start);
-                            pointers.truncate(registered);
-                            pending.push(Work::Algebraic(term));
-                        }
-                    }
+                    PureFunctionArgument::Algebraic(term) => pending.push(match term.root() {
+                        Some(root) => Work::ArgumentRoot(root),
+                        None => Work::Algebraic(term.old_form()),
+                    }),
                     PureFunctionArgument::Integer(term) => pending.push(integer_child(term.root())),
                 },
                 Work::Value(value) => match value {
@@ -2182,10 +2106,7 @@ impl EqualityGraph {
                             if let Some(call) = term.captured_machine_application() {
                                 pending.extend(call.argument_views().filter_map(argument_work));
                             } else {
-                                for argument in arguments {
-                                    argument_root_work(argument, &mut pending, &mut pointers)
-                                        .expect("typed machine call argument");
-                                }
+                                pending.extend(arguments.iter().map(Work::ArgumentRoot));
                             }
                         }
                         // A word call is opaque. Its slots supply no independent pointer premises.
@@ -2874,9 +2795,10 @@ impl EqualityGraph {
 
     pub(in crate::kernel) fn knows_algebraic_condition(
         &self,
-        [a, b]: [&AlgebraicTerm; 2],
+        sides: [&crate::kernel::KernelTerm; 2],
         value: bool,
     ) -> bool {
+        let [a, b] = sides.map(AlgebraicOperand::Root);
         if value {
             return self.are_algebraic_equal(a, b);
         }
@@ -2884,7 +2806,6 @@ impl EqualityGraph {
         if !state.terms.may_know_algebraic_disequality() {
             return false;
         }
-        let (a, b) = (a.into(), b.into());
         self.register_expression_operands(&mut state, [], [a, b], []);
         let known = state.terms.knows_algebraic_disequality([a, b]);
         state.close(Vec::new());
@@ -2903,7 +2824,7 @@ impl EqualityGraph {
         {
             return known;
         }
-        if let Some(operands) = condition.operand_view().written_algebraic_equality() {
+        if let Some(operands) = condition.operand_view().algebraic_equality_operands() {
             return self.knows_algebraic_condition(operands, value);
         }
         let mut state = self.state.lock().expect("equality graph");
@@ -5563,6 +5484,41 @@ mod boolean_cast_dependency_tests {
     }
 
     #[test]
+    fn integer_calls_register_unconditional_addresses_without_exporting_a_pointer_choice() {
+        use crate::kernel::{KernelTerm, KernelType, ProgramType};
+        let _session = crate::kernel::VerificationSession::enter();
+        let pointer = |name| {
+            KernelTerm::variable(
+                KernelType::Program(ProgramType::Int32Pointer),
+                Variable(name),
+            )
+        };
+        let choice = KernelTerm::written_conditional([
+            KernelTerm::variable(KernelType::Bool, Variable(999_585)),
+            pointer(999_586),
+            pointer(999_587),
+        ])
+        .unwrap();
+        let argument = pointer(999_588);
+        let call = KernelTerm::fixture_call(
+            KernelType::Integer,
+            "selected_cell".into(),
+            vec![argument, choice],
+        );
+        let conversions = crate::omt_census::conversion_count();
+        let seen = EqualityGraph::expression_pointer_operands(
+            [],
+            [],
+            [IntegerOperand::Root(&call)],
+            [],
+            &mut Default::default(),
+        );
+        assert_eq!(seen, [Address::symbolic(Variable(999_588))]);
+        assert!(!call.has_cached_machine_leaf());
+        assert_eq!(crate::omt_census::conversion_count(), conversions);
+    }
+
+    #[test]
     fn shared_boolean_cast_pointer_discovery_keeps_native_opacity() {
         use crate::kernel::{KernelTerm, KernelTermExport, SharedMachineIntegerTerm};
         let _session = crate::kernel::VerificationSession::enter();
@@ -5676,8 +5632,7 @@ mod boolean_cast_dependency_tests {
             assert_eq!(walk(AlgebraicArgument::from_root(root)), expected);
             assert_eq!(crate::omt_census::conversion_count(), conversions);
         }
-        // A Bool field has no root reading here; the root walks its old form
-        // and registers what that form registers.
+        // A Bool field is opaque to this address projection in either form.
         let flag = constructor(vec![(
             AlgebraicValueType::Program(crate::kernel::ProgramType::Bool),
             AlgebraicValue::Program(

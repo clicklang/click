@@ -15,11 +15,12 @@ use crate::kernel::{
 use crate::kernel::{
     AlgebraicTerm, AlgebraicTermNode, AlgebraicValue, IntegerComparisonOperator, IntegerTerm,
     KernelTerm, KernelTermNode, MachineIntegerType, ProgramType, ProgramValue,
-    PureFunctionArgument, Resource, SharedIntegerTerm, SharedMemory, Sort, Term,
+    PureFunctionArgument, Resource, SharedIntegerTerm, SharedMemory, Sort, StoredAlgebraicTerm,
+    Term,
 };
 #[cfg(test)]
 use crate::kernel::{CompareRelation, Pointer};
-use crate::kernel::{IntegerFoldNode, IntegerNode};
+
 use crate::kernel::{OffsetTree, OffsetView};
 use crate::kernel::{constant_i64, constant_u32, constant_u64};
 use num_bigint::BigInt;
@@ -73,7 +74,7 @@ pub(crate) struct MemoryErasedMemoryRangeKey {
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub(crate) enum MemoryErasedConditionKey {
     PointerEqual(MemoryErasedPointerKey, MemoryErasedPointerKey),
-    AlgebraicEqual(Box<AlgebraicTerm>, Box<AlgebraicTerm>),
+    AlgebraicEqual(StoredAlgebraicTerm, StoredAlgebraicTerm),
     Constant(bool),
     Variable(Variable),
     Comparison(
@@ -105,13 +106,15 @@ pub(crate) enum MemoryErasedFloatConditionKey {
 }
 
 mod fold_keys;
+mod typed;
 pub(super) use fold_keys::alpha_equivalent as retained_folds_alpha_equivalent;
 pub(super) use fold_keys::integer_key as retained_integer_fold_alpha_key;
 mod match_keys;
 mod memory_operands;
 mod pointer_keys;
 use memory_operands::MemoryErasedBitvectorKey;
-use pointer_keys::Canonical;
+mod canonical;
+use canonical::Canonical;
 
 pub(crate) fn clear_state_operand_keys() {
     memory_operands::clear();
@@ -535,11 +538,9 @@ fn memory_erased_boolean_operand_key(
             pointer_keys::state_address(&b),
         );
     }
-    if let Some([left, right]) = condition.written_algebraic_equality() {
-        return MemoryErasedConditionKey::AlgebraicEqual(
-            Box::new(left.clone()),
-            Box::new(right.clone()),
-        );
+    if let Some(sides) = condition.algebraic_equality() {
+        let [a, b] = sides.map(|root| StoredAlgebraicTerm::from_root(root).expect("datatype side"));
+        return MemoryErasedConditionKey::AlgebraicEqual(a, b);
     }
     let predicate = condition
         .float_predicate()
@@ -946,7 +947,10 @@ enum AlphaVariableKey {
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 enum AlphaBitvectorKey {
     ThreadHandle(crate::kernel::ThreadHandleId),
-    AlgebraicMatch(Box<AlphaAlgebraicKey>, Vec<match_keys::Arm>),
+    AlgebraicMatch(
+        Canonical<AlphaAlgebraicKey>,
+        Vec<match_keys::Arm<Canonical<AlphaProgramValueKey>>>,
+    ),
     Constant(u32),
     Int64Constant(i64),
     UInt64Constant(u64),
@@ -963,7 +967,7 @@ enum AlphaBitvectorKey {
     RegisteredLoad(AlphaRegisteredLoadId),
     Address(Box<AlphaAddressKey>),
     IntegerToMachine(MachineIntegerType, AlphaIntegerKey),
-    BoolCast(MachineIntegerType, Box<AlphaConditionKey>),
+    BoolCast(MachineIntegerType, Canonical<AlphaConditionKey>),
     /// A slice application's count, keyed by its application's call.
     PureApplicationCount {
         name: String,
@@ -973,15 +977,23 @@ enum AlphaBitvectorKey {
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 enum AlphaPureFunctionArgumentKey {
-    Value(AlphaProgramValueKey),
+    Value(Canonical<AlphaProgramValueKey>),
     Integer(AlphaIntegerKey),
-    Algebraic(AlphaAlgebraicKey),
+    Algebraic(Canonical<AlphaAlgebraicKey>),
     ArrayRef {
         /// None for an array read at no state.
         memory: Option<AlphaStateKey>,
-        pointer: AlphaProgramValueKey,
+        pointer: Canonical<AlphaProgramValueKey>,
         element_type: ProgramType,
     },
+}
+
+impl AlphaPureFunctionArgumentKey {
+    /// Repeating a word or a pointer argument shares its complete key,
+    /// including an arbitrarily large scalar DAG or subobject bound.
+    fn value(key: AlphaProgramValueKey) -> Self {
+        Self::Value(Canonical::new(key))
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
@@ -990,6 +1002,14 @@ enum AlphaProgramValueKey {
     /// A value of a specification type, keyed as the algebraic term it is.
     Parameter(Box<AlphaAlgebraicKey>),
     Scalar(ProgramType, AlphaMachineKey),
+    Choice(
+        ProgramType,
+        Canonical<AlphaConditionKey>,
+        Canonical<Self>,
+        Canonical<Self>,
+    ),
+    /// The predicate or binder supplies the domain. Compare the complete
+    /// pointer value as Pointer::eq does, including bounds and slice count.
     Pointer {
         pointer: AlphaAddressKey,
         provenance: AlphaAddressKey,
@@ -1004,6 +1024,11 @@ enum AlphaProgramValueKey {
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 enum AlphaAlgebraicKey {
+    Choice(
+        Canonical<AlphaConditionKey>,
+        Canonical<Self>,
+        Canonical<Self>,
+    ),
     Variable(crate::kernel::AlgebraicType, AlphaVariableKey),
     Constructor {
         algebraic_type: crate::kernel::AlgebraicType,
@@ -1027,16 +1052,16 @@ enum AlphaAlgebraicKey {
     /// An algebraic-valued match, each arm keyed under its own binders.
     Match {
         algebraic_type: crate::kernel::AlgebraicType,
-        scrutinee: Box<AlphaAlgebraicKey>,
-        arms: Vec<match_keys::Arm<AlphaAlgebraicKey>>,
+        scrutinee: Canonical<AlphaAlgebraicKey>,
+        arms: Vec<match_keys::Arm<Canonical<AlphaAlgebraicKey>>>,
     },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 enum AlphaAlgebraicValueKey {
-    Program(AlphaProgramValueKey),
+    Program(Canonical<AlphaProgramValueKey>),
     Integer(AlphaIntegerKey),
-    Algebraic(AlphaAlgebraicKey),
+    Algebraic(Canonical<AlphaAlgebraicKey>),
 }
 
 /// O(1) identity for a retained memory state.
@@ -1370,8 +1395,11 @@ fn intern_alpha_registered_load(
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 enum AlphaConditionKey {
-    AlgebraicEqual(Box<AlphaAlgebraicKey>, Box<AlphaAlgebraicKey>),
-    PointerEqual(Box<AlphaProgramValueKey>, Box<AlphaProgramValueKey>),
+    AlgebraicEqual(Canonical<AlphaAlgebraicKey>, Canonical<AlphaAlgebraicKey>),
+    PointerEqual(
+        Canonical<AlphaProgramValueKey>,
+        Canonical<AlphaProgramValueKey>,
+    ),
     Constant(bool),
     Variable(AlphaVariableKey),
     Overflow(
@@ -1389,8 +1417,8 @@ enum AlphaConditionKey {
         name: String,
         arguments: Vec<AlphaPureFunctionArgumentKey>,
     },
-    BoolIf(Box<Self>, Box<Self>, Box<Self>),
-    BoolEqual(Box<Self>, Box<Self>),
+    BoolIf(Canonical<Self>, Canonical<Self>, Canonical<Self>),
+    BoolEqual(Canonical<Self>, Canonical<Self>),
 }
 
 /// A locally interned DAG: equal repeated children are visited once and never
@@ -1423,13 +1451,42 @@ enum AlphaMachineNode {
     Cast(u8, MachineIntegerType, MachineIntegerType, usize),
 }
 
+/// Scalar edges share the machine owner's node table. A non-scalar
+/// argument already folded by the typed worklist is a shallow key, even
+/// if the argument itself refers to another mixed application.
+enum MachineInput<'a> {
+    Argument(crate::kernel::ApplicationArgumentView<'a>),
+    Root(&'a KernelTerm),
+    Machine(&'a crate::kernel::SharedMachineIntegerTerm),
+    Typed(AlphaPureFunctionArgumentKey),
+}
+
+enum MachineSource<'a> {
+    Operand(crate::kernel::MachineOperandView<'a>),
+    Call(&'a str, Vec<MachineInput<'a>>),
+}
+
+fn scalar_argument_type(ty: ProgramType) -> bool {
+    MachineIntegerType::from_program_type(ty).is_some()
+        || crate::kernel::KernelFloatType::from_program_type(ty).is_some()
+}
+
 fn alpha_machine_key<const ALLOW_LOADS: bool>(
     view: crate::kernel::MachineOperandView<'_>,
     bindings: &mut AlphaBindings,
     next_binder: &mut usize,
 ) -> Option<AlphaMachineKey> {
+    machine_key::<ALLOW_LOADS>(MachineSource::Operand(view), bindings, next_binder)
+}
+
+fn machine_key<const ALLOW_LOADS: bool>(
+    source: MachineSource<'_>,
+    bindings: &mut AlphaBindings,
+    next_binder: &mut usize,
+) -> Option<AlphaMachineKey> {
     use crate::kernel::primitives::MachineCallWords;
     use crate::kernel::{KernelTermNode as N, MachineOperandView as V, WrittenWordSlot as Slot};
+    use MachineInput as Input;
 
     #[derive(Default)]
     struct Index {
@@ -1454,14 +1511,6 @@ fn alpha_machine_key<const ALLOW_LOADS: bool>(
     // contributes an edge to the existing child, even inside a nested call.
     use crate::kernel::{ApplicationArgumentView as Argument, KernelType};
 
-    // Machine and floating calls share the same argument language. Keep the
-    // scalar edges in this index so two arguments can refer to one producer.
-    enum Input<'a> {
-        Argument(Argument<'a>),
-        Root(&'a KernelTerm),
-        Machine(&'a crate::kernel::SharedMachineIntegerTerm),
-    }
-
     fn mixed<'a, const ALLOW_LOADS: bool>(
         name: &str,
         inputs: impl ExactSizeIterator<Item = Input<'a>>,
@@ -1482,7 +1531,14 @@ fn alpha_machine_key<const ALLOW_LOADS: bool>(
                 }
                 other => other,
             };
+            // A logical argument is observed as a stored byte at a program
+            // boundary. Its producer participates in the same local DAG.
+            let boolean;
             let scalar = match input {
+                Input::Root(root) if root.ty() == &KernelType::Bool => {
+                    boolean = typed::boolean_word(root)?;
+                    Some((ProgramType::Bool, V::Shared(&boolean), 2))
+                }
                 Input::Machine(value)
                 | Input::Argument(Argument::Descriptor(PureFunctionArgument::SharedMachine(
                     crate::kernel::MachineCallArgument(value),
@@ -1495,9 +1551,7 @@ fn alpha_machine_key<const ALLOW_LOADS: bool>(
                 }
                 Input::Root(root)
                     if let KernelType::Program(ty) = root.ty()
-                        && (MachineIntegerType::from_program_type(*ty).is_some()
-                            || crate::kernel::KernelFloatType::from_program_type(*ty)
-                                .is_some()) =>
+                        && scalar_argument_type(*ty) =>
                 {
                     Some((*ty, V::Shared(root), 2))
                 }
@@ -1514,23 +1568,10 @@ fn alpha_machine_key<const ALLOW_LOADS: bool>(
                     Input::Argument(argument) => {
                         alpha_application_slot_key::<ALLOW_LOADS>(argument, bindings, next_binder)?
                     }
-                    Input::Root(root) if root.ty() == &KernelType::Integer => {
-                        alpha_work_checkpoint(bindings, 1)?;
-                        AlphaPureFunctionArgumentKey::Integer(fold_keys::integer_operand_key(
-                            root,
-                            bindings,
-                            next_binder,
-                        )?)
-                    }
                     Input::Root(root) => {
-                        alpha_pure_function_argument_key_with_bindings::<ALLOW_LOADS>(
-                            &crate::kernel::KernelTermExport::default()
-                                .argument(root)
-                                .ok()?,
-                            bindings,
-                            next_binder,
-                        )?
+                        typed::argument::<ALLOW_LOADS>(root, bindings, next_binder)?
                     }
+                    Input::Typed(key) => key,
                     Input::Machine(_) => unreachable!("scalar argument"),
                 };
                 AlphaCallArgument::Other(Box::new(key))
@@ -1618,9 +1659,9 @@ fn alpha_machine_key<const ALLOW_LOADS: bool>(
         next_binder: &mut usize,
     ) -> Option<AlphaBitvectorKey> {
         if let V::Shared(root) = view
-            && let N::Match(matched) = root.node()
+            && matches!(root.node(), N::Match(_))
         {
-            return match_keys::retained_machine::<ALLOW_LOADS>(matched, bindings, next_binder);
+            return typed::machine_match::<ALLOW_LOADS>(root, bindings, next_binder);
         }
         // A written input has an extra selection step. Shared counts,
         // folds and handles already paid for their producer in node().
@@ -1681,7 +1722,7 @@ fn alpha_machine_key<const ALLOW_LOADS: bool>(
         if let Some((destination, guard)) = view.boolean_conversion() {
             return Some(AlphaBitvectorKey::BoolCast(
                 destination,
-                Box::new(alpha_condition_view_key::<ALLOW_LOADS>(
+                Canonical::new(alpha_condition_view_key::<ALLOW_LOADS>(
                     guard.producer_view(),
                     bindings,
                     next_binder,
@@ -1849,18 +1890,25 @@ fn alpha_machine_key<const ALLOW_LOADS: bool>(
         Some(id)
     }
     let mut index = Index::default();
-    let root = node::<ALLOW_LOADS>(view, bindings, next_binder, &mut index)?;
+    let root = match source {
+        MachineSource::Operand(view) => {
+            node::<ALLOW_LOADS>(view, bindings, next_binder, &mut index)?
+        }
+        MachineSource::Call(name, inputs) => {
+            let key =
+                mixed::<ALLOW_LOADS>(name, inputs.into_iter(), bindings, next_binder, &mut index)?;
+            index.insert(key)
+        }
+    };
     Some(AlphaMachineKey {
         nodes: index.nodes,
         root,
     })
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
-struct AlphaIntegerKey {
-    nodes: Vec<AlphaIntegerNode>,
-    root: usize,
-}
+/// Arithmetic, calls and scoped Integer bodies use the same shallow
+/// identities, even when an argument crosses a carrier boundary.
+type AlphaIntegerKey = Canonical<AlphaIntegerNode>;
 
 /// Opaque, exact alpha identity for one root Integer range fold.
 ///
@@ -1935,18 +1983,18 @@ enum AlphaIntegerNode {
     Constant(BigInt),
     Variable(AlphaVariableKey),
     Machine(MachineIntegerType, AlphaMachineKey),
-    Negate(usize),
+    Negate(AlphaIntegerKey),
     Binary {
         operator: IntegerTermBinaryOp,
-        left: usize,
-        right: usize,
+        left: AlphaIntegerKey,
+        right: AlphaIntegerKey,
     },
     RangeFold {
         index: AlphaIntegerRangeIndex,
-        initial: usize,
+        initial: AlphaIntegerKey,
         accumulator: usize,
         item: usize,
-        body: usize,
+        body: AlphaIntegerKey,
     },
     /// An `Integer`-valued specification function applied to arguments,
     /// keyed like the machine-valued application in [`AlphaBitvectorKey`].
@@ -1957,14 +2005,14 @@ enum AlphaIntegerNode {
     /// A conditional, keyed like the machine conditional in
     /// [`AlphaBitvectorKey`].
     If {
-        condition: Box<AlphaConditionKey>,
-        then_term: usize,
-        else_term: usize,
+        condition: Canonical<AlphaConditionKey>,
+        then_term: AlphaIntegerKey,
+        else_term: AlphaIntegerKey,
     },
     /// An Integer-valued match, each arm's body keyed under its own binders.
     AlgebraicMatch {
-        scrutinee: Box<AlphaAlgebraicKey>,
-        arms: Vec<match_keys::Arm<usize>>,
+        scrutinee: Canonical<AlphaAlgebraicKey>,
+        arms: Vec<match_keys::Arm<AlphaIntegerKey>>,
     },
 }
 
@@ -1972,7 +2020,7 @@ enum AlphaIntegerNode {
 enum AlphaIntegerRangeIndex {
     Int32(AlphaMachineKey, AlphaMachineKey),
     UInt64(AlphaMachineKey, AlphaMachineKey),
-    Integer(usize, usize),
+    Integer(AlphaIntegerKey, AlphaIntegerKey),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
@@ -1998,12 +2046,14 @@ fn alpha_shared_integer_key(
     bindings: &mut BTreeMap<Variable, usize>,
 ) -> Option<AlphaIntegerKey> {
     let mut environment = AlphaBindings {
-        integer: bindings.clone(),
-        bitvector: BTreeMap::new(),
-        algebraic: BTreeMap::new(),
+        names: ScopedNames {
+            integer: bindings.clone().into_iter().collect(),
+            ..ScopedNames::default()
+        },
         integer_scope: 0,
         bitvector_scope: 0,
         next_scope_id: 1,
+        roots: Default::default(),
         state_aware: false,
         checked_state_binder: None,
         raw_state_load_seen: false,
@@ -2015,9 +2065,10 @@ fn alpha_shared_integer_key(
         work_units: 0,
     };
     let mut next_binder = environment
+        .names
         .integer
         .values()
-        .chain(environment.bitvector.values())
+        .chain(environment.names.program_values.values())
         .copied()
         .max()
         .map_or(0, |ordinal| ordinal.saturating_add(1));
@@ -2052,7 +2103,7 @@ pub(crate) fn integer_terms_alpha_equivalent(
 /// expression retain the ordinary proof path instead of treating a partial
 /// key as authority.
 pub(crate) fn integer_fold_alpha_key(term: &SharedIntegerTerm) -> Option<IntegerFoldAlphaKey> {
-    if !matches!(term.as_ref(), IntegerTerm::RangeFold { .. }) {
+    if !matches!(term.node(), crate::kernel::IntegerNode::Fold(_)) {
         return None;
     }
     let mut environment = fold_keys::bindings();
@@ -2120,10 +2171,11 @@ pub(crate) fn machine_folds_alpha_equivalent<'a, 'b>(
     Some(left == right)
 }
 
+use crate::kernel::primitives::structure::{BindingCarrier, ScopedNames};
+
 struct AlphaBindings {
-    algebraic: BTreeMap<Variable, usize>,
-    integer: BTreeMap<Variable, usize>,
-    bitvector: BTreeMap<Variable, usize>,
+    roots: typed::Roots,
+    names: ScopedNames<usize>,
     integer_scope: u64,
     bitvector_scope: u64,
     next_scope_id: u64,
@@ -2139,6 +2191,53 @@ struct AlphaBindings {
     work_units: usize,
 }
 
+struct AlphaFrame {
+    outer: (usize, u64, u64),
+    changes: Vec<crate::kernel::primitives::structure::BindingChange<usize>>,
+}
+
+impl AlphaBindings {
+    fn push(
+        &mut self,
+        next: &mut usize,
+        declarations: impl ExactSizeIterator<Item = (BindingCarrier, Variable)>,
+    ) -> Option<AlphaFrame> {
+        let outer = (*next, self.integer_scope, self.bitvector_scope);
+        let end = next.checked_add(declarations.len())?;
+        let frame = self.next_scope_id;
+        self.next_scope_id = frame.checked_add(1)?;
+        let mut changes = Vec::with_capacity(declarations.len());
+        for ((carrier, name), ordinal) in declarations.zip(*next..end) {
+            match carrier {
+                BindingCarrier::Integer => self.integer_scope = frame,
+                BindingCarrier::Algebraic | BindingCarrier::Program => self.bitvector_scope = frame,
+            }
+            changes.push(self.names.change(carrier, name, Some(ordinal)));
+        }
+        *next = end;
+        Some(AlphaFrame { outer, changes })
+    }
+
+    fn pop(&mut self, next: &mut usize, frame: AlphaFrame) {
+        self.names.restore(&frame.changes);
+        (*next, self.integer_scope, self.bitvector_scope) = frame.outer;
+    }
+
+    /// Siblings start at the same depth. Restore ordinals and cache
+    /// stamps on refusal as well as success.
+    fn scoped<T>(
+        &mut self,
+        next: &mut usize,
+        declarations: impl IntoIterator<Item = (BindingCarrier, Variable), IntoIter: ExactSizeIterator>,
+        body: impl FnOnce(&mut Self, &mut usize) -> Option<T>,
+    ) -> Option<T> {
+        let frame = self.push(next, declarations.into_iter())?;
+        let result = body(self, next);
+        self.pop(next, frame);
+        result
+    }
+}
+
 fn alpha_retained_state_key(
     memory: &SharedMemory,
     bindings: &mut AlphaBindings,
@@ -2146,10 +2245,10 @@ fn alpha_retained_state_key(
     if let Some(binder) = bindings.checked_state_binder {
         // This selected fast path handles one machine binder. Nested scopes
         // retain the existing structural matcher, including state substitution.
-        if bindings.bitvector.len() != 1
-            || !bindings.bitvector.contains_key(&binder)
-            || !bindings.integer.is_empty()
-            || !bindings.algebraic.is_empty()
+        if bindings.names.program_values.len() != 1
+            || !bindings.names.program_values.contains_key(&binder)
+            || !bindings.names.integer.is_empty()
+            || !bindings.names.algebraic.is_empty()
         {
             return None;
         }
@@ -2212,243 +2311,12 @@ fn alpha_shared_integer_key_with_bindings(
     bindings: &mut AlphaBindings,
     next_binder: &mut usize,
 ) -> Option<AlphaIntegerKey> {
-    let mut nodes = Vec::new();
-    let mut memo = HashMap::new();
-    let root = alpha_integer_node(term, bindings, &mut memo, &mut nodes, next_binder)?;
-    Some(AlphaIntegerKey { nodes, root })
-}
-
-fn alpha_integer_node(
-    shared: &crate::kernel::SharedIntegerTerm,
-    bindings: &mut AlphaBindings,
-    memo: &mut HashMap<(u64, u64, u64), usize>,
-    nodes: &mut Vec<AlphaIntegerNode>,
-    next_binder: &mut usize,
-) -> Option<usize> {
-    let cache_key = (
-        shared.id(),
-        bindings.integer_scope,
-        bindings.bitvector_scope,
-    );
-    if let Some(index) = memo.get(&cache_key) {
-        return Some(*index);
-    }
-    alpha_work_checkpoint(bindings, 1)?;
-    let node = match shared.node() {
-        IntegerNode::Constant(value) => {
-            alpha_work_checkpoint(bindings, (value.bits() as usize).saturating_add(1))?;
-            AlphaIntegerNode::Constant(value.clone())
-        }
-        IntegerNode::Variable(variable) => {
-            AlphaIntegerNode::Variable(alpha_variable_key::<false>(variable, &bindings.integer)?)
-        }
-        IntegerNode::Machine(value) => AlphaIntegerNode::Machine(
-            value.ty(),
-            alpha_machine_key::<false>(
-                value.shared_operand().map_or_else(
-                    || value.operand_view(),
-                    crate::kernel::MachineOperandView::Shared,
-                ),
-                bindings,
-                next_binder,
-            )?,
-        ),
-        IntegerNode::Negate(value) => AlphaIntegerNode::Negate(alpha_integer_node(
-            &value,
-            bindings,
-            memo,
-            nodes,
-            next_binder,
-        )?),
-        IntegerNode::Binary(operator, left, right) => {
-            use crate::kernel::KernelIntegerOperator as Op;
-            let operator = match operator {
-                Op::Add => IntegerTermBinaryOp::Add,
-                Op::Subtract => IntegerTermBinaryOp::Subtract,
-                Op::Multiply => IntegerTermBinaryOp::Multiply,
-                Op::TruncatingQuotient => IntegerTermBinaryOp::TruncatingQuotient,
-                Op::TruncatingRemainder => IntegerTermBinaryOp::TruncatingRemainder,
-                Op::Negate => unreachable!("negation is a unary Integer node"),
-            };
-            AlphaIntegerNode::Binary {
-                operator,
-                left: alpha_integer_node(&left, bindings, memo, nodes, next_binder)?,
-                right: alpha_integer_node(&right, bindings, memo, nodes, next_binder)?,
-            }
-        }
-        IntegerNode::Application { name, .. } => AlphaIntegerNode::PureFunctionApplication {
-            name: name.to_owned(),
-            arguments: shared
-                .written_application()?
-                .arguments()
-                .iter()
-                .map(|argument| {
-                    alpha_pure_function_argument_key_with_bindings::<false>(
-                        argument,
-                        bindings,
-                        next_binder,
-                    )
-                })
-                .collect::<Option<Vec<_>>>()?,
-        },
-        IntegerNode::Match(matched) => {
-            let (scrutinee, arms) = matched.integer_parts().ok()?;
-            AlphaIntegerNode::AlgebraicMatch {
-                scrutinee: Box::new(alpha_algebraic_key_with_bindings::<false>(
-                    &scrutinee,
-                    bindings,
-                    next_binder,
-                )?),
-                arms: match_keys::scoped_arms(
-                    arms.iter()
-                        .map(|arm| (arm.variant.as_str(), arm.bindings.as_slice(), &arm.body)),
-                    match_keys::written_declaration,
-                    |body, bindings, next_binder| {
-                        alpha_integer_node(body, bindings, memo, nodes, next_binder)
-                    },
-                    bindings,
-                    next_binder,
-                )?,
-            }
-        }
-        IntegerNode::If {
-            guard,
-            then_term,
-            else_term,
-        } => AlphaIntegerNode::If {
-            condition: Box::new(alpha_condition_view_key::<false>(
-                crate::kernel::BooleanOperandView::Shared(guard),
-                bindings,
-                next_binder,
-            )?),
-            then_term: alpha_integer_node(&then_term, bindings, memo, nodes, next_binder)?,
-            else_term: alpha_integer_node(&else_term, bindings, memo, nodes, next_binder)?,
-        },
-        IntegerNode::Fold(fold) => {
-            let IntegerFoldNode {
-                index,
-                initial,
-                accumulator,
-                item,
-                body,
-            } = fold.integer_parts().ok()?;
-            let alpha_index = match &index {
-                crate::kernel::IntegerRangeFoldIndex::Int32 { start, end }
-                | crate::kernel::IntegerRangeFoldIndex::UInt64 { start, end } => {
-                    let start = alpha_machine_key::<false>(
-                        start.machine_operand().operand_view(),
-                        bindings,
-                        next_binder,
-                    )?;
-                    let end = alpha_machine_key::<false>(
-                        end.machine_operand().operand_view(),
-                        bindings,
-                        next_binder,
-                    )?;
-                    // The kinds order their endpoints differently, so equal
-                    // endpoint terms do not make equal folds.
-                    if matches!(index, crate::kernel::IntegerRangeFoldIndex::Int32 { .. }) {
-                        AlphaIntegerRangeIndex::Int32(start, end)
-                    } else {
-                        AlphaIntegerRangeIndex::UInt64(start, end)
-                    }
-                }
-                crate::kernel::IntegerRangeFoldIndex::Integer { start, end } => {
-                    AlphaIntegerRangeIndex::Integer(
-                        alpha_integer_node(start, bindings, memo, nodes, next_binder)?,
-                        alpha_integer_node(end, bindings, memo, nodes, next_binder)?,
-                    )
-                }
-            };
-            let initial = alpha_integer_node(&initial, bindings, memo, nodes, next_binder)?;
-            alpha_integer_fold_node(
-                alpha_index,
-                initial,
-                accumulator,
-                item,
-                bindings,
-                next_binder,
-                |bindings, next_binder| {
-                    alpha_integer_node(&body, bindings, memo, nodes, next_binder)
-                },
-            )?
-        }
-    };
-    let index = nodes.len();
-    nodes.push(node);
-    memo.insert(cache_key, index);
-    Some(index)
-}
-
-/// Finish a fold key from endpoints and an initial value resolved in outer scope.
-fn alpha_integer_fold_node(
-    index: AlphaIntegerRangeIndex,
-    initial: usize,
-    accumulator: Variable,
-    item: Variable,
-    bindings: &mut AlphaBindings,
-    next_binder: &mut usize,
-    body: impl FnOnce(&mut AlphaBindings, &mut usize) -> Option<usize>,
-) -> Option<AlphaIntegerNode> {
-    let accumulator_index = *next_binder;
-    *next_binder = (*next_binder).checked_add(1)?;
-    let item_index = *next_binder;
-    *next_binder = (*next_binder).checked_add(1)?;
-    let item_is_integer = matches!(&index, AlphaIntegerRangeIndex::Integer(..));
-    let parent_integer_scope = bindings.integer_scope;
-    let parent_bitvector_scope = bindings.bitvector_scope;
-    let integer_scope = bindings.next_scope_id;
-    let mut next_scope_id = integer_scope.checked_add(1)?;
-    let bitvector_scope = if item_is_integer {
-        parent_bitvector_scope
-    } else {
-        let scope = next_scope_id;
-        next_scope_id = next_scope_id.checked_add(1)?;
-        scope
-    };
-    let old_accumulator = bindings.integer.insert(accumulator, accumulator_index);
-    let old_item = if item_is_integer {
-        bindings.integer.insert(item, item_index)
-    } else {
-        bindings.bitvector.insert(item, item_index)
-    };
-    bindings.next_scope_id = next_scope_id;
-    bindings.integer_scope = integer_scope;
-    bindings.bitvector_scope = bitvector_scope;
-    let body_index = body(bindings, next_binder);
-    bindings.integer_scope = parent_integer_scope;
-    bindings.bitvector_scope = parent_bitvector_scope;
-    // Restore in reverse insertion order, including an outer binding
-    // shadowed by this body. Endpoints and initial stay in outer scope.
-    if let Some(previous) = old_item {
-        if item_is_integer {
-            bindings.integer.insert(item, previous);
-        } else {
-            bindings.bitvector.insert(item, previous);
-        }
-    } else if item_is_integer {
-        bindings.integer.remove(&item);
-    } else {
-        bindings.bitvector.remove(&item);
-    }
-    if let Some(previous) = old_accumulator {
-        bindings.integer.insert(accumulator, previous);
-    } else {
-        bindings.integer.remove(&accumulator);
-    }
-    let body_index = body_index?;
-    Some(AlphaIntegerNode::RangeFold {
-        index,
-        initial,
-        accumulator: accumulator_index,
-        item: item_index,
-        body: body_index,
-    })
+    fold_keys::integer_operand_key(term.root(), bindings, next_binder)
 }
 
 fn alpha_variable_key<const ALLOW_LOADS: bool>(
     variable: Variable,
-    bindings: &BTreeMap<Variable, usize>,
+    bindings: &HashMap<Variable, usize>,
 ) -> Option<AlphaVariableKey> {
     if !ALLOW_LOADS && crate::kernel::is_load_variable(&variable) {
         return None;
@@ -2465,7 +2333,7 @@ fn alpha_variable_key<const ALLOW_LOADS: bool>(
 fn alpha_variable_key_with_bindings<const ALLOW_LOADS: bool>(
     variable: Variable,
     bindings: &AlphaBindings,
-    carrier_bindings: &BTreeMap<Variable, usize>,
+    carrier_bindings: &HashMap<Variable, usize>,
 ) -> Option<AlphaVariableKey> {
     if let Some(ordinal) = carrier_bindings.get(&variable) {
         return Some(AlphaVariableKey::Bound(*ordinal));
@@ -2577,7 +2445,7 @@ fn alpha_pointer_offset_key_with_bindings<const ALLOW_LOADS: bool>(
         OffsetView::Variable(variable)
             if bindings.state_aware
                 && crate::kernel::is_load_variable(&variable)
-                && !bindings.bitvector.contains_key(&variable) =>
+                && !bindings.names.program_values.contains_key(&variable) =>
         {
             let load_id = alpha_registered_load_pointer_with_bindings::<ALLOW_LOADS>(
                 variable,
@@ -2590,7 +2458,7 @@ fn alpha_pointer_offset_key_with_bindings<const ALLOW_LOADS: bool>(
             AlphaPointerOffsetNode::Variable(alpha_variable_key_with_bindings::<ALLOW_LOADS>(
                 variable,
                 bindings,
-                &bindings.bitvector,
+                &bindings.names.program_values,
             )?)
         }
         OffsetView::Add(left, right) => AlphaPointerOffsetNode::Add(
@@ -2669,7 +2537,7 @@ fn alpha_address_base_key<const ALLOW_LOADS: bool>(
             AlphaAddressBaseKey::FunctionSymbolic(alpha_variable_key_with_bindings::<ALLOW_LOADS>(
                 *variable,
                 bindings,
-                &bindings.bitvector,
+                &bindings.names.program_values,
             )?)
         }
         AddressBase::ExternalArgument => AlphaAddressBaseKey::ExternalArgument,
@@ -2677,13 +2545,13 @@ fn alpha_address_base_key<const ALLOW_LOADS: bool>(
             AlphaAddressBaseKey::ExternalObject(alpha_variable_key_with_bindings::<ALLOW_LOADS>(
                 *variable,
                 bindings,
-                &bindings.bitvector,
+                &bindings.names.program_values,
             )?)
         }
         AddressBase::Symbolic(variable)
             if bindings.state_aware
                 && crate::kernel::is_load_variable(variable)
-                && !bindings.bitvector.contains_key(variable) =>
+                && !bindings.names.program_values.contains_key(variable) =>
         {
             AlphaAddressBaseKey::RegisteredLoad(alpha_registered_load_pointer_with_bindings::<
                 ALLOW_LOADS,
@@ -2693,7 +2561,7 @@ fn alpha_address_base_key<const ALLOW_LOADS: bool>(
             AlphaAddressBaseKey::Symbolic(alpha_variable_key_with_bindings::<ALLOW_LOADS>(
                 *variable,
                 bindings,
-                &bindings.bitvector,
+                &bindings.names.program_values,
             )?)
         }
         AddressBase::Load(load) if bindings.state_aware => AlphaAddressBaseKey::LoadedRead(
@@ -2778,7 +2646,16 @@ fn alpha_retained_program_value_key<const ALLOW_LOADS: bool>(
             alpha_machine_key::<ALLOW_LOADS>(operand, bindings, next_binder)?,
         ));
     }
-    alpha_program_value_key_with_bindings::<ALLOW_LOADS>(producer.old_form(), bindings, next_binder)
+    if let Some(value) = producer.stored_native_value() {
+        return alpha_program_value_key_with_bindings::<ALLOW_LOADS>(value, bindings, next_binder);
+    }
+    match typed::argument::<ALLOW_LOADS>(producer.root()?, bindings, next_binder)? {
+        AlphaPureFunctionArgumentKey::Value(key) => Some(key.node().clone()),
+        AlphaPureFunctionArgumentKey::Algebraic(key) => Some(AlphaProgramValueKey::Parameter(
+            Box::new(key.node().clone()),
+        )),
+        _ => None,
+    }
 }
 
 fn alpha_program_value_key_with_bindings<const ALLOW_LOADS: bool>(
@@ -2794,60 +2671,9 @@ fn alpha_program_value_key_with_bindings<const ALLOW_LOADS: bool>(
                 ALLOW_LOADS,
             >(term, bindings, next_binder)?))
         }
-        ProgramValue::Pointer(pointer) => AlphaProgramValueKey::Pointer {
-            pointer: alpha_pointer_key_with_bindings::<ALLOW_LOADS>(
-                pointer.address(),
-                bindings,
-                next_binder,
-            )?,
-            provenance: alpha_pointer_key_with_bindings::<ALLOW_LOADS>(
-                pointer.provenance(),
-                bindings,
-                next_binder,
-            )?,
-            bounds_known: pointer.bounds_are_known(),
-            bounds_owner: if pointer.bounds_are_known() {
-                None
-            } else {
-                match pointer.bounds_owner() {
-                    Some(origin) => Some(alpha_pointer_key_with_bindings::<ALLOW_LOADS>(
-                        origin,
-                        bindings,
-                        next_binder,
-                    )?),
-                    None => None,
-                }
-            },
-            bounds: match pointer.bounds() {
-                Some(bounds) => Some((
-                    alpha_pointer_key_with_bindings::<ALLOW_LOADS>(
-                        bounds.start(),
-                        bindings,
-                        next_binder,
-                    )?,
-                    alpha_machine_key::<ALLOW_LOADS>(
-                        crate::kernel::MachineOperandView::Shared(bounds.width()),
-                        bindings,
-                        next_binder,
-                    )?,
-                )),
-                None => None,
-            },
-            count: crate::kernel::PointerMetadataKey(
-                match pointer
-                    .shared()
-                    .element_count_root()
-                    .map(crate::kernel::MachineOperandView::Shared)
-                {
-                    Some(count) => Some(alpha_machine_key::<ALLOW_LOADS>(
-                        count,
-                        bindings,
-                        next_binder,
-                    )?),
-                    None => None,
-                },
-            ),
-        },
+        ProgramValue::Pointer(pointer) => {
+            pointer_keys::alpha_value::<ALLOW_LOADS>(pointer.shared(), bindings, next_binder)?
+        }
         other => {
             let (ty, term) = program_scalar(other)?;
             AlphaProgramValueKey::Scalar(
@@ -2856,6 +2682,21 @@ fn alpha_program_value_key_with_bindings<const ALLOW_LOADS: bool>(
             )
         }
     })
+}
+
+fn alpha_stored_algebraic_key<const ALLOW_LOADS: bool>(
+    value: &crate::kernel::StoredAlgebraicTerm,
+    bindings: &mut AlphaBindings,
+    next_binder: &mut usize,
+) -> Option<AlphaAlgebraicKey> {
+    match value.root() {
+        Some(root) => typed::algebraic::<ALLOW_LOADS>(root, bindings, next_binder),
+        None => alpha_algebraic_key_with_bindings::<ALLOW_LOADS>(
+            value.old_form(),
+            bindings,
+            next_binder,
+        ),
+    }
 }
 
 fn alpha_algebraic_key_with_bindings<const ALLOW_LOADS: bool>(
@@ -2868,6 +2709,7 @@ fn alpha_algebraic_key_with_bindings<const ALLOW_LOADS: bool>(
         AlgebraicTermNode::Variable(variable) => AlphaAlgebraicKey::Variable(
             term.algebraic_type.clone(),
             bindings
+                .names
                 .algebraic
                 .get(variable)
                 .copied()
@@ -2881,22 +2723,22 @@ fn alpha_algebraic_key_with_bindings<const ALLOW_LOADS: bool>(
                 .map(|field| {
                     Some(match field {
                         AlgebraicValue::Program(value) => AlphaAlgebraicValueKey::Program(
-                            alpha_program_value_key_with_bindings::<ALLOW_LOADS>(
+                            Canonical::new(alpha_program_value_key_with_bindings::<ALLOW_LOADS>(
                                 value,
                                 bindings,
                                 next_binder,
-                            )?,
+                            )?),
                         ),
                         AlgebraicValue::Integer(value) => AlphaAlgebraicValueKey::Integer(
                             alpha_integer_key_with_bindings(value, bindings, next_binder)?,
                         ),
-                        AlgebraicValue::Algebraic(value) => {
-                            AlphaAlgebraicValueKey::Algebraic(alpha_algebraic_key_with_bindings::<
-                                ALLOW_LOADS,
-                            >(
-                                value, bindings, next_binder
-                            )?)
-                        }
+                        AlgebraicValue::Algebraic(value) => AlphaAlgebraicValueKey::Algebraic(
+                            Canonical::new(alpha_algebraic_key_with_bindings::<ALLOW_LOADS>(
+                                value,
+                                bindings,
+                                next_binder,
+                            )?),
+                        ),
                     })
                 })
                 .collect::<Option<Vec<_>>>()?,
@@ -2935,7 +2777,7 @@ fn alpha_algebraic_key_with_bindings<const ALLOW_LOADS: bool>(
                 match_keys::algebraic::<ALLOW_LOADS>(scrutinee, arms, bindings, next_binder)?;
             AlphaAlgebraicKey::Match {
                 algebraic_type: term.algebraic_type.clone(),
-                scrutinee: Box::new(scrutinee),
+                scrutinee: Canonical::new(scrutinee),
                 arms,
             }
         }
@@ -2953,20 +2795,29 @@ fn alpha_pure_function_argument_key_with_bindings<const ALLOW_LOADS: bool>(
     alpha_work_checkpoint(bindings, 1)?;
     Some(match argument {
         PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(value)) => {
-            AlphaPureFunctionArgumentKey::Value(AlphaProgramValueKey::Scalar(
+            AlphaPureFunctionArgumentKey::value(AlphaProgramValueKey::Scalar(
                 value.ty().program_type(),
                 alpha_machine_key::<ALLOW_LOADS>(value.operand_view(), bindings, next_binder)?,
             ))
         }
-        crate::kernel::program_argument!(value) => AlphaPureFunctionArgumentKey::Value(
+        crate::kernel::program_argument!(value) => AlphaPureFunctionArgumentKey::value(
             alpha_program_value_key_with_bindings::<ALLOW_LOADS>(value, bindings, next_binder)?,
         ),
         PureFunctionArgument::Integer(value) => AlphaPureFunctionArgumentKey::Integer(
-            alpha_integer_key_with_bindings(value, bindings, next_binder)?,
+            alpha_shared_integer_key_with_bindings(value, bindings, next_binder)?,
         ),
         PureFunctionArgument::Algebraic(value) => AlphaPureFunctionArgumentKey::Algebraic(
-            alpha_algebraic_key_with_bindings::<ALLOW_LOADS>(value, bindings, next_binder)?,
+            Canonical::new(if let Some(root) = value.root() {
+                typed::algebraic::<ALLOW_LOADS>(root, bindings, next_binder)?
+            } else {
+                alpha_algebraic_key_with_bindings::<ALLOW_LOADS>(
+                    value.old_form(),
+                    bindings,
+                    next_binder,
+                )?
+            }),
         ),
+
         PureFunctionArgument::ArrayRef {
             point,
             pointer,
@@ -2976,11 +2827,11 @@ fn alpha_pure_function_argument_key_with_bindings<const ALLOW_LOADS: bool>(
                 Some(point) => Some(alpha_point_key(point, bindings)?),
                 None => None,
             },
-            pointer: alpha_program_value_key_with_bindings::<ALLOW_LOADS>(
+            pointer: Canonical::new(alpha_program_value_key_with_bindings::<ALLOW_LOADS>(
                 pointer,
                 bindings,
                 next_binder,
-            )?,
+            )?),
             element_type: *element_type,
         },
     })
@@ -3013,7 +2864,7 @@ fn alpha_application_slot_key<const ALLOW_LOADS: bool>(
         }
         ApplicationArgumentView::Scalar(producer) => {
             alpha_work_checkpoint(bindings, 1)?;
-            Some(AlphaPureFunctionArgumentKey::Value(
+            Some(AlphaPureFunctionArgumentKey::value(
                 alpha_retained_program_value_key::<ALLOW_LOADS>(producer, bindings, next_binder)?,
             ))
         }
@@ -3058,7 +2909,7 @@ fn alpha_written_word_slot_key<const ALLOW_LOADS: bool>(
             alpha_work_checkpoint(bindings, 1)?;
             Some(AlphaBitvectorKey::BoolCast(
                 *to,
-                Box::new(alpha_condition_view_key::<ALLOW_LOADS>(
+                Canonical::new(alpha_condition_view_key::<ALLOW_LOADS>(
                     guard.producer_view(),
                     bindings,
                     next_binder,
@@ -3128,38 +2979,40 @@ fn alpha_machine_scalar_key<const ALLOW_LOADS: bool>(
         if !ALLOW_LOADS && !bindings.state_aware && crate::kernel::is_load_variable(variable) {
             return None;
         }
-        return Some(if let Some(ordinal) = bindings.bitvector.get(variable) {
-            AlphaBitvectorKey::Variable(AlphaVariableKey::Bound(*ordinal))
-        } else {
-            match crate::kernel::is_load_variable(variable)
-                .then(|| crate::kernel::registered_load_for_variable(variable))
-                .flatten()
-            {
-                Some(_) if bindings.state_aware => {
-                    let load_id = alpha_registered_load_pointer_with_bindings::<ALLOW_LOADS>(
+        return Some(
+            if let Some(ordinal) = bindings.names.program_values.get(variable) {
+                AlphaBitvectorKey::Variable(AlphaVariableKey::Bound(*ordinal))
+            } else {
+                match crate::kernel::is_load_variable(variable)
+                    .then(|| crate::kernel::registered_load_for_variable(variable))
+                    .flatten()
+                {
+                    Some(_) if bindings.state_aware => {
+                        let load_id = alpha_registered_load_pointer_with_bindings::<ALLOW_LOADS>(
+                            *variable,
+                            bindings,
+                            next_binder,
+                        )?;
+                        AlphaBitvectorKey::RegisteredLoad(load_id)
+                    }
+                    Some((_, pointer)) => AlphaBitvectorKey::Load(
+                        Box::new(alpha_pointer_key_with_bindings::<ALLOW_LOADS>(
+                            &pointer,
+                            bindings,
+                            next_binder,
+                        )?),
+                        crate::kernel::registered_load_kind_for_variable(variable)?,
+                    ),
+                    None => AlphaBitvectorKey::Variable(alpha_variable_key_with_bindings::<
+                        ALLOW_LOADS,
+                    >(
                         *variable,
                         bindings,
-                        next_binder,
-                    )?;
-                    AlphaBitvectorKey::RegisteredLoad(load_id)
-                }
-                Some((_, pointer)) => AlphaBitvectorKey::Load(
-                    Box::new(alpha_pointer_key_with_bindings::<ALLOW_LOADS>(
-                        &pointer,
-                        bindings,
-                        next_binder,
+                        &bindings.names.program_values,
                     )?),
-                    crate::kernel::registered_load_kind_for_variable(variable)?,
-                ),
-                None => {
-                    AlphaBitvectorKey::Variable(alpha_variable_key_with_bindings::<ALLOW_LOADS>(
-                        *variable,
-                        bindings,
-                        &bindings.bitvector,
-                    )?)
                 }
-            }
-        });
+            },
+        );
     }
     alpha_machine_literal_key(view.direct_literal()?)
 }
@@ -3297,44 +3150,13 @@ fn alpha_condition_view_key<const ALLOW_LOADS: bool>(
         alpha_work_checkpoint(bindings, 1)?;
         return Some(AlphaConditionKey::Constant(value));
     }
-    if let Some([guard, yes, no]) = operand.conditional() {
-        alpha_work_checkpoint(bindings, 1)?;
-        return Some(AlphaConditionKey::BoolIf(
-            Box::new(alpha_condition_view_key::<ALLOW_LOADS>(
-                guard,
-                bindings,
-                next_binder,
-            )?),
-            Box::new(alpha_condition_view_key::<ALLOW_LOADS>(
-                yes,
-                bindings,
-                next_binder,
-            )?),
-            Box::new(alpha_condition_view_key::<ALLOW_LOADS>(
-                no,
-                bindings,
-                next_binder,
-            )?),
-        ));
-    }
-    if let Some([left, right]) = operand.equality() {
-        alpha_work_checkpoint(bindings, 1)?;
-        return Some(AlphaConditionKey::BoolEqual(
-            Box::new(alpha_condition_view_key::<ALLOW_LOADS>(
-                left,
-                bindings,
-                next_binder,
-            )?),
-            Box::new(alpha_condition_view_key::<ALLOW_LOADS>(
-                right,
-                bindings,
-                next_binder,
-            )?),
-        ));
-    }
-    if let Some(call) = operand.written_call() {
-        alpha_work_checkpoint(bindings, 1)?;
-        return alpha_boolean_application_key::<ALLOW_LOADS>(&call, bindings, next_binder);
+    if operand.root().is_boolean_connective_or_call()
+        || matches!(
+            operand.root().node(),
+            KernelTermNode::PointerTermEqual { .. } | KernelTermNode::AlgebraicEqual { .. }
+        )
+    {
+        return typed::condition::<ALLOW_LOADS>(operand.root(), bindings, next_binder);
     }
     if let Some(variable) = operand.variable() {
         alpha_work_checkpoint(bindings, 1)?;
@@ -3342,7 +3164,7 @@ fn alpha_condition_view_key<const ALLOW_LOADS: bool>(
             alpha_variable_key_with_bindings::<ALLOW_LOADS>(
                 *variable,
                 bindings,
-                &bindings.bitvector,
+                &bindings.names.program_values,
             )?,
         ));
     }
@@ -3410,65 +3232,13 @@ fn alpha_condition_view_key<const ALLOW_LOADS: bool>(
             }
         };
     }
-    if let Some([left, right]) = operand.written_algebraic_equality() {
-        alpha_work_checkpoint(bindings, 1)?;
-        return Some(AlphaConditionKey::AlgebraicEqual(
-            Box::new(alpha_algebraic_key_with_bindings::<ALLOW_LOADS>(
-                left,
-                bindings,
-                next_binder,
-            )?),
-            Box::new(alpha_algebraic_key_with_bindings::<ALLOW_LOADS>(
-                right,
-                bindings,
-                next_binder,
-            )?),
-        ));
-    }
     if operand.float_predicate().is_some() {
         // Quantified matching has no float predicate rule.
         alpha_work_checkpoint(bindings, 1)?;
         return None;
     }
     alpha_work_checkpoint(bindings, 1)?;
-    operand.pointer_equality()?.with_written(|pair| {
-        Some(match pair {
-            crate::kernel::WrittenPointerEquality::Offset([left, right]) => {
-                AlphaConditionKey::AddressOffsetEqual(
-                    alpha_pointer_offset_key_with_bindings::<ALLOW_LOADS>(
-                        left,
-                        bindings,
-                        next_binder,
-                    )?,
-                    alpha_pointer_offset_key_with_bindings::<ALLOW_LOADS>(
-                        right,
-                        bindings,
-                        next_binder,
-                    )?,
-                )
-            }
-            crate::kernel::WrittenPointerEquality::Pointer([left, right]) => {
-                AlphaConditionKey::PointerEqual(
-                    Box::new(alpha_program_value_key_with_bindings::<ALLOW_LOADS>(
-                        &ProgramValue::Pointer(left.clone()),
-                        bindings,
-                        next_binder,
-                    )?),
-                    Box::new(alpha_program_value_key_with_bindings::<ALLOW_LOADS>(
-                        &ProgramValue::Pointer(right.clone()),
-                        bindings,
-                        next_binder,
-                    )?),
-                )
-            }
-            crate::kernel::WrittenPointerEquality::Address([left, right]) => {
-                AlphaConditionKey::AddressEqual(
-                    alpha_pointer_key_with_bindings::<ALLOW_LOADS>(left, bindings, next_binder)?,
-                    alpha_pointer_key_with_bindings::<ALLOW_LOADS>(right, bindings, next_binder)?,
-                )
-            }
-        })
-    })
+    typed::address_condition::<ALLOW_LOADS>(operand.root(), bindings, next_binder)
 }
 
 fn alpha_proposition_key<const ALLOW_LOADS: bool>(
@@ -3477,12 +3247,15 @@ fn alpha_proposition_key<const ALLOW_LOADS: bool>(
     next_binder: &mut usize,
 ) -> Option<AlphaPropositionKey> {
     let mut environment = AlphaBindings {
-        integer: BTreeMap::new(),
-        bitvector: bindings.clone(),
-        algebraic: bindings.clone(),
+        names: ScopedNames {
+            program_values: bindings.clone().into_iter().collect(),
+            algebraic: bindings.clone().into_iter().collect(),
+            ..ScopedNames::default()
+        },
         integer_scope: 0,
         bitvector_scope: 0,
         next_scope_id: 1,
+        roots: Default::default(),
         state_aware: false,
         checked_state_binder: None,
         raw_state_load_seen: false,
@@ -4075,16 +3848,8 @@ fn alpha_proposition_key_with_bindings<const ALLOW_LOADS: bool>(
         }
         Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) => {
             AlphaPropositionKey::EqualAlgebraic(
-                alpha_algebraic_key_with_bindings::<ALLOW_LOADS>(
-                    left.old_form(),
-                    bindings,
-                    next_binder,
-                )?,
-                alpha_algebraic_key_with_bindings::<ALLOW_LOADS>(
-                    right.old_form(),
-                    bindings,
-                    next_binder,
-                )?,
+                alpha_stored_algebraic_key::<ALLOW_LOADS>(left, bindings, next_binder)?,
+                alpha_stored_algebraic_key::<ALLOW_LOADS>(right, bindings, next_binder)?,
             )
         }
         Proposition::ConditionIs(condition, value) => AlphaPropositionKey::Condition(
@@ -4125,10 +3890,7 @@ fn alpha_proposition_key_with_bindings<const ALLOW_LOADS: bool>(
                                 )?,
                             ),
                             Term::Integer(value) => {
-                                let key = if let Some(root) = value.root()
-                                    && (root.is_mathematical_integer()
-                                        || root.is_integer_observation_arithmetic())
-                                {
+                                let key = if let Some(root) = value.root() {
                                     fold_keys::integer_operand_key(root, bindings, next_binder)?
                                 } else {
                                     alpha_integer_key_with_bindings(
@@ -4139,13 +3901,15 @@ fn alpha_proposition_key_with_bindings<const ALLOW_LOADS: bool>(
                                 };
                                 AlphaPredicateArgumentKey::Integer(key)
                             }
-                            Term::Algebraic(value) => AlphaPredicateArgumentKey::Algebraic(
-                                alpha_algebraic_key_with_bindings::<ALLOW_LOADS>(
-                                    value.old_form(),
+                            Term::Algebraic(value) => {
+                                AlphaPredicateArgumentKey::Algebraic(alpha_stored_algebraic_key::<
+                                    ALLOW_LOADS,
+                                >(
+                                    value,
                                     bindings,
                                     next_binder,
-                                )?,
-                            ),
+                                )?)
+                            }
                             _ => return None,
                         })
                     })
@@ -4252,53 +4016,11 @@ fn alpha_proposition_key_with_bindings<const ALLOW_LOADS: bool>(
         | Proposition::Exists {
             var, sort, body, ..
         } => {
-            let ordinal = *next_binder;
-            *next_binder = (*next_binder).checked_add(1)?;
-            let body = if *sort == Sort::Integer {
-                let prior = bindings.integer.insert(**var, ordinal);
-                let parent_scope = bindings.integer_scope;
-                let integer_scope = bindings.next_scope_id;
-                bindings.next_scope_id = bindings.next_scope_id.checked_add(1)?;
-                bindings.integer_scope = integer_scope;
-                let body =
-                    alpha_proposition_key_with_bindings::<ALLOW_LOADS>(body, bindings, next_binder);
-                bindings.integer_scope = parent_scope;
-                if let Some(prior) = prior {
-                    bindings.integer.insert(**var, prior);
-                } else {
-                    bindings.integer.remove(var);
-                }
-                body
-            } else if matches!(sort, Sort::Algebraic(_)) {
-                let prior = bindings.algebraic.insert(**var, ordinal);
-                let parent_scope = bindings.bitvector_scope;
-                bindings.bitvector_scope = bindings.next_scope_id;
-                bindings.next_scope_id = bindings.next_scope_id.checked_add(1)?;
-                let body =
-                    alpha_proposition_key_with_bindings::<ALLOW_LOADS>(body, bindings, next_binder);
-                bindings.bitvector_scope = parent_scope;
-                if let Some(prior) = prior {
-                    bindings.algebraic.insert(**var, prior);
-                } else {
-                    bindings.algebraic.remove(var);
-                }
-                body
-            } else {
-                let prior = bindings.bitvector.insert(**var, ordinal);
-                let parent_scope = bindings.bitvector_scope;
-                let bitvector_scope = bindings.next_scope_id;
-                bindings.next_scope_id = bindings.next_scope_id.checked_add(1)?;
-                bindings.bitvector_scope = bitvector_scope;
-                let body =
-                    alpha_proposition_key_with_bindings::<ALLOW_LOADS>(body, bindings, next_binder);
-                bindings.bitvector_scope = parent_scope;
-                if let Some(prior) = prior {
-                    bindings.bitvector.insert(**var, prior);
-                } else {
-                    bindings.bitvector.remove(var);
-                }
-                body
-            };
+            let body = bindings.scoped(
+                next_binder,
+                [(BindingCarrier::of_sort(sort), **var)],
+                |env, next| alpha_proposition_key_with_bindings::<ALLOW_LOADS>(body, env, next),
+            );
             let body = Box::new(body?);
             if matches!(proposition, Proposition::ForAll { .. }) {
                 AlphaPropositionKey::ForAll(sort.clone(), body)
@@ -4516,9 +4238,9 @@ mod integer_alpha_scaling_tests {
     fn root_key(root: &KernelTerm, bound: &[Variable]) -> Option<AlphaMachineKey> {
         let mut bindings = fold_keys::bindings();
         for (index, variable) in bound.iter().enumerate() {
-            bindings.integer.insert(*variable, index);
-            bindings.bitvector.insert(*variable, index);
-            bindings.algebraic.insert(*variable, index);
+            bindings.names.integer.insert(*variable, index);
+            bindings.names.program_values.insert(*variable, index);
+            bindings.names.algebraic.insert(*variable, index);
         }
         alpha_machine_key::<false>(
             crate::kernel::MachineOperandView::Shared(root),
@@ -4538,7 +4260,7 @@ mod integer_alpha_scaling_tests {
         let exports = KernelTermExport::machine_export_count();
         let check = |root: KernelTerm, expected| {
             let mut bindings = fold_keys::bindings();
-            bindings.bitvector.insert(binder, 3);
+            bindings.names.program_values.insert(binder, 3);
             let key = alpha_machine_key::<false>(
                 MachineOperandView::Shared(&root),
                 &mut bindings,
@@ -4947,7 +4669,7 @@ mod memory_state_alpha_tests {
         let exports = KernelTermExport::machine_export_count();
         let key = |fact: &Proposition| {
             let mut bindings = fold_keys::bindings();
-            bindings.bitvector.insert(id, 4);
+            bindings.names.program_values.insert(id, 4);
             alpha_proposition_key_with_bindings::<true>(fact, &mut bindings, &mut 5).unwrap()
         };
         let AlphaPropositionKey::EqualBitvector(lhs, rhs) = key(&equality) else {
@@ -5148,7 +4870,7 @@ mod memory_state_alpha_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let binder = Variable(1_029_532);
         let mut scope = fold_keys::bindings();
-        scope.bitvector.insert(binder, 2);
+        scope.names.program_values.insert(binder, 2);
         let mut key = |root: &KernelTerm| {
             let key =
                 alpha_machine_key::<false>(MachineOperandView::Shared(root), &mut scope, &mut 3)
@@ -5921,8 +5643,8 @@ fn count_alpha_keys_use_ordered_arguments_in_the_enclosing_binder_scope() {
         let call = SharedPureApplication::intern(name.to_owned(), arguments);
         let count = KernelTerm::application_count(&call);
         let mut bindings = fold_keys::bindings();
-        bindings.bitvector.insert(outer, 0);
-        bindings.integer.insert(outer, 1);
+        bindings.names.program_values.insert(outer, 0);
+        bindings.names.integer.insert(outer, 1);
         let before = KernelTermExport::machine_export_count();
         let typed_key =
             alpha_machine_key::<false>(MachineOperandView::Shared(&count), &mut bindings, &mut 2)
@@ -6210,17 +5932,17 @@ mod boolean_atom_tests {
         ]);
         let equation = KernelTerm::boolean_equal_raw([call.clone(), negation.clone()]);
         let call_key = || {
-            Box::new(AlphaConditionKey::BoolApplication {
+            Canonical::new(AlphaConditionKey::BoolApplication {
                 name: "alpha_call".into(),
                 arguments: vec![],
             })
         };
         let expected = AlphaConditionKey::BoolEqual(
             call_key(),
-            Box::new(AlphaConditionKey::BoolIf(
+            Canonical::new(AlphaConditionKey::BoolIf(
                 call_key(),
-                Box::new(AlphaConditionKey::Constant(false)),
-                Box::new(AlphaConditionKey::Constant(true)),
+                Canonical::new(AlphaConditionKey::Constant(false)),
+                Canonical::new(AlphaConditionKey::Constant(true)),
             )),
         );
         for truth in [true, false] {
@@ -6296,10 +6018,7 @@ mod algebraic_condition_tests {
                 assert_eq!(written_hash.finish(), stored_hash.finish());
                 assert_stored_proposition_keys(
                     &root,
-                    &MemoryErasedConditionKey::AlgebraicEqual(
-                        Box::new(a.clone()),
-                        Box::new(b.clone()),
-                    ),
+                    &MemoryErasedConditionKey::AlgebraicEqual(a.clone().into(), b.clone().into()),
                 );
                 term
             });

@@ -1404,8 +1404,12 @@ Omit that argument to use a fresh directory under `target/omt-census`.
 Each exporter calls `enter` in `src/omt_census.rs`. On each thread the
 report counts the outermost conversion once at the caller that requested
 it. For example, converting an argument can also convert its children.
-Those nested conversions contribute no additional rows. Cache fill order
-can vary across runs, so use deterministic work counts for scaling bounds.
+Those nested conversions contribute no additional rows. Forward the caller
+through compatibility accessors with `#[cfg_attr(feature = "omt-census", track_caller)]`.
+For a lazy output, capture `deferred(kind)` at the request and start the
+conversion inside the cache initializer. A hit then adds no conversion.
+Cache fill order can vary across runs, so use deterministic work counts for
+scaling bounds.
 
 Unit tests can compare `conversion_count()` before and after an operation
 to include nested calls, even without the feature. Tests of direct machine

@@ -8,6 +8,7 @@ use crate::kernel::execution_value::{WrittenOperandLeaf, storage_keys::ScalarSto
 mod boolean;
 mod call;
 mod conditional;
+pub(in crate::kernel) mod structure;
 pub use boolean::BooleanOperandView;
 pub use boolean::KernelPointerEquality;
 pub use boolean::RetainedBool;
@@ -585,7 +586,6 @@ enum MachineLeaf {
     Address(Address),
     Read(WrittenMachineRead),
     Application(SharedPureApplication),
-    BooleanApplication(Arc<PureApplicationIdentity>),
 }
 impl MachineLeafCache {
     fn select_read(&self, build: impl FnOnce() -> WrittenMachineRead) -> &WrittenMachineRead {
@@ -636,29 +636,7 @@ thread_local! {
 impl Drop for TermData {
     fn drop(&mut self) {
         let key = std::mem::replace(&mut self.key, NodeKey::released());
-        let outermost = RELEASED_KEYS.try_with(|released| {
-            let mut released = released.borrow_mut();
-            match released.as_mut() {
-                Some(queue) => {
-                    queue.push(key);
-                    None
-                }
-                None => {
-                    *released = Some(Vec::new());
-                    Some(key)
-                }
-            }
-        });
-        let Ok(Some(key)) = outermost else {
-            return;
-        };
-        drop(key);
-        while let Some(key) =
-            RELEASED_KEYS.with(|released| released.borrow_mut().as_mut().and_then(Vec::pop))
-        {
-            drop(key);
-        }
-        RELEASED_KEYS.with(|released| *released.borrow_mut() = None);
+        structure::release_node(&RELEASED_KEYS, key);
     }
 }
 
@@ -1330,64 +1308,7 @@ impl KernelTermNode {
     /// such as a typed address have their own domain and remain available
     /// through the node. Adding a variant requires choosing its inputs.
     fn operands(&self) -> &[KernelTerm] {
-        match self {
-            Self::ObservedPointer(value) => std::slice::from_ref(value.source()),
-            Self::Fold(fold) => &fold.arguments,
-            Self::Match(matched) => &matched.arguments,
-            Self::Constructor(constructor) => &constructor.fields,
-            Self::AlgebraicCall(call) => &call.arguments,
-            Self::FloatCall(call) => &call.arguments,
-            Self::IntegerOperation { arguments, .. }
-            | Self::MachineWordCall { arguments, .. }
-            | Self::Call { arguments, .. } => arguments,
-            Self::MachineBinary { arguments, .. }
-            | Self::FloatBinary { arguments, .. }
-            | Self::FloatIdentity { arguments, .. }
-            | Self::FloatCompare { arguments, .. }
-            | Self::BoolOverflow { arguments, .. }
-            | Self::BoolCompare { arguments, .. }
-            | Self::IntegerCompare { arguments, .. }
-            | Self::PointerTermEqual { arguments }
-            | Self::AlgebraicEqual { arguments }
-            | Self::BoolEqual { arguments } => arguments,
-            Self::If { arguments } => arguments,
-            Self::BoolCast { operand, .. }
-            | Self::ProgramParameter { operand }
-            | Self::FloatConvert { operand, .. }
-            | Self::FloatNegate { operand }
-            | Self::FloatClassify { operand, .. }
-            | Self::IntegerToMachine { operand, .. }
-            | Self::MachineObservation { operand, .. }
-            | Self::MachineUnary { operand, .. }
-            | Self::MachineCast { operand, .. } => std::slice::from_ref(operand),
-            Self::PointerArithmetic { operands, .. } => operands,
-            Self::PointerCall { call, .. } => std::slice::from_ref(call),
-            Self::ArrayReference { pointer, .. } => std::slice::from_ref(pointer),
-            Self::Variable(_)
-            | Self::ThreadHandle(_)
-            | Self::BoolLiteral(_)
-            | Self::IntegerLiteral(_)
-            | Self::MachineLiteral(_)
-            | Self::FloatLiteral { .. }
-            // Inputs represented by checked payloads instead of expression roots.
-            | Self::ApplicationCount(_)
-            | Self::AlgebraicRead(_)
-            | Self::FloatRead(_)
-            | Self::MemoryLoad { .. }
-            | Self::PointerRead { .. }
-            | Self::Pointer(_)
-            | Self::PointerEqual(_)
-            | Self::AddressEqual { .. }
-            | Self::AddressOffsetEqual { .. }
-            | Self::IntegerAddress { .. }
-            // Exact producer boundaries.
-            | Self::WrittenMachine(_)
-            | Self::ImportedScalar(_)
-            | Self::MachineObservationInput { .. }
-            | Self::CallArgument(_)
-            | Self::NativeDescriptor(_)
-            | Self::ObservedArgument(_) => &[],
-        }
+        self.layer().children
     }
 }
 
@@ -1700,16 +1621,12 @@ impl KernelTerm {
         if self.ty() != &KernelType::Integer {
             return None;
         }
-        let _conversion = crate::omt_census::enter_if(
-            self.0.integer_output.get().is_none(),
-            "integer_native_compat",
-        );
-        Some(self.0.integer_output.get_or_init(|| {
-            Box::new(
-                self.shallow_integer_output()
-                    .expect("Integer compatibility output"),
-            )
-        }))
+        if let Some(value) = self.0.integer_output.get() {
+            return Some(value);
+        }
+        let _conversion = crate::omt_census::enter("integer_native_compat");
+        let value = self.shallow_integer_output().ok()?;
+        Some(self.0.integer_output.get_or_init(|| Box::new(value)))
     }
 
     fn shallow_integer_output(&self) -> Result<IntegerTerm, &'static str> {
@@ -1749,7 +1666,7 @@ impl KernelTerm {
                 then_term: child(yes),
                 else_term: child(no),
             },
-            KernelTermNode::Fold(fold) => fold.integer_compatibility(&mut export)?,
+            KernelTermNode::Fold(fold) => fold.integer_compatibility()?,
             KernelTermNode::Match(matched) => matched.export_integer(&mut export)?,
             KernelTermNode::Call { .. } => IntegerTerm::PureFunctionApplication(
                 self.integer_application()
@@ -1813,6 +1730,10 @@ impl KernelTerm {
         self.0.id
     }
 
+    pub(in crate::kernel) fn cached_call_identity(&self) -> Option<&Arc<PureApplicationIdentity>> {
+        self.0.key.0.call_identity.get()?.as_ref()
+    }
+
     /// The application identity of a Click call root, from its argument
     /// roots; computed once per node.
     pub(in crate::kernel) fn call_application_identity(
@@ -1832,7 +1753,14 @@ impl KernelTerm {
             .key
             .0
             .call_identity
-            .get_or_init(|| SharedPureApplication::identity_for_call(name, arguments, inputs))
+            .get_or_init(|| {
+                if self.ty() == &KernelType::Bool
+                    && let Some(application) = self.written_boolean_application()
+                {
+                    return Some(application.identity());
+                }
+                SharedPureApplication::identity_for_call(name, self.ty(), arguments, inputs)
+            })
             .as_ref()
     }
 
@@ -2037,38 +1965,46 @@ impl KernelTerm {
                         None,
                     )
                 }
-                KernelTermNode::Fold(fold) if fold.index == KernelFoldIndex::Integer => {
+                KernelTermNode::Fold(fold) => {
                     let [start, end, initial, body] = &fold.arguments;
+                    let (range, [lo, hi]) = match fold.index {
+                        KernelFoldIndex::Integer => (
+                            IntegerRangeIdentity::Integer(child_id(start), child_id(end)),
+                            [child_fingerprint(start), child_fingerprint(end)],
+                        ),
+                        index => IntegerRangeIdentity::machine(index, start, end),
+                    };
                     (
                         IntegerShallowKey::RangeFold(
-                            IntegerRangeIdentity::Integer(child_id(start), child_id(end)),
+                            range,
                             child_id(initial),
                             fold.accumulator,
                             fold.item,
                             child_id(body),
                         ),
-                        [start, end, initial, body]
-                            .into_iter()
-                            .map(child_fingerprint)
-                            .collect(),
+                        vec![lo, hi, child_fingerprint(initial), child_fingerprint(body)],
                         None,
                     )
                 }
-                // Read a typed application in place. A conditional pointer
-                // slot has no selected value to put in an IntegerTerm.
-                KernelTermNode::Call { .. }
-                    if let Some(call) = root.call_application_identity() =>
-                {
+                KernelTermNode::Match(matched) => (
+                    IntegerShallowKey::matched(matched),
+                    matched.arguments[1..]
+                        .iter()
+                        .map(child_fingerprint)
+                        .collect(),
+                    None,
+                ),
+                KernelTermNode::Call { .. } => {
+                    let call = root
+                        .call_application_identity()
+                        .expect("Integer application identity");
                     (
                         IntegerShallowKey::PureFunctionApplication(call.id),
                         vec![call.fingerprint],
                         None,
                     )
                 }
-                _ => {
-                    let term = root.integer_native_compat().expect("Integer identity");
-                    (term.shallow_key(), term.slot_fingerprints(), None)
-                }
+                _ => unreachable!("non-mathematical Integer root"),
             };
             let content = key.content_fingerprint(&slots);
             root.0
@@ -2079,6 +2015,18 @@ impl KernelTerm {
             .integer_identity
             .get()
             .expect("registered Integer identity")
+    }
+
+    /// Borrow the machine producer already selected by Integer identity.
+    /// Graph registration may need its arithmetic reading when the input
+    /// contains imported slots that cannot be used as shared words.
+    pub(in crate::kernel) fn retained_integer_observation(
+        &self,
+    ) -> Option<&SharedMachineIntegerTerm> {
+        if !matches!(self.node(), KernelTermNode::MachineObservation { .. }) {
+            return None;
+        }
+        self.mixed_integer_identity().observation.as_ref()
     }
 
     /// Exact observation used by Integer identity and rule W.
@@ -2841,7 +2789,7 @@ impl KernelTermImport {
         let root = match argument {
             PureFunctionArgument::Algebraic(value) => match value.root() {
                 Some(root) => root.clone(),
-                None => self.algebraic(value),
+                None => self.algebraic(value.old_form()),
             },
             PureFunctionArgument::Integer(value) => self.integer(value),
             PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(value)) => {
@@ -2876,7 +2824,10 @@ impl KernelTermImport {
         term.root().clone()
     }
 
-    pub(super) fn integer_input(&mut self, term: &IntegerTerm) -> KernelTerm {
+    /// Import a borrowed native head for a structural operation. Shared
+    /// children stay shared. This does not compute a value reading or
+    /// request the reverse conversion for any of the operands.
+    pub(in crate::kernel) fn integer_input(&mut self, term: &IntegerTerm) -> KernelTerm {
         use KernelIntegerOperator as Op;
         match term {
             IntegerTerm::Constant(value) => KernelTerm::integer_literal(value.clone()),
@@ -3271,6 +3222,16 @@ mod tests {
             observation.id(),
             integer.exact_shared_integer_observation().unwrap().id()
         );
+        let plain = KernelTerm::intern_native_integer(KernelTermNode::MachineObservation {
+            format,
+            operand: expected,
+        });
+        let graph = crate::kernel::equality_graph::EqualityGraph::default();
+        assert!(graph.are_shared_integer_equal(
+            &SharedIntegerTerm::from_root(integer.clone()),
+            &SharedIntegerTerm::from_root(plain)
+        ));
+        assert!(!integer.has_cached_native_argument());
         let Some(WrittenWordSlot::Leaf(_, output)) = slot.node().written_word_slot() else {
             panic!("selected variable")
         };
@@ -4225,17 +4186,10 @@ impl KernelTermExport {
 
     #[cfg_attr(feature = "omt-census", track_caller)]
     pub fn integer(&mut self, term: &KernelTerm) -> Result<SharedIntegerTerm, &'static str> {
-        // An Integer root is its own shared term. Only these node kinds can
-        // reach an earlier branch of `argument` and return a carried value.
         if term.ty() == &KernelType::Integer
             && !matches!(
                 term.node(),
-                KernelTermNode::WrittenMachine(_)
-                    | KernelTermNode::ObservedPointer(_)
-                    | KernelTermNode::MachineLiteral(_)
-                    | KernelTermNode::ThreadHandle(_)
-                    | KernelTermNode::CallArgument(_)
-                    | KernelTermNode::ImportedScalar(_)
+                KernelTermNode::CallArgument(_)
                     | KernelTermNode::ObservedArgument(_)
                     | KernelTermNode::NativeDescriptor(_)
             )
@@ -4245,10 +4199,7 @@ impl KernelTermExport {
         let _conversion = crate::omt_census::enter("integer");
         #[cfg(any(test, feature = "test-support"))]
         INTEGER_EXPORT_COUNT.with(|count| count.set(count.get() + 1));
-        match self.argument(term)? {
-            PureFunctionArgument::Integer(value) => Ok(value),
-            _ => Err("expected Integer kernel term"),
-        }
+        SharedIntegerTerm::from_operand(term).ok_or("expected Integer kernel term")
     }
 }
 

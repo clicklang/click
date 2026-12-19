@@ -131,25 +131,9 @@ impl TermRewrite<'_> {
             && self.scope.integer.iter().all(|(a, b)| a == b)
             && self.scope.algebraic.iter().all(|(a, b)| a == b);
         let local = std::cell::RefCell::new(HashMap::<u64, KernelTerm>::new());
-        let shared_cache = self
-            .shared_machine_cache
-            .get_or_insert_with(Default::default)
-            .clone();
-        let scope_id = self.scope_id;
-        let source_disabled = self.source_disabled;
-        let integer_shadowed = self.integer_shadowed;
-        let resolve_reads = self.resolve_registered_loads;
+        let (shared_cache, frame) = self.rewrite_memo();
         let preserve = |term: &KernelTerm| preserve_root_match && term == root;
-        let key = |term: &KernelTerm| {
-            (
-                term.id(),
-                scope_id,
-                source_disabled,
-                integer_shadowed,
-                resolve_reads,
-                preserve(term),
-            )
-        };
+        let key = |term: &KernelTerm| (term.id(), frame, RewritePolicy::for_match(preserve(term)));
         let get = |term: &KernelTerm| {
             local
                 .borrow()
@@ -315,6 +299,7 @@ impl TermRewrite<'_> {
                             .iter()
                             .filter(|arg| {
                                 arg.is_shared_machine_operand()
+                                    && arg.written_scalar_slot().is_none()
                                     && arg.written_argument().is_none()
                                     && (!replay || seen.insert(arg.id()))
                             })
@@ -450,20 +435,11 @@ impl TermRewrite<'_> {
                         let child = if let Some(value) = get(argument) {
                             value
                         } else {
-                            let original = self.fold_integer_bridge.argument(argument).ok()?;
-                            let value = self.argument(&original);
-                            if self.refusal_status().is_some() {
-                                return None;
-                            }
-                            if value == original {
-                                argument.clone()
-                            } else {
-                                KernelTermImport::default().boolean_call_operand(value)
-                            }
+                            self.rewrite_operand(argument)?
                         };
                         rewritten.push(child);
                     }
-                    term.with_call_arguments(rewritten)?
+                    term.rebuild(rewritten)?
                 }
                 KernelTermNode::MachineLiteral(_) | KernelTermNode::ThreadHandle(_) => term.clone(),
                 KernelTermNode::ApplicationCount(count) => {
@@ -480,7 +456,7 @@ impl TermRewrite<'_> {
                 } => {
                     let view = MachineOperandView::Shared(&term);
                     let (_, integer) = view.stored_integer_conversion()?;
-                    let rewritten: SharedIntegerTerm = self.integer_shared(&integer).into();
+                    let rewritten = self.integer_shared(&integer);
                     let child = if rewritten == integer {
                         operand.clone()
                     } else {

@@ -1282,6 +1282,13 @@ impl<'a> Proof<'a> {
         let renamed_surface = surface_name
             .map(|name| self.universal_goal_renamed_for_intro(name))
             .transpose()?;
+        // The binder a universal introduces is named from the goal raised
+        // from its kernel term; the written copy only keeps message text.
+        let raised_goal = if renamed_surface.is_none() {
+            self.goal_spelling()
+        } else {
+            None
+        };
         let mut locals = self.state.locals().clone();
         let mut shadowed = false;
         let mut integer_binding = None;
@@ -1318,7 +1325,8 @@ impl<'a> Proof<'a> {
                 let current_surface = renamed_surface
                     .as_ref()
                     .or(current.surface.as_deref());
-                let introduced_name = match (&introduction, recorded, current_surface) {
+                let naming_goal = renamed_surface.as_ref().or(raised_goal.as_ref());
+                let introduced_name = match (&introduction, recorded, naming_goal) {
                     (
                         PropositionIntroduction::Universal { .. },
                         Some(LoweringIntroduction::WrittenUniversal { name, .. }),
@@ -1327,15 +1335,28 @@ impl<'a> Proof<'a> {
                     (
                         PropositionIntroduction::Universal { .. },
                         _,
-                        Some(SyntaxProposition::ForAll { name, .. }),
-                    ) => Some(SurfaceBinder::from(name)),
+                        Some(SyntaxProposition::ForAll {
+                            name, written_name, ..
+                        }),
+                    ) => Some(
+                        written_name
+                            .as_ref()
+                            .map_or_else(|| SurfaceBinder::from(name), SurfaceBinder::from),
+                    ),
                     (
                         PropositionIntroduction::Universal { .. },
                         None,
-                        Some(SyntaxProposition::RangeAll { item, .. }),
-                    ) => Some(item.clone()),
+                        Some(SyntaxProposition::RangeAll {
+                            item, written_item, ..
+                        }),
+                    ) => Some(
+                        written_item
+                            .as_ref()
+                            .map_or_else(|| item.clone(), SurfaceBinder::from),
+                    ),
                     _ => None,
                 };
+                let bound_name = introduced_name.clone();
                 if let Some(name) = introduced_name {
                     if let PropositionIntroduction::Universal { variable, .. } = &introduction
                         && let Some(Proposition::ForAll { sort, .. }) = self.goal()
@@ -1349,6 +1370,45 @@ impl<'a> Proof<'a> {
                     if let Some(name) = name.written() {
                         self.retain_intro_outer_bindings(name, &mut locals, &mut surface_bindings);
                         shadowed = true;
+                    }
+                }
+                // Where lowering recorded no head chain, the introduced name
+                // is bound from the raised goal's binder and the kernel
+                // binder's sort; the written copy only keeps message text.
+                let raised_range = matches!(naming_goal, Some(SyntaxProposition::RangeAll { .. }));
+                if recorded.is_none()
+                    && let PropositionIntroduction::Universal {
+                        variable, algebraic, ..
+                    } = &introduction
+                    && let Some(name) = bound_name.as_ref()
+                    && !(raised_range && algebraic.is_some())
+                {
+                    let variable = *variable;
+                    if let Some(algebraic_type) = algebraic {
+                        algebraic_binding =
+                            Some((name.clone(), variable, algebraic_type.clone()));
+                        surface_bindings =
+                            surface_bindings.with_inserted(name.clone(), name.reference());
+                    } else if !raised_range
+                        && matches!(
+                            self.goal(),
+                            Some(Proposition::ForAll {
+                                sort: crate::kernel::Sort::Integer,
+                                ..
+                            })
+                        )
+                    {
+                        integer_binding = Some((name.kernel_name(), variable));
+                    } else {
+                        surface_bindings = surface_bindings.with_inserted(
+                            name.clone(),
+                            SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                                match self.proposition_goal("`intro` requires a proposition goal").expect("intro checked its goal") {
+                                    Proposition::ForAll { sort, .. } if sort.machine_integer_type().is_some() => sort.machine_integer_type().unwrap().symbolic_value(variable),
+                                    _ => MachineIntegerType::Int32.symbolic_value(variable),
+                                },
+                            )),
+                        );
                     }
                 }
                 let surface = match (recorded, introduction, current_surface) {
@@ -1374,12 +1434,12 @@ impl<'a> Proof<'a> {
                         Some(surface),
                     ) => match written_implication_consequent(surface) {
                         Some(WrittenAntecedent::Implication {
-                            antecedent,
+                            antecedent: _,
                             consequent,
                         }) => {
                             if let Some(kernel) = introduced {
                                 introduced_antecedents += 1;
-                                antecedent_spelling = Some((antecedent.clone(), kernel.clone()));
+                                antecedent_spelling = Some(kernel.clone());
                             }
                             Some(Arc::new(consequent))
                         }
@@ -1445,41 +1505,9 @@ impl<'a> Proof<'a> {
                     }
                     (
                         None,
-                        PropositionIntroduction::Universal {
-                            variable,
-                            algebraic,
-                            ..
-                        },
-                        Some(SyntaxProposition::ForAll { name, body, .. }),
-                    ) => {
-                        if let Some(algebraic_type) = algebraic {
-                            algebraic_binding =
-                                Some((SurfaceBinder::from(name), variable, algebraic_type.clone()));
-                            surface_bindings = surface_bindings.with_inserted(
-                                name.clone(),
-                                SurfaceBinder::from(name).reference(),
-                            );
-                        } else if matches!(
-                            self.goal(),
-                            Some(Proposition::ForAll {
-                                sort: crate::kernel::Sort::Integer,
-                                ..
-                            })
-                        ) {
-                            integer_binding = Some((name.kernel_name(), variable));
-                        } else {
-                            surface_bindings = surface_bindings.with_inserted(
-                                name.clone(),
-                                SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                                    match self.proposition_goal("`intro` requires a proposition goal").expect("intro checked its goal") {
-                                        Proposition::ForAll { sort, .. } if sort.machine_integer_type().is_some() => sort.machine_integer_type().unwrap().symbolic_value(variable),
-                                        _ => MachineIntegerType::Int32.symbolic_value(variable),
-                                    },
-                                )),
-                            );
-                        }
-                        Some(Arc::new(body.as_ref().clone()))
-                    }
+                        PropositionIntroduction::Universal { .. },
+                        Some(SyntaxProposition::ForAll { body, .. }),
+                    ) => Some(Arc::new(body.as_ref().clone())),
                     // A range quantifier stated where no lowering head chain
                     // was recorded (a `have` at an execution frontier) names
                     // its variable like a written `forall`. Its range guard
@@ -1489,7 +1517,6 @@ impl<'a> Proof<'a> {
                     (
                         None,
                         PropositionIntroduction::Universal {
-                            variable,
                             algebraic: None,
                             ..
                         },
@@ -1501,15 +1528,6 @@ impl<'a> Proof<'a> {
                             ..
                         }),
                     ) => {
-                        surface_bindings = surface_bindings.with_inserted(
-                            item.clone(),
-                            SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                                match self.proposition_goal("`intro` requires a proposition goal").expect("intro checked its goal") {
-                                    Proposition::ForAll { sort, .. } if sort.machine_integer_type().is_some() => sort.machine_integer_type().unwrap().symbolic_value(variable),
-                                    _ => MachineIntegerType::Int32.symbolic_value(variable),
-                                },
-                            )),
-                        );
                         let bound = item.reference();
                         let guard = SyntaxProposition::And(
                             Box::new(SyntaxProposition::Comparison {
@@ -1610,9 +1628,11 @@ impl<'a> Proof<'a> {
         // pure `have` is; see `ProofLocals::surface_facts`. A spelling is an
         // index, not authority: one that does not record is left out rather
         // than failing the step.
-        if let Some((surface, kernel)) = &antecedent_spelling {
+        if let Some(kernel) = &antecedent_spelling
+            && let Some(surface) = self.structural_goal_spelling(kernel)
+        {
             let mut spelled = locals.surface_facts.clone();
-            if spelled.record_lowering(surface, kernel).is_ok() {
+            if spelled.record_lowering(&surface, kernel).is_ok() {
                 locals.surface_facts = spelled;
             }
         }

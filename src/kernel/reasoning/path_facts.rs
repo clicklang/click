@@ -314,7 +314,16 @@ pub(in crate::kernel) fn disprove_builtin_prop(proposition: &Proposition) -> boo
             stored_program_values_definitely_distinct(left, right)
         }
         Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) => {
-            algebraic_terms_definitely_distinct(left.old_form(), right.old_form())
+            // Different arguments of an opaque call establish no
+            // disequality. Only the constructor rule needs its fields.
+            if left.algebraic_type() == right.algebraic_type()
+                && (left.constructor_variant().is_none() || right.constructor_variant().is_none())
+            {
+                return false;
+            }
+            left.native_output()
+                .zip(right.native_output())
+                .is_some_and(|(a, b)| algebraic_terms_definitely_distinct(a, b))
         }
         // Only two different literals are distinct: unequal Integer terms
         // may still denote one value (`x + y` and `y + x`).
@@ -340,16 +349,57 @@ pub(in crate::kernel) fn disprove_builtin_prop(proposition: &Proposition) -> boo
     }
 }
 
+/// The same pure application identity for a typed or a written call.
+/// Check the argument grammar first, including deliberately malformed
+/// imports. A missing key is never evidence that two inputs coincide.
+fn checked_call_identity(
+    term: &StoredAlgebraicTerm,
+) -> Option<std::sync::Arc<crate::kernel::PureApplicationIdentity>> {
+    use crate::kernel::SharedPureApplication;
+    if let Some(root) = term.root() {
+        let KernelTermNode::AlgebraicCall(call) = root.node() else {
+            return None;
+        };
+        if !root.well_formed_pure_argument() {
+            return None;
+        }
+        return SharedPureApplication::identity_for_argument_roots(
+            &call.name,
+            call.arguments
+                .iter()
+                .zip(call.shared_machine_arguments.iter().map(Option::as_ref)),
+        );
+    }
+    let input = term.native_output()?;
+    let AlgebraicTermNode::PureFunctionApplication { name, arguments } = &input.node else {
+        return None;
+    };
+    input
+        .is_well_formed()
+        .then(|| SharedPureApplication::identity_for(name, arguments))
+}
+
 fn algebraic_terms_equal(
     left_term: &StoredAlgebraicTerm,
     right_term: &StoredAlgebraicTerm,
 ) -> bool {
-    // TODO(M5): Use algebraic roots for reflexivity and pure calls.
-    let (left, right) = (left_term.old_form(), right_term.old_form());
-    if !left.is_well_formed()
-        || !right.is_well_formed()
-        || left.algebraic_type != right.algebraic_type
+    if left_term.algebraic_type() != right_term.algebraic_type() {
+        return false;
+    }
+    if (left_term.root().is_some() || right_term.root().is_some())
+        && left_term.is_function_application()
+        && right_term.is_function_application()
+        && let (Some(left), Some(right)) = (
+            checked_call_identity(left_term),
+            checked_call_identity(right_term),
+        )
     {
+        return left == right;
+    }
+    let Some((left, right)) = left_term.native_output().zip(right_term.native_output()) else {
+        return false;
+    };
+    if !left.is_well_formed() || !right.is_well_formed() {
         return false;
     }
     // Reflexivity applies to opaque applications and symbolic matches too.

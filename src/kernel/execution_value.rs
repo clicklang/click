@@ -2701,6 +2701,49 @@ impl RetainedProgramValue {
         Some((&word.numeric, &word.pointer))
     }
 
+    pub(in crate::kernel) fn same_producer(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    /// A pointer-sized integer owns the relationship between the numeric
+    /// carrier and its pointer. Retain its original kind on a replacement.
+    /// An unchanged numeric operand keeps its exact producer.
+    pub(in crate::kernel) fn rebuild_pointer_integer(
+        &self,
+        numeric: Option<ProgramValue>,
+        pointer: Pointer,
+    ) -> Option<Self> {
+        let StoredProgramPayload::PointerInteger { word, .. } = &self.0.value else {
+            return None;
+        };
+        if pointer.program_type() != word.pointer.program_type()
+            || pointer.is_wide() != word.pointer.is_wide()
+        {
+            return None;
+        }
+        let numeric = match numeric {
+            Some(value) => {
+                let (format, _) = value.written_integer_root()?;
+                if format.program_type() != word.numeric.program_type() {
+                    return None;
+                }
+                value.into()
+            }
+            None if pointer.shared().same_source_payload(word.pointer.shared()) => {
+                return Some(self.clone());
+            }
+            None => word.numeric.clone(),
+        };
+        Some(Self::from_payload(StoredProgramPayload::PointerInteger {
+            word: WrittenPointerInteger {
+                numeric,
+                pointer: Box::new(pointer),
+                kind: word.kind.clone(),
+            },
+            output: Default::default(),
+        }))
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn has_written_machine_output(&self) -> bool {
         self.0

@@ -32,7 +32,7 @@ impl<'a> CallArguments<'a> {
         }
     }
 
-    fn argument(&self, index: usize) -> Option<CallArgument<'a>> {
+    fn argument(&self, index: usize, retained_width: bool) -> Option<CallArgument<'a>> {
         Some(match self {
             Self::Stored(slots) => return CallArgument::from_input(slots[index].view()),
             Self::Shared(arguments) => CallArgument::Shared(&arguments[index]),
@@ -68,7 +68,16 @@ impl<'a> CallArguments<'a> {
                         Operand::Shared(source.written_operand_root()?),
                     ));
                 }
-                CallArgument::Native(application.argument(index))
+                let argument = CallArgument::from_input(application.argument_slot(index)?)?;
+                // Width comparison boxes both floats under its exact argument
+                // rule. Keep the selected producer until that comparison.
+                if retained_width
+                    && let CallArgument::Scalar(ty, Operand::Shared(root)) = argument
+                    && KernelFloatType::from_program_type(ty).is_some()
+                {
+                    return Some(CallArgument::Shared(root));
+                }
+                argument
             }
         })
     }
@@ -667,7 +676,10 @@ impl Comparison {
         left == right
             && a.len() == b.len()
             && (0..a.len()).all(|index| {
-                let (Some(a), Some(b)) = (a.argument(index), b.argument(index)) else {
+                let (Some(a), Some(b)) = (
+                    a.argument(index, retained_width),
+                    b.argument(index, retained_width),
+                ) else {
                     return false;
                 };
                 if retained_width {
@@ -746,6 +758,13 @@ impl Comparison {
                 && ak == bk
                 && Self::same_read_version(ap, bp)
                 && self.shared_addresses(ac, bc);
+        }
+        if let (Some((at, a)), Some((bt, b))) = (left.scalar_operand(), right.scalar_operand())
+            && KernelFloatType::from_program_type(at).is_some()
+            && KernelFloatType::from_program_type(bt).is_some()
+        {
+            // Both floats would be boxed by the exact argument adapter.
+            return at == bt && self.machine_operands_at_boundary(a, b, false, [true; 2]);
         }
         fn exact(arg: CallArgument<'_>) -> std::borrow::Cow<'_, A> {
             match arg {
@@ -1208,7 +1227,9 @@ mod tests {
             "certificate_boxed_word".into(),
             vec![boxed(selected)],
         );
-        let slot = CallArguments::Captured(&application).argument(0).unwrap();
+        let slot = CallArguments::Captured(&application)
+            .argument(0, false)
+            .unwrap();
         let native = boxed(exact);
         assert!(!application.has_written_scalar_argument_output(0));
         let exports = KernelTermExport::machine_export_count();
@@ -2132,6 +2153,8 @@ mod tests {
         };
         let check = |root: KernelTerm, other: KernelTerm, expected| {
             assert!(matches!(root.node(), N::Call { .. }));
+            let application = root.captured_machine_application().unwrap();
+            assert!(!application.has_written_scalar_argument_output(0));
             assert_ne!(root, other);
             let exports = KernelTermExport::float_export_count();
             for (left, right) in [(&root, &other), (&other, &root)] {
@@ -2141,15 +2164,25 @@ mod tests {
                 );
             }
             assert_eq!(KernelTermExport::float_export_count(), exports);
+            assert!(!application.has_written_scalar_argument_output(0));
         };
         for ty in [Float32, Float64] {
             let root = call(ty.retain(input(ty)));
             let observation = SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap();
-            check(
-                root,
-                KernelTerm::machine_observation_leaf(format, observation),
-                true,
-            );
+            let other = KernelTerm::machine_observation_leaf(format, observation);
+            let original = root.captured_machine_application().unwrap();
+            let exports = KernelTermExport::float_export_count();
+            let rebuilt = KernelTermImport::for_exact_field_inputs().machine_call(format, original);
+            assert_eq!(rebuilt, root);
+            for (left, right) in [(&root, &other), (&other, &root)] {
+                assert!(Comparison::default().machine_operands(
+                    Operand::Shared(left),
+                    Operand::Shared(right),
+                    true
+                ));
+            }
+            assert_eq!(KernelTermExport::float_export_count(), exports);
+            check(root, other, true);
         }
         // Keep the negation as arithmetic on both sides. Distinct variable
         // producers prevent an identity shortcut without exporting the argument.

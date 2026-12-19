@@ -6,7 +6,9 @@
 use super::*;
 #[cfg(test)]
 use crate::kernel::MachineCastSpelling;
-use crate::kernel::execution_value::storage_keys::{AddressKey, ArgumentKey, ScalarStorageKey};
+use crate::kernel::execution_value::storage_keys::{
+    AddressKey, AlgebraicStorageKey, ArgumentKey, ScalarStorageKey, algebraic_for_root,
+};
 mod machine_view;
 mod operand_correspondence;
 #[cfg(test)]
@@ -169,6 +171,8 @@ enum ApplicationArguments {
 pub(in crate::kernel) enum ApplicationSlotRewrite {
     Keep,
     MachineRoot(KernelTerm),
+    /// A retained float or a complete pointer-sized integer.
+    Scalar(crate::kernel::RetainedProgramValue),
     Descriptor(PureFunctionArgument),
 }
 
@@ -674,18 +678,57 @@ impl SharedPureApplication {
                         output: OnceLock::new(),
                     }
                 }
+                Rewrite::Scalar(producer) => {
+                    let original = self.written_scalar_argument(index)?;
+                    if original.program_type() != producer.program_type()
+                        || original.is_pointer_integer() != producer.is_pointer_integer()
+                        || !producer.is_pointer_integer()
+                            && KernelFloatType::from_program_type(producer.program_type()).is_none()
+                    {
+                        return None;
+                    }
+                    ApplicationSlot::Scalar {
+                        producer,
+                        output: OnceLock::new(),
+                    }
+                }
                 Rewrite::Descriptor(replacement) => {
-                    match (self.descriptor_argument(index)?, &replacement) {
-                        (PureFunctionArgument::Integer(_), PureFunctionArgument::Integer(_)) => {}
-                        (
-                            PureFunctionArgument::SharedMachine(
-                                crate::kernel::MachineCallArgument(before),
-                            ),
-                            PureFunctionArgument::SharedMachine(
-                                crate::kernel::MachineCallArgument(after),
-                            ),
-                        ) if before.ty() == after.ty() => {}
-                        _ => return None,
+                    match self.argument_slot(index)? {
+                        ApplicationArgumentView::Descriptor(original) => {
+                            if std::mem::discriminant(original)
+                                != std::mem::discriminant(&replacement)
+                                || original.value_type() != replacement.value_type()
+                            {
+                                return None;
+                            }
+                            if let (
+                                PureFunctionArgument::ArrayRef { point, pointer, .. },
+                                PureFunctionArgument::ArrayRef {
+                                    point: new_point,
+                                    pointer: new_pointer,
+                                    ..
+                                },
+                            ) = (original, &replacement)
+                                && (point != new_point
+                                    || pointer.program_type() != new_pointer.program_type())
+                            {
+                                return None;
+                            }
+                        }
+                        // A changed wide word may require its original written
+                        // spelling. Only that slot needs a descriptor.
+                        ApplicationArgumentView::Scalar(producer) => {
+                            let PureFunctionArgument::SharedMachine(MachineCallArgument(after)) =
+                                &replacement
+                            else {
+                                return None;
+                            };
+                            if producer.is_pointer_integer()
+                                || producer.program_type() != after.ty().program_type()
+                            {
+                                return None;
+                            }
+                        }
                     }
                     ApplicationSlot::Input(replacement)
                 }
@@ -764,7 +807,12 @@ impl SharedPureApplication {
             .values
             .entry(index)
             .or_insert_with(|| {
-                let root = if let Some(producer) = self.written_machine_argument(index) {
+                let root = if let Some(producer) = self.written_scalar_argument(index) {
+                    // Keep both parts of a complete pointer word together in
+                    // its owner. A float already has its exact producer.
+                    if producer.is_pointer_integer() {
+                        return None;
+                    }
                     // UInt64 admission can select a narrower class of operands.
                     if producer.program_type() == ProgramType::UInt64 {
                         return producer.retained_uint64_operand();
@@ -878,29 +926,9 @@ impl SharedPureApplication {
         )
     }
 
-    pub(crate) fn identity_for_boolean_call(
-        name: &str,
-        arguments: &[KernelTerm],
-        mut nested_call: impl FnMut(&KernelTerm) -> Option<Arc<PureApplicationIdentity>>,
-    ) -> Arc<PureApplicationIdentity> {
-        let keys = arguments
-            .iter()
-            .map(|arg| {
-                if let Some(identity) = nested_call(arg) {
-                    return PureApplicationArgumentKey::BooleanCall(identity);
-                }
-                if let Ok(descriptor) = arg.boolean_call_argument_descriptor() {
-                    PureApplicationArgumentKey::from_descriptor(&descriptor)
-                } else {
-                    PureApplicationArgumentKey::from_root(arg).expect("typed Boolean call argument")
-                }
-            })
-            .collect();
-        Self::intern_identity(name, keys)
-    }
-
     pub(super) fn identity_for_call(
         name: &str,
+        result: &KernelType,
         arguments: &[KernelTerm],
         inputs: Option<&HashMap<&KernelTerm, PureFunctionArgument>>,
     ) -> Option<Arc<PureApplicationIdentity>> {
@@ -922,7 +950,13 @@ impl SharedPureApplication {
                 {
                     return Some(PureApplicationArgumentKey::Machine(word.clone()));
                 }
-                PureApplicationArgumentKey::from_root(root)
+                PureApplicationArgumentKey::from_root(root).or_else(|| {
+                    // A logical call can contain a machine input with
+                    // no shared arithmetic view. Its exact slot still has
+                    // a storage key without materializing an application.
+                    matches!(result, KernelType::Integer | KernelType::Bool)
+                        .then(|| PureApplicationArgumentKey::Descriptor(ArgumentKey::shared(root)))
+                })
             })
             .collect::<Option<Vec<_>>>()?;
         Some(Self::intern_identity(name, keys))
@@ -2188,21 +2222,21 @@ impl SharedMachineIntegerTerm {
         }
     }
 
-    pub(crate) fn match_scrutinee(&self) -> Option<&AlgebraicTerm> {
+    pub(crate) fn match_scrutinee_root(&self) -> Option<&KernelTerm> {
         match &self.0.operand {
             MachineIntegerOperand::ExactWritten { .. } => None,
             MachineIntegerOperand::Shared { root, .. } => {
-                MachineOperandView::Shared(root.get(self.ty())).match_scrutinee()
+                MachineOperandView::Shared(root.get(self.ty())).match_scrutinee_root()
             }
-            MachineIntegerOperand::ExactShared { producer, .. } => producer.match_scrutinee(),
+            MachineIntegerOperand::ExactShared { producer, .. } => producer.match_scrutinee_root(),
             MachineIntegerOperand::Selected {
                 identity: Some(identity),
                 ..
-            } => identity.match_scrutinee(),
+            } => identity.match_scrutinee_root(),
             MachineIntegerOperand::Selected {
                 producer: WrittenObservation::Root(root),
                 ..
-            } => MachineOperandView::Shared(root).match_scrutinee(),
+            } => MachineOperandView::Shared(root).match_scrutinee_root(),
             _ => None,
         }
     }
@@ -2622,8 +2656,25 @@ impl SharedIntegerTerm {
         Self(root)
     }
 
+    /// An Integer input is already shared. A retained slot borrows its
+    /// supplied argument, while an ordinary operand is its own handle.
+    pub(in crate::kernel) fn from_operand(root: &KernelTerm) -> Option<Self> {
+        if root.ty() != &KernelType::Integer {
+            return None;
+        }
+        match root.written_argument() {
+            Some(PureFunctionArgument::Integer(value)) => Some(value.clone()),
+            Some(_) => None,
+            None => Some(Self::from_root(root.clone())),
+        }
+    }
+
     pub fn root(&self) -> &KernelTerm {
         &self.0
+    }
+
+    pub(in crate::kernel) fn into_root(self) -> KernelTerm {
+        self.0
     }
 
     pub(crate) fn mathematical_root(&self) -> Option<&KernelTerm> {
@@ -2651,14 +2702,10 @@ impl SharedIntegerTerm {
             .map(Into::into)
     }
 
-    /// This term as a stored rewrite input, as its native form would store:
-    /// a mathematical root is stored as itself. Any other root still crosses
-    /// the native boundary here until the stored form admits it directly.
+    /// Keep the exact producer, including calls whose slots have no
+    /// native descriptor.
     pub fn to_stored(&self) -> StoredIntegerTerm {
-        match self.mathematical_root() {
-            Some(root) => StoredIntegerTerm::from_root(root.clone()).expect("Integer root"),
-            None => StoredIntegerTerm::from(self.as_ref().clone()),
-        }
+        StoredIntegerTerm::from_root(self.root().clone()).expect("Integer root")
     }
 
     /// The variable this term is, read from its root.
@@ -3039,21 +3086,78 @@ pub(super) enum IntegerShallowKey {
     TruncatingRemainder(u64, u64),
     PureFunctionApplication(u64),
     AlgebraicMatch {
-        scrutinee: Box<AlgebraicTerm>,
-        arms: Vec<AlgebraicIntegerMatchArm>,
+        scrutinee: AlgebraicStorageKey,
+        arms: Vec<IntegerArmIdentity>,
     },
     If(crate::kernel::StoredConditionTerm, u64, u64),
     RangeFold(IntegerRangeIdentity, u64, Variable, Variable, u64),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub(super) struct IntegerArmIdentity {
+    variant: String,
+    bindings: Vec<AlgebraicStorageKey>,
+    body: u64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub(super) enum IntegerRangeIdentity {
-    Int32(u64, u64),
-    UInt64(u64, u64),
+    // Keep the endpoint observations alive when a typed fold has no
+    // native output holding them. Written binders remain on the fold.
+    Int32(SharedIntegerRangeEndpoint, SharedIntegerRangeEndpoint),
+    UInt64(SharedIntegerRangeEndpoint, SharedIntegerRangeEndpoint),
     Integer(u64, u64),
+    Typed(KernelFoldIndex, u64, u64),
+}
+
+impl IntegerRangeIdentity {
+    pub(super) fn machine(
+        index: KernelFoldIndex,
+        start: &KernelTerm,
+        end: &KernelTerm,
+    ) -> (Self, [u64; 2]) {
+        let (Some(a), Some(b)) = (
+            SharedIntegerRangeEndpoint::from_shared(start.clone()),
+            SharedIntegerRangeEndpoint::from_shared(end.clone()),
+        ) else {
+            // An endpoint admitted by type alone may lack a numeric
+            // reading. In that case only identical producers match.
+            return (
+                Self::Typed(index, start.id(), end.id()),
+                [start.fingerprint(), end.fingerprint()],
+            );
+        };
+        let slots = [a.fingerprint(), b.fingerprint()];
+        let bounds = match index {
+            KernelFoldIndex::Int32 => Self::Int32(a, b),
+            KernelFoldIndex::UInt64 => Self::UInt64(a, b),
+            KernelFoldIndex::Integer => unreachable!("machine bounds"),
+        };
+        (bounds, slots)
+    }
 }
 
 impl IntegerShallowKey {
+    /// Exact storage syntax keeps the declarations and branch order.
+    /// The proof key's alpha-renaming is a separate operation.
+    pub(super) fn matched(matched: &KernelMatch) -> Self {
+        Self::AlgebraicMatch {
+            scrutinee: algebraic_for_root(&matched.arguments[0]),
+            arms: matched
+                .scoped_arms()
+                .map(|(arm, body)| IntegerArmIdentity {
+                    variant: arm.variant.clone(),
+                    bindings: arm
+                        .bindings
+                        .iter()
+                        .map(AlgebraicStorageKey::field)
+                        .collect(),
+                    body: body.retained_integer_exact_id().expect("Integer match arm"),
+                })
+                .collect(),
+        }
+    }
+
     /// A content fingerprint: the key's shape and non-identity payload, with
     /// `slots` the stored fingerprints of its identity children in order.
     pub(super) fn content_fingerprint(&self, slots: &[u64]) -> u64 {
@@ -3274,8 +3378,19 @@ impl IntegerTerm {
                 IntegerShallowKey::PureFunctionApplication(application.id())
             }
             Self::AlgebraicMatch { scrutinee, arms } => IntegerShallowKey::AlgebraicMatch {
-                scrutinee: scrutinee.clone(),
-                arms: arms.clone(),
+                scrutinee: AlgebraicStorageKey::native(scrutinee),
+                arms: arms
+                    .iter()
+                    .map(|arm| IntegerArmIdentity {
+                        variant: arm.variant.clone(),
+                        bindings: arm
+                            .bindings
+                            .iter()
+                            .map(AlgebraicStorageKey::native_field)
+                            .collect(),
+                        body: arm.body.id(),
+                    })
+                    .collect(),
             },
             Self::If {
                 condition,
@@ -3291,10 +3406,10 @@ impl IntegerTerm {
             } => IntegerShallowKey::RangeFold(
                 match index {
                     IntegerRangeFoldIndex::Int32 { start, end } => {
-                        IntegerRangeIdentity::Int32(start.id(), end.id())
+                        IntegerRangeIdentity::Int32(start.clone(), end.clone())
                     }
                     IntegerRangeFoldIndex::UInt64 { start, end } => {
-                        IntegerRangeIdentity::UInt64(start.id(), end.id())
+                        IntegerRangeIdentity::UInt64(start.clone(), end.clone())
                     }
                     IntegerRangeFoldIndex::Integer { start, end } => {
                         IntegerRangeIdentity::Integer(start.id(), end.id())
@@ -3555,6 +3670,7 @@ impl IntegerTerm {
         Ok(None)
     }
 
+    #[cfg(test)]
     pub(crate) fn if_then_else_stored(
         condition: crate::kernel::StoredConditionTerm,
         then_term: Self,
@@ -3640,7 +3756,9 @@ impl IntegerTerm {
     }
 
     fn truncating_division(left: Self, right: Self, remainder: bool) -> Self {
-        if let Some(value) = Self::truncating_division_literal(&left, &right, remainder) {
+        if let Some(value) =
+            Self::truncating_division_literal(left.as_const(), right.as_const(), remainder)
+        {
             return value;
         }
         Self::raw_truncating_division(left.into(), right.into(), remainder)
@@ -3651,16 +3769,20 @@ impl IntegerTerm {
         right: SharedIntegerTerm,
         remainder: bool,
     ) -> Self {
-        if let Some(value) = Self::truncating_division_literal(&left, &right, remainder) {
+        if let Some(value) =
+            Self::truncating_division_literal(left.as_constant(), right.as_constant(), remainder)
+        {
             return value;
         }
         Self::raw_truncating_division(left, right, remainder)
     }
 
-    fn truncating_division_literal(left: &Self, right: &Self, remainder: bool) -> Option<Self> {
-        let (Self::Constant(a), Self::Constant(b)) = (left, right) else {
-            return None;
-        };
+    fn truncating_division_literal(
+        left: Option<&BigInt>,
+        right: Option<&BigInt>,
+        remainder: bool,
+    ) -> Option<Self> {
+        let (a, b) = (left?, right?);
         if b.is_zero() {
             return None;
         }
@@ -4165,6 +4287,26 @@ mod tests {
             .unwrap();
         assert_eq!(keep.payload_id(), source.payload_id());
         assert!(source.rebuild_slots(vec![Rewrite::Keep]).is_none());
+        assert!(
+            source
+                .rebuild_slots(vec![
+                    Rewrite::Keep,
+                    Rewrite::Keep,
+                    Rewrite::Scalar(crate::kernel::float32(Variable(997561)).into())
+                ])
+                .is_none()
+        );
+        assert!(
+            source
+                .rebuild_slots(vec![
+                    Rewrite::Keep,
+                    Rewrite::Descriptor(PureFunctionArgument::Integer(
+                        IntegerTerm::constant_i64(1).into()
+                    )),
+                    Rewrite::Keep
+                ])
+                .is_none()
+        );
         assert!(
             source
                 .rebuild_slots(vec![

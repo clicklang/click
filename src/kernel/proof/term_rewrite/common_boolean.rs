@@ -9,29 +9,23 @@ pub(in crate::kernel) fn substitute_pointer_boolean_value(
 ) -> Option<KernelTerm> {
     let mut rewrite = TermRewrite::for_pointer_variable(from, to);
     let mut variables = rewrite.new_carrier_variables();
-    let mut pending = vec![root];
-    let mut seen = std::collections::HashSet::new();
+    use crate::kernel::primitives::structure::{Step, Visits};
     let mut seen_integers = BTreeSet::new();
-    while let Some(term) = pending.pop() {
-        if !seen.insert(term.id()) {
-            continue;
-        }
-        crate::instrumentation::record_deterministic_work(1);
-        if let Some(children) = term.boolean_children_and_call_arguments() {
-            pending.extend(children.iter().rev());
-            continue;
+    root.visit_slots(Visits::Intrinsic, |term, _| {
+        if term.is_boolean_connective_or_call() {
+            return Ok(Step::Descend);
         }
         if term.ty() != &KernelType::Bool {
-            collect_argument_carriers(
-                &term.boolean_call_argument_descriptor().ok()?,
+            collect_typed_operand_carriers_seen(
+                std::slice::from_ref(term),
                 &mut variables,
                 &mut seen_integers,
             );
-            continue;
+            return Ok(Step::Done(()));
         }
         let leaf = B::Shared(term);
         if leaf.variable().is_some() || leaf.constant().is_some() {
-            continue;
+            return Ok(Step::Done(()));
         }
         if let Some((_, operands)) = term.machine_predicate_roots() {
             for operand in operands {
@@ -57,15 +51,15 @@ pub(in crate::kernel) fn substitute_pointer_boolean_value(
                 collect_common_offset_node_carriers(node, &mut variables);
             });
         }
-    }
+        Ok(Step::Done(()))
+    })
+    .ok()?;
     rewrite.reserve_source_variables(variables);
     let result = root
         .map_boolean_call_tree::<()>(
             |leaf| {
                 if leaf.ty() != &KernelType::Bool {
-                    let descriptor = leaf.boolean_call_argument_descriptor().map_err(|_| ())?;
-                    let mapped = rewrite.argument(&descriptor);
-                    return Ok(KernelTermImport::default().boolean_call_operand(mapped));
+                    return rewrite.rewrite_operand(leaf).ok_or(());
                 }
                 if let KernelTermNode::BoolCompare {
                     format,
@@ -185,7 +179,7 @@ pub(in crate::kernel) fn substitute_pointer_boolean_value(
             },
             |original, children| match original.node() {
                 KernelTermNode::Call { .. } => original
-                    .with_call_arguments(
+                    .rebuild(
                         children
                             .into_iter()
                             .map(folded_boolean_call_operand)

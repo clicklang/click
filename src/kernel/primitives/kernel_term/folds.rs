@@ -328,15 +328,16 @@ impl KernelFold {
         )
     }
 
-    // Rebuild the integer fold with its original binders and bounds.
-    pub(crate) fn integer_compatibility(
-        &self,
-        export: &mut KernelTermExport,
-    ) -> Result<IntegerTerm, &'static str> {
+    /// All four inputs already have handles. A rule inspecting a fold
+    /// needs neither an Integer output nor an exported body.
+    pub fn integer_parts(&self) -> Result<IntegerFoldNode, &'static str> {
         if self.result_type() != &KernelType::Integer {
             return Err("expected Integer fold result");
         }
         let [start, end, initial, body] = &self.arguments;
+        let integer = |arg: &KernelTerm| {
+            SharedIntegerTerm::from_operand(arg).ok_or("expected Integer kernel term")
+        };
         let index = match self.index {
             KernelFoldIndex::Int32 | KernelFoldIndex::UInt64 => {
                 let start = SharedIntegerRangeEndpoint::from_shared(start.clone())
@@ -350,16 +351,34 @@ impl KernelFold {
                 }
             }
             KernelFoldIndex::Integer => IntegerRangeFoldIndex::Integer {
-                start: export.integer(start)?,
-                end: export.integer(end)?,
+                start: integer(start)?,
+                end: integer(end)?,
             },
         };
-        Ok(IntegerTerm::RangeFold {
+        Ok(IntegerFoldNode {
             index,
-            initial: export.integer(initial)?,
+            initial: integer(initial)?,
             accumulator: self.accumulator,
             item: self.item,
-            body: export.integer(body)?,
+            body: integer(body)?,
+        })
+    }
+
+    // A caller asking specifically for the native Integer output.
+    pub(crate) fn integer_compatibility(&self) -> Result<IntegerTerm, &'static str> {
+        let IntegerFoldNode {
+            index,
+            initial,
+            accumulator,
+            item,
+            body,
+        } = self.integer_parts()?;
+        Ok(IntegerTerm::RangeFold {
+            index,
+            initial,
+            accumulator,
+            item,
+            body,
         })
     }
 }
@@ -401,12 +420,13 @@ mod tests {
             let exports = KernelTermExport::machine_export_count();
             let common =
                 KernelFold::import_integer(&mut KernelTermImport::default(), &native).unwrap();
-            assert_eq!(
-                common
-                    .integer_compatibility(&mut KernelTermExport::default())
-                    .unwrap(),
-                native
-            );
+            let root = common.clone().into_term();
+            let before = crate::omt_census::conversion_count();
+            let key = root.integer_exact_key().unwrap();
+            assert_eq!(crate::omt_census::conversion_count(), before);
+            assert!(!root.has_cached_native_argument());
+            assert_eq!(key, native.shallow_key());
+            assert_eq!(common.integer_compatibility().unwrap(), native);
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert_eq!(common.result_type(), &KernelType::Integer);
             assert!(StoredMachineTerm::from_root(common.clone().into_term()).is_none());
@@ -445,11 +465,7 @@ mod tests {
             root
         );
         assert_eq!(KernelTermExport::machine_export_count(), exports);
-        assert!(
-            common
-                .integer_compatibility(&mut KernelTermExport::default())
-                .is_err()
-        );
+        assert!(common.integer_compatibility().is_err());
     }
 
     #[test]

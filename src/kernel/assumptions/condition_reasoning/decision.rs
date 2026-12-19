@@ -41,26 +41,27 @@ impl PureFactContext {
 
     pub(super) fn decide_algebraic_equality(
         &self,
-        left: &AlgebraicTerm,
-        right: &AlgebraicTerm,
+        field: &StoredConditionTerm,
+        operands: [&crate::kernel::KernelTerm; 2],
     ) -> Option<bool> {
-        if self.equality_graph.are_algebraic_equal(left, right) {
+        use crate::kernel::primitives::AlgebraicOperand;
+        if self
+            .equality_graph
+            .knows_algebraic_condition(operands, true)
+        {
             return Some(true);
         }
-        // Values known to be constructors of different variants differ.
-        if let (Some(left), Some(right)) = (
-            self.known_algebraic_constructor(left),
-            self.known_algebraic_constructor(right),
-        ) && let (
-            AlgebraicTermNode::Constructor { variant: left, .. },
-            AlgebraicTermNode::Constructor { variant: right, .. },
-        ) = (&left.node, &right.node)
-            && left != right
+        // Only actual constructor witnesses support disjointness.
+        if let [Some(a), Some(b)] = operands
+            .map(|root| self.known_stored_algebraic_constructor(AlgebraicOperand::Root(root)))
+            && matches!((a.constructor_variant(), b.constructor_variant()),
+            (Some(left), Some(right)) if left != right)
         {
             return Some(false);
         }
-        self.exact_stored_condition_value(&StoredConditionTerm::algebraic_equal(left, right))
+        self.exact_stored_condition_value(field)
     }
+
     pub(in crate::kernel) fn direct_bitvector_equality_evidence_views(
         &self,
         left: MachineOperandView<'_>,
@@ -560,8 +561,8 @@ impl PureFactContext {
 
     fn decide_value_predicate_as_written(&self, field: &StoredConditionTerm) -> Option<bool> {
         let view = field.operand_view();
-        if let Some([a, b]) = view.written_algebraic_equality() {
-            return self.decide_algebraic_equality(a, b);
+        if let Some(sides) = view.algebraic_equality_operands() {
+            return self.decide_algebraic_equality(field, sides);
         }
         let predicate = view.float_predicate()?;
         let known = || {
@@ -1500,7 +1501,7 @@ impl PureFactContext {
         if view.float_predicate().is_some() {
             return self.exact_stored_condition_value(equivalent);
         }
-        if let Some(sides) = view.written_algebraic_equality() {
+        if let Some(sides) = view.algebraic_equality_operands() {
             return self.exact_stored_condition_value(equivalent).or_else(|| {
                 let value = [true, false]
                     .into_iter()

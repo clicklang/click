@@ -98,9 +98,10 @@ impl KernelTermImport {
                         KernelMatch::imported_algebraic(ty.clone(), arguments, arms).into_term(),
                     );
                 }
-                Task::Argument(PureFunctionArgument::Algebraic(term)) => {
-                    pending.push(Task::Term(term))
-                }
+                Task::Argument(PureFunctionArgument::Algebraic(term)) => match term.root() {
+                    Some(root) => values.push(root.clone()),
+                    None => pending.push(Task::Term(term.old_form())),
+                },
                 Task::Field(AlgebraicValue::Program(ProgramValue::Parameter(term)))
                 | Task::Argument(crate::kernel::program_argument!(ProgramValue::Parameter(term))) =>
                 {
@@ -166,33 +167,29 @@ impl KernelTerm {
         if !matches!(self.ty(), KernelType::Algebraic(_)) {
             return None;
         }
-        let _conversion = crate::omt_census::enter_if(
-            self.0.argument_leaf.get().is_none(),
-            "algebraic_native_value",
-        );
-        let crate::kernel::program_argument!(value) = self
-            .0
-            .argument_leaf
-            .get_or_init(|| {
+        let leaf = if let Some(leaf) = self.0.argument_leaf.get() {
+            leaf
+        } else {
+            let _conversion = crate::omt_census::enter("algebraic_native_value");
+            // A complete typed value need not have a native spelling. An
+            // unsuccessful optional projection must leave the cache empty.
+            let value = if let (KernelType::Algebraic(ty), KernelTermNode::Variable(variable)) =
+                (self.ty(), self.node())
+            {
+                AlgebraicTerm {
+                    algebraic_type: ty.clone(),
+                    node: AlgebraicTermNode::Variable(*variable),
+                }
+            } else {
+                KernelTermExport::default().algebraic(self).ok()?
+            };
+            self.0.argument_leaf.get_or_init(|| {
                 Box::new(PureFunctionArgument::from(ProgramValue::Parameter(
-                    Box::new(
-                        if let (KernelType::Algebraic(ty), KernelTermNode::Variable(variable)) =
-                            (self.ty(), self.node())
-                        {
-                            AlgebraicTerm {
-                                algebraic_type: ty.clone(),
-                                node: AlgebraicTermNode::Variable(*variable),
-                            }
-                        } else {
-                            KernelTermExport::default()
-                                .algebraic(self)
-                                .expect("algebraic value output")
-                        },
-                    ),
+                    Box::new(value),
                 )))
             })
-            .as_ref()
-        else {
+        };
+        let crate::kernel::program_argument!(value) = leaf.as_ref() else {
             unreachable!("algebraic value descriptor")
         };
         Some(value)
@@ -211,9 +208,12 @@ impl KernelTermExport {
             PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(word)) => {
                 Self::machine_program_value(word.ty(), word.producer()).map(AlgebraicValue::Program)
             }
-            PureFunctionArgument::Integer(value) => {
-                Ok(AlgebraicValue::Integer(value.as_ref().clone()))
-            }
+            PureFunctionArgument::Integer(value) => value
+                .root()
+                .integer_native_compat()
+                .cloned()
+                .map(AlgebraicValue::Integer)
+                .ok_or(unsupported),
             PureFunctionArgument::Algebraic(value) => {
                 Ok(AlgebraicValue::Algebraic(value.into_old_form()))
             }
@@ -602,90 +602,82 @@ impl KernelTerm {
     /// scalar payload root is visited as its own operand, a pointer field by
     /// the index roots of its address offset, and an algebraic conditional's
     /// guard by the machine conditional that carries it.
-    pub(crate) fn for_each_algebraic_operand_root(&self, mut visit: impl FnMut(&KernelTerm)) {
-        let mut pending = vec![self];
-        let mut seen = std::collections::HashSet::new();
-        while let Some(root) = pending.pop() {
-            if !seen.insert(root.id()) {
-                continue;
+    pub(crate) fn for_each_algebraic_operand_root(&self, visit: impl FnMut(&KernelTerm)) {
+        AlgebraicTerm::visit_machine_operands(vec![OperandNode::Root(self)], visit);
+    }
+
+    pub(in crate::kernel::primitives) fn schedule_algebraic_operands<'a>(
+        &'a self,
+        pending: &mut Vec<OperandNode<'a>>,
+        visit: &mut impl FnMut(&KernelTerm),
+    ) {
+        use super::structure::{Head, Payload, Read};
+        use OperandNode::Root;
+        if matches!(
+            self.ty(),
+            KernelType::Algebraic(_) | KernelType::ArrayRef(_)
+        ) && let Some(argument) = self.written_argument()
+        {
+            pending.extend(OperandNode::argument(argument, visit));
+            return;
+        }
+        let layer = self.node().layer();
+        match (self.ty(), layer.head) {
+            (KernelType::Integer, _) | (KernelType::Algebraic(_), Head::Variable(_)) => {}
+            (KernelType::Algebraic(_), Head::Constructor(_))
+            | (_, Head::Parameter | Head::Array(_)) => {
+                pending.extend(layer.children.iter().rev().map(Root));
             }
-            crate::instrumentation::record_deterministic_work(1);
-            // A stored algebraic argument is read as the argument it stores,
-            // whatever its node kind.
-            if matches!(
-                root.ty(),
-                KernelType::Algebraic(_) | KernelType::ArrayRef(_)
-            ) && let Some(argument) = root.written_argument()
+            (KernelType::Algebraic(_), Head::Match(matched)) => {
+                pending.extend(layer.children.iter().rev().map(Root));
+                for arm in matched.arms.iter().rev() {
+                    pending.extend(arm.bindings.iter().rev().map(Root));
+                }
+            }
+            (KernelType::Algebraic(_), Head::AlgebraicCall(call)) => {
+                for slot in layer.slots() {
+                    match &call.shared_machine_arguments[slot.index] {
+                        Some(value) => visit(value.producer()),
+                        None => pending.push(Root(slot.value)),
+                    }
+                }
+            }
+            (ty, Head::If)
+                if matches!(ty, KernelType::Algebraic(_))
+                    || self.pointer_choice_type().is_some() =>
             {
-                AlgebraicTerm::for_each_argument_machine_operand(argument, &mut visit);
-                continue;
+                // A pointer choice has no selected payload. Its guard and
+                // both arms still contribute machine operands.
+                visit(&AlgebraicTermNode::guard_carrier(layer.children[0].clone()));
+                pending.extend(layer.children[1..].iter().rev().map(Root));
             }
-            match (root.ty(), root.node()) {
-                (KernelType::Integer, _) => {}
-                (KernelType::Algebraic(_), KernelTermNode::Variable(_)) => {}
-                (KernelType::Algebraic(_), KernelTermNode::Constructor(constructor)) => {
-                    pending.extend(constructor.fields.iter().rev());
-                }
-                (KernelType::Algebraic(_), KernelTermNode::Match(matched)) => {
-                    pending.extend(matched.arguments.iter().rev());
-                    for arm in matched.arms.iter().rev() {
-                        pending.extend(arm.bindings.iter().rev());
-                    }
-                }
-                (KernelType::Algebraic(_), KernelTermNode::AlgebraicCall(call)) => {
-                    for (argument, shared) in
-                        call.arguments.iter().zip(&call.shared_machine_arguments)
-                    {
-                        match shared {
-                            Some(value) => {
-                                visit(value.producer());
-                            }
-                            None => pending.push(argument),
+            (KernelType::Algebraic(ty), Head::Input(Payload::Read(Read::Algebraic(read)))) => {
+                let (point, address) = read.parts();
+                visit(&AlgebraicTermNode::memory_load_carrier(
+                    point,
+                    address.written().expect("retained read address"),
+                    ty,
+                ));
+            }
+            (KernelType::Program(ty), _) if ty.is_pointer() || ty.is_slice_pointer() => {
+                if let Some(pointer) = self.pointer_payload() {
+                    pointer.node().address.offset().visit_root_while(|node| {
+                        if let Some(index) = node.index() {
+                            visit(index);
                         }
-                    }
+                        true
+                    });
                 }
-                (KernelType::Algebraic(_), KernelTermNode::If { arguments }) => {
-                    visit(&AlgebraicTermNode::guard_carrier(arguments[0].clone()));
-                    pending.push(&arguments[2]);
-                    pending.push(&arguments[1]);
-                }
-                (KernelType::Algebraic(ty), KernelTermNode::AlgebraicRead(read)) => {
-                    let (point, address) = read.parts();
-                    let carrier = AlgebraicTermNode::memory_load_carrier(
-                        point,
-                        address.written().expect("retained read address"),
-                        ty,
-                    );
-                    visit(&carrier);
-                }
-                (_, KernelTermNode::ProgramParameter { operand }) => pending.push(operand),
-                (KernelType::ArrayRef(_), KernelTermNode::ArrayReference { pointer, .. }) => {
-                    pending.push(pointer)
-                }
-                (KernelType::Program(ty), _) if ty.is_pointer() || ty.is_slice_pointer() => {
-                    // A pointer without a checked payload (a symbolic pointer)
-                    // has no scaled offset operand.
-                    if let Some(pointer) = root.pointer_payload() {
-                        pointer.node().address.offset().visit_root_while(|node| {
-                            if let Some(index) = node.index() {
-                                visit(index);
-                            }
-                            true
-                        });
-                    }
-                }
-                (KernelType::Program(ProgramType::Void), _) => {}
-                // A Bool field is visited as its byte word, as its stored
-                // value's operand is.
-                (KernelType::Bool, _) => {
-                    let word = KernelTerm::boolean_cast(MachineIntegerType::UInt8, root.clone());
-                    visit(&word);
-                }
-                (KernelType::Program(_), _) => {
-                    visit(root);
-                }
-                _ => {}
             }
+            (KernelType::Program(ProgramType::Void), _) => {}
+            (KernelType::Bool, _) => {
+                visit(&KernelTerm::boolean_cast(
+                    MachineIntegerType::UInt8,
+                    self.clone(),
+                ));
+            }
+            (KernelType::Program(_), _) => visit(self),
+            _ => {}
         }
     }
 }

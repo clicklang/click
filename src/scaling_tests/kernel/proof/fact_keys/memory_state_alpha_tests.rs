@@ -291,7 +291,7 @@ fn alpha_machine_calls_share_repeated_arguments_and_keep_binder_ordinals() {
                 };
             }
             let mut bindings = fold_keys::bindings();
-            bindings.bitvector.insert(binder, 5);
+            bindings.names.program_values.insert(binder, 5);
             let float_exports = KernelTermExport::float_export_count();
             let exports = KernelTermExport::machine_export_count();
             let (key, work) = crate::instrumentation::measure_deterministic_work(|| {

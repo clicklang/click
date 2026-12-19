@@ -299,24 +299,17 @@ mod tests {
                 ],
             )
             .unwrap();
-            let native = fold
-                .integer_compatibility(&mut KernelTermExport::default())
-                .unwrap();
+            let native = fold.integer_compatibility().unwrap();
             let replacement = IntegerTerm::Variable(Variable(41));
             let renamings = BTreeMap::new();
             let mut old =
                 TermRewrite::for_integer_variables(Variable(40), &replacement, false, &renamings);
-            let expected = old.integer_shared(&native.clone().into());
+            let expected = old.integer(&native);
             assert_eq!(old.refusal(), None);
             let mut new =
                 TermRewrite::for_integer_variables(Variable(40), &replacement, false, &renamings);
             let actual = new.retained_fold(&fold).unwrap();
-            assert_eq!(
-                actual
-                    .integer_compatibility(&mut KernelTermExport::default())
-                    .unwrap(),
-                expected
-            );
+            assert_eq!(actual.integer_compatibility().unwrap(), expected);
             let from: SharedIntegerTerm = IntegerTerm::Variable(Variable(40)).into();
             let to: SharedIntegerTerm = replacement.clone().into();
             let mut refusing = TermRewrite::for_integer_exact(&from, &to);

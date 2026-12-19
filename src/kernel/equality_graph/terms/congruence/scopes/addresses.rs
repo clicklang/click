@@ -66,8 +66,8 @@ impl Scope {
         let (AddressBase::Symbolic(name) | AddressBase::FunctionSymbolic(name)) = base else {
             return None;
         };
-        let first = self.position(*name, BindingCarrier::Program)?;
-        let KernelType::Program(ty) = self.stack[first].1 else {
+        let first = self.bindings.position(*name, BindingCarrier::Program)?;
+        let KernelType::Program(ty) = self.bindings.stack[first].1 else {
             return None;
         };
         let callback = matches!(ty, ProgramType::FunctionPointer(_));
@@ -101,7 +101,7 @@ impl Scope {
         }
         let block;
         let base = if let Some(index) = local {
-            self.bound(graph, &self.stack[index].1, index)
+            self.bound(graph, &self.bindings.stack[index].1, index)
         } else {
             block = Address::new(address.atom().clone(), AddressOffset::constant(0));
             Part::FreeAddress(role, block.shared())
@@ -124,7 +124,7 @@ impl Scope {
     ) {
         let p = pointer.node();
         if let Some(name) = plain_pointer_name(pointer)
-            && let Some(first) = self.position(name, BindingCarrier::Program)
+            && let Some(first) = self.bindings.position(name, BindingCarrier::Program)
         {
             parts.push(self.bound(graph, &KernelType::Program(p.program_type), first));
             return;
@@ -179,41 +179,5 @@ impl TermClasses {
                 }
             }
         }
-    }
-}
-
-/// Recognize only a complete symbolic binding. A moved address, a
-/// different owner or a separately supplied count is not a bare name.
-pub(super) fn plain_pointer_name(value: &crate::kernel::SharedPointer) -> Option<Variable> {
-    use crate::kernel::KernelArrayObject as Array;
-    let p = value.node();
-    if p.qualifiers.is_some() || !matches!(p.address.offset().node(), Offset::Constant(0)) {
-        return None;
-    }
-    match p.address.atom() {
-        AddressBase::Symbolic(name)
-            if p.provenance == p.address
-                && matches!(&p.array, Array::Opaque(Some(owner)) if owner == &p.address) =>
-        {
-            match value.element_count_root() {
-                None if !p.program_type.is_slice_pointer() => Some(*name),
-                Some(count)
-                    if p.program_type.is_slice_pointer()
-                        && matches!(count.node(), K::Variable(v) if v.counted_slice()==Some(*name)) =>
-                {
-                    Some(*name)
-                }
-                _ => None,
-            }
-        }
-        AddressBase::FunctionSymbolic(name)
-            if p.provenance.is_null()
-                && matches!(p.array, Array::Allocation)
-                && matches!(p.program_type, ProgramType::FunctionPointer(_))
-                && value.element_count_root().is_none() =>
-        {
-            Some(*name)
-        }
-        _ => None,
     }
 }

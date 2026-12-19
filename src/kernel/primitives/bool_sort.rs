@@ -24,22 +24,8 @@
 
 #[cfg(test)]
 use super::Proposition;
-use super::{PureFunctionArgument, StoredConditionTerm};
-use crate::kernel::SharedPureApplication;
+use super::StoredConditionTerm;
 use crate::kernel::{KernelTerm, MachineOperandView};
-
-impl SharedPureApplication {
-    pub(in crate::kernel) fn map_arguments(
-        &self,
-        map: impl FnMut(&PureFunctionArgument) -> PureFunctionArgument,
-    ) -> Self {
-        Self::intern_declared(
-            self.name().to_owned(),
-            self.arguments().iter().map(map).collect(),
-            self.declared().clone(),
-        )
-    }
-}
 
 impl super::StoredConditionTerm {
     pub fn boolean_cell_read(point: super::ProgramPoint, address: super::Address) -> Self {

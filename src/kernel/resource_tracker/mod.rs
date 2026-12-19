@@ -60,7 +60,6 @@
 pub(in crate::kernel) mod cell_source;
 pub(in crate::kernel) mod step_effect;
 
-use crate::kernel::IntegerNode;
 use crate::kernel::MachineCastSpelling;
 use crate::kernel::memory_history::with_extended_dag_bridging;
 pub(crate) use crate::kernel::primitives::ProgramPoint;
@@ -1076,14 +1075,15 @@ fn collect_term_reads(term: &Term, reads: &mut Vec<ResourceRead>) {
             collect_shared_offset_reads(offset.root(), reads);
         }
         Term::Algebraic(term) => {
-            term.old_form().for_each_machine_operand(|root| {
+            let operand = |root: &crate::kernel::KernelTerm| {
                 collect_operand_reads(crate::kernel::MachineOperandView::Shared(root), reads)
-            });
+            };
+            match term.root() {
+                Some(root) => root.for_each_algebraic_operand_root(operand),
+                None => term.old_form().for_each_machine_operand(operand),
+            }
         }
-        Term::ProgramValue(value) => match value.value().written_machine() {
-            Some((_, operand)) => collect_operand_reads(operand, reads),
-            None => collect_value_reads(value.old_form(), reads),
-        },
+        Term::ProgramValue(value) => collect_retained_value_reads(value.retained(), reads),
         _ => {}
     }
 }
@@ -1312,6 +1312,34 @@ fn collect_operand_reads(
     }
 }
 
+/// Match the written program-value policy. Pointer words contribute their
+/// numeric read, ordinary pointers their address. A logical Bool stored as
+/// a byte cast is opaque here, unlike a proposition's condition.
+fn collect_retained_value_reads(
+    value: &crate::kernel::RetainedProgramValue,
+    reads: &mut Vec<ResourceRead>,
+) {
+    use crate::kernel::{KernelType, MachineOperandView};
+    if let Some((numeric, _)) = value.written_pointer_integer_parts() {
+        collect_retained_value_reads(numeric, reads);
+    } else if let Some(native) = value.stored_native_value() {
+        collect_value_reads(native, reads);
+    } else {
+        let root = value.root().expect("stored program producer");
+        if let Some(producer) = root.written_scalar_slot() {
+            collect_retained_value_reads(producer, reads);
+        } else if let Some(argument) = root.written_argument() {
+            collect_argument_reads(argument, reads);
+        } else if let Some(pointer) = root.pointer_payload() {
+            let address = &pointer.node().address;
+            collect_address_base_reads(address.atom(), reads);
+            collect_shared_offset_reads(address.offset(), reads);
+        } else if matches!(root.ty(), KernelType::Program(_)) {
+            collect_operand_reads(MachineOperandView::Shared(root), reads);
+        }
+    }
+}
+
 fn collect_value_reads(value: &ProgramValue, reads: &mut Vec<ResourceRead>) {
     match value {
         ProgramValue::Pointer(pointer) => collect_pointer_reads(pointer.address(), reads),
@@ -1338,46 +1366,105 @@ fn collect_shared_integer_reads(
     reads: &mut Vec<ResourceRead>,
     seen: &mut std::collections::BTreeSet<u64>,
 ) {
-    if !seen.insert(term.id()) {
-        return;
+    use crate::kernel::primitives::structure::{
+        BindingStack, Head, Operation, Slot, Step, Visits, WalkError, WalkResult,
+    };
+    use crate::kernel::{KernelTerm, KernelType, MachineOperandView};
+    struct Reads<'a> {
+        reads: &'a mut Vec<ResourceRead>,
+        seen: &'a mut std::collections::BTreeSet<u64>,
     }
-    crate::instrumentation::record_deterministic_work(1);
-    match term.node() {
-        IntegerNode::Machine(machine) => collect_operand_reads(machine.operand_view(), reads),
-        IntegerNode::Negate(inner) => collect_shared_integer_reads(&inner, reads, seen),
-        IntegerNode::Binary(_, left, right) => {
-            collect_shared_integer_reads(&left, reads, seen);
-            collect_shared_integer_reads(&right, reads, seen);
+    impl Operation for Reads<'_> {
+        type Value = ();
+        fn visits(&self) -> Visits {
+            Visits::Intrinsic
         }
-        IntegerNode::Application { .. } => term.root().with_call_dependencies(|arguments| {
-            for argument in arguments {
-                match argument {
-                    PureFunctionArgument::Integer(term) => {
-                        collect_shared_integer_reads(term, reads, seen)
+        fn checkpoint(&mut self, _: usize) -> WalkResult<()> {
+            if crate::instrumentation::checked_collection_exhausted() {
+                Err(WalkError::Work)
+            } else {
+                Ok(())
+            }
+        }
+        fn input(&mut self, parent: &KernelTerm, slot: Slot<'_>) -> WalkResult<Option<()>> {
+            // A fixed-arity operator is charged once per distinct root.
+            // Calls can have arbitrarily many repeated arguments, so also
+            // charge their slots, including hits in the local memo.
+            if matches!(parent.node().layer().head, Head::Call(_)) {
+                crate::instrumentation::record_deterministic_work(1);
+                self.checkpoint(0)?;
+            }
+            // Resource diagnostics select the seed and body of an Integer
+            // fold. Endpoints and matches keep their existing opaque policy.
+            Ok(
+                (slot.index < 2 && matches!(parent.node().layer().head, Head::Fold(_)))
+                    .then_some(()),
+            )
+        }
+        fn enter(&mut self, term: &KernelTerm, _: &BindingStack) -> WalkResult<Step<()>> {
+            crate::instrumentation::record_deterministic_work(1);
+            self.checkpoint(0)?;
+            let reads = &mut *self.reads;
+            let layer = term.node().layer();
+            if let Some(producer) = term.written_scalar_slot() {
+                collect_retained_value_reads(producer, reads);
+            } else if let Some(written) = term.written_argument() {
+                collect_argument_reads(written, reads);
+            } else if let Head::Array(point) = layer.head {
+                if let (Some(point), Some(value)) = (point, layer.children[0].pointer_payload()) {
+                    push_read(
+                        reads,
+                        OwnedResource::Block(value.node().address.atom().clone()),
+                        point.clone(),
+                    );
+                }
+            } else if let Some(pointer) = term.pointer_payload() {
+                let address = &pointer.node().address;
+                collect_address_base_reads(address.atom(), reads);
+                collect_shared_offset_reads(address.offset(), reads);
+            } else {
+                match term.ty() {
+                    KernelType::Integer => {
+                        if !self.seen.insert(term.id()) {
+                            return Ok(Step::Done(()));
+                        }
+                        match layer.head {
+                            Head::Observe(_) => {
+                                let machine = term
+                                    .exact_shared_integer_observation()
+                                    .ok_or(WalkError::Opaque)?;
+                                collect_operand_reads(machine.operand_view(), reads);
+                            }
+                            Head::Match(_) | Head::Atom | Head::Variable(_) => {}
+                            _ => return Ok(Step::Descend),
+                        }
                     }
-                    _ => collect_argument_reads(argument, reads),
+                    KernelType::Bool => {
+                        collect_condition_operand_reads(BooleanOperandView::Shared(term), reads)
+                    }
+                    KernelType::Algebraic(_) => term.for_each_algebraic_operand_root(|root| {
+                        collect_operand_reads(MachineOperandView::Shared(root), reads)
+                    }),
+                    KernelType::Program(ty) if ty.is_pointer() || ty.is_slice_pointer() => {
+                        return Ok(Step::Descend);
+                    }
+                    KernelType::Program(_) => {
+                        collect_operand_reads(MachineOperandView::Shared(term), reads)
+                    }
+                    _ => return Ok(Step::Descend),
                 }
             }
-        }),
-        IntegerNode::Fold(fold) => {
-            if let Ok(parts) = fold.integer_parts() {
-                collect_shared_integer_reads(&parts.initial, reads, seen);
-                collect_shared_integer_reads(&parts.body, reads, seen);
-            }
+            Ok(Step::Done(()))
         }
-        IntegerNode::If {
-            guard,
-            then_term,
-            else_term,
-        } => {
-            collect_condition_operand_reads(
-                crate::kernel::BooleanOperandView::Shared(guard),
-                reads,
-            );
-            collect_shared_integer_reads(&then_term, reads, seen);
-            collect_shared_integer_reads(&else_term, reads, seen);
+        fn finish(&mut self, _: &KernelTerm, _: &BindingStack, _: Vec<()>) -> WalkResult<()> {
+            Ok(())
         }
-        IntegerNode::Constant(_) | IntegerNode::Variable(_) | IntegerNode::Match(_) => {}
+    }
+    if let Err(err) = term.root().fold_scoped(&mut Reads { reads, seen }) {
+        assert!(
+            crate::instrumentation::checked_collection_exhausted(),
+            "unsupported read input: {err:?}"
+        );
     }
 }
 
@@ -1397,12 +1484,14 @@ fn collect_integer_node_reads(
             collect_shared_integer_reads(right, reads, seen);
         }
         IntegerTerm::PureFunctionApplication(application) => {
-            for argument in application.arguments() {
+            use crate::kernel::primitives::ApplicationArgumentView as Input;
+            for argument in application.argument_views() {
                 match argument {
-                    PureFunctionArgument::Integer(term) => {
+                    Input::Descriptor(PureFunctionArgument::Integer(term)) => {
                         collect_shared_integer_reads(term, reads, seen)
                     }
-                    _ => collect_argument_reads(argument, reads),
+                    Input::Descriptor(value) => collect_argument_reads(value, reads),
+                    Input::Scalar(value) => collect_retained_value_reads(value, reads),
                 }
             }
         }

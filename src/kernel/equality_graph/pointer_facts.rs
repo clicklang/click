@@ -35,7 +35,10 @@ impl EqualityGraph {
     /// Opaque call arguments may carry annotations from another interning
     /// context; they are not evidence here. Binders and states stay opaque.
     fn object_type_keys(proposition: &Proposition) -> BTreeSet<(Address, terms::PointerFactKey)> {
+        use crate::kernel::KernelTerm;
+        use crate::kernel::primitives::structure::Head;
         enum Work<'a> {
+            Root(&'a KernelTerm),
             Term(&'a Term),
             Model(&'a AlgebraicTerm),
             Value(&'a ProgramValue),
@@ -46,9 +49,9 @@ impl EqualityGraph {
             Proposition::Equal(a, b) => vec![Work::Term(a), Work::Term(b)],
             Proposition::Predicate { arguments, .. } => arguments.iter().map(Work::Term).collect(),
             Proposition::ConditionIs(field, true)
-                if let Some([a, b]) = field.operand_view().written_algebraic_equality() =>
+                if let Some([a, b]) = field.operand_view().algebraic_equality_operands() =>
             {
-                vec![Work::Model(a), Work::Model(b)]
+                vec![Work::Root(a), Work::Root(b)]
             }
             Proposition::ConditionIs(condition, true)
                 if let Some(pair) = condition.producer_view().written_pointer_values() =>
@@ -59,14 +62,44 @@ impl EqualityGraph {
             _ => return BTreeSet::new(),
         };
         let mut keys = BTreeSet::new();
+        let mut seen = std::collections::HashSet::new();
         while let Some(work) = pending.pop() {
             crate::instrumentation::record_deterministic_work(1);
             match work {
-                Work::Term(Term::ProgramValue(value)) => {
-                    pending.push(Work::Value(value.old_form()));
-                }
-                Work::Term(Term::Algebraic(model)) => {
-                    pending.push(Work::Model(model.old_form()));
+                Work::Term(Term::ProgramValue(value)) => pending.push(match value.root() {
+                    Some(root) => Work::Root(root),
+                    None => Work::Value(value.old_form()),
+                }),
+                Work::Term(Term::Algebraic(model)) => pending.push(match model.root() {
+                    Some(root) => Work::Root(root),
+                    None => Work::Model(model.old_form()),
+                }),
+                Work::Root(root) => {
+                    if !seen.insert(root.id()) {
+                        continue;
+                    }
+                    let layer = root.node().layer();
+                    if let Head::Constructor(_) = layer.head {
+                        pending.extend(layer.slots().map(|slot| Work::Root(slot.value)));
+                    } else if let Some(pointer) = root.pointer_payload() {
+                        // Only checked evidence on the complete value is
+                        // available here. A declared type alone proves nothing.
+                        let node = pointer.node();
+                        if let Some(evidence) = node
+                            .qualifiers
+                            .as_ref()
+                            .and_then(|q| q.object_type_evidence.as_ref())
+                            .filter(|e| e.checked)
+                            && let Ok(address) = node.address.written()
+                        {
+                            keys.insert((
+                                address.clone(),
+                                terms::PointerFactKey::ObjectType(evidence.class.clone()),
+                            ));
+                        }
+                    } else if let Some(value) = root.written_program_argument() {
+                        pending.push(Work::Value(value));
+                    }
                 }
                 Work::Model(AlgebraicTerm {
                     node: AlgebraicTermNode::Constructor { fields, .. },

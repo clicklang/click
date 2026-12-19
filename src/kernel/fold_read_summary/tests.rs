@@ -1104,7 +1104,7 @@ fn truncating_integer_terms_require_native_guards_before_fold_admission() {
         IntegerTerm::TruncatingRemainder(a, b),
     ] {
         assert!(matches!(
-            checker.integer_term(&term, Scope::Body),
+            checker.integer_term(&term.into(), Scope::Body),
             Err(FoldReadDecline::UnsupportedConstruct(_))
         ));
     }
