@@ -29,9 +29,7 @@ pub struct ProofSourceIndex {
     parsed: Arc<ParsedBlocks>,
     characters: Vec<usize>,
     lines: Vec<usize>,
-    positions: Vec<SourcePosition>,
     by_offset: HashMap<usize, usize>,
-    blocks: HashMap<usize, Vec<usize>>,
     tactics: HashMap<usize, IndexedTactic>,
     starts: Vec<Vec<usize>>,
     /// The resolved project whose entry module this indexes, when built from
@@ -94,38 +92,30 @@ impl ProofSourceIndex {
         }
         characters.push(source.len());
         let mut result = Self {
-            positions: Vec::with_capacity(tokens.len()),
             by_offset: HashMap::new(),
             starts: vec![Vec::new(); lines.len()],
             tokens,
             parsed: parsed.clone(),
             characters,
             lines,
-            blocks: HashMap::new(),
             tactics: HashMap::new(),
             file: None,
         };
         for index in 0..result.tokens.len() {
             let offset = result.tokens[index].span.start;
-            result.positions.push(result.position_at(offset));
             // Synthetic braces share the next written token's offset. A
             // diagnostic position names that written token, not the brace.
             if !result.tokens[index].span.is_empty() {
                 result.by_offset.entry(offset).or_insert(index);
             }
         }
-        for (open, block) in parsed.iter() {
-            let mut children = Vec::new();
-            for range in &block.tactics {
-                crate::instrumentation::record_deterministic_work(1);
-                let start = range.start;
-                let tactic = result.describe_tactic(&parsed, range);
-                let line = result.positions[start].line - 1;
-                result.starts[line].push(result.tokens[start].span.start);
-                result.tactics.insert(start, tactic);
-                children.push(start);
-            }
-            result.blocks.insert(open, children);
+        for range in parsed.tactics() {
+            crate::instrumentation::record_deterministic_work(1);
+            let start = range.start;
+            let tactic = result.describe_tactic(&parsed, range);
+            let line = result.tokens[start].start.line - 1;
+            result.starts[line].push(result.tokens[start].span.start);
+            result.tactics.insert(start, tactic);
         }
         for starts in &mut result.starts {
             starts.sort_unstable();
@@ -245,12 +235,15 @@ impl ProofSourceIndex {
         &self,
         click_source: &str,
     ) -> Result<std::collections::BTreeMap<String, String>, ClickError> {
-        let (file, _) = self.proof_tokens()?;
-        Ok(super::claim_owners_of(super::claim_source_regions(
-            click_source,
-            file,
-            super::ClaimLocationScope::Innermost,
-        )?))
+        let (file, tokens) = self.proof_tokens()?;
+        Ok(super::claim_owners_of(
+            super::claim_source_regions_with_tokens(
+                click_source,
+                file,
+                &tokens,
+                super::ClaimLocationScope::Innermost,
+            )?,
+        ))
     }
 
     /// Counts lines with written tokens in the selected claim's tactics,
@@ -265,7 +258,7 @@ impl ProofSourceIndex {
             if let Some(tactic) = self.tactics.get(&start) {
                 for index in start..=tactic.end {
                     if !self.tokens[index].span.is_empty() {
-                        lines.insert(self.positions[index].line);
+                        lines.insert(self.tokens[index].start.line);
                     }
                 }
             }
@@ -309,7 +302,7 @@ impl ProofSourceIndex {
         // reader can tell a step the verifier generated there from a written
         // tactic this index failed to find.
         let at = |current: usize, what: &str| {
-            let position = &self.positions[current];
+            let position = &self.tokens[current].start;
             ClickError::new(format!(
                 "the `{}` at line {}, column {} {what}",
                 self.tokens[current].text, position.line, position.column
@@ -348,10 +341,7 @@ impl ProofSourceIndex {
                     index,
                 )
             };
-            current = *self
-                .blocks
-                .get(&open)
-                .and_then(|children| children.get(child))
+            current = self.parsed.block(open)?.tactics.get(child).map(|range| range.start)
                 .ok_or_else(|| {
                     at(
                         current,
@@ -362,7 +352,7 @@ impl ProofSourceIndex {
                     )
                 })?;
         }
-        Ok(self.positions[current].clone())
+        Ok(self.tokens[current].start.clone())
     }
 
     /// The written tactic and its indentation, without another source scan.

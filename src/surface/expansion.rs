@@ -651,7 +651,7 @@ fn expand_loop_phase_claim(
     let source_tokens = proof_source_tokens(click_source, &file.source_spans().implicit_proofs)?;
     let tokens = ProofTokens::new(file, &source_tokens);
     let mut selected = None;
-    for tactic in written_loop_tactics(click_source, &tokens, file)? {
+    for tactic in written_loop_tactics(&tokens, file)? {
         let Some(function_block) = proof_function_blocks(file)
             .find(|block| block.signature().name() == tactic.function_name)
         else {
@@ -805,12 +805,11 @@ struct WrittenLoopTactic {
 
 /// Every `loop` tactic written in a function's proofs, in source order.
 fn written_loop_tactics(
-    click_source: &str,
     tokens: &ProofTokens<'_>,
     file: &ClickFile,
 ) -> Result<Vec<WrittenLoopTactic>, ClickError> {
     let mut written = Vec::new();
-    for entry in source_tactic_entries(click_source, file)? {
+    for entry in source_tactic_entries_with_tokens(file, tokens)? {
         let EntrySelection::Located(located) = entry.selection else {
             continue;
         };
@@ -1772,8 +1771,8 @@ impl<'a> ProofTokens<'a> {
     }
 
     /// The token ranges of the tactics in the block `open..=close`.
-    fn tactic_ranges(&self, open: usize, _close: usize) -> Result<Vec<Range<usize>>, ClickError> {
-        Ok(self.blocks.block(open)?.tactics.clone())
+    fn tactic_ranges(&self, open: usize, _close: usize) -> Result<&[Range<usize>], ClickError> {
+        Ok(&self.blocks.block(open)?.tactics)
     }
 
     fn child_blocks(&self, range: &Range<usize>) -> Vec<(usize, usize)> {
@@ -3555,7 +3554,16 @@ fn claim_source_regions(
 ) -> Result<Vec<ClaimRegion>, ClickError> {
     let source_tokens = proof_source_tokens(click_source, &file.source_spans().implicit_proofs)?;
     let tokens = ProofTokens::new(file, &source_tokens);
-    let declarations = DeclarationSources::new(&tokens);
+    claim_source_regions_with_tokens(click_source, file, &tokens, scope)
+}
+
+fn claim_source_regions_with_tokens(
+    click_source: &str,
+    file: &ClickFile,
+    tokens: &ProofTokens<'_>,
+    scope: ClaimLocationScope,
+) -> Result<Vec<ClaimRegion>, ClickError> {
+    let declarations = DeclarationSources::new(tokens);
     let mut regions = Vec::new();
     let clause_region = |clause: usize, edit: &ProofSourceEdit| {
         let start = tokens[clause].span.start;
@@ -3588,7 +3596,7 @@ fn claim_source_regions(
             let Ok((clause, proof)) = written_clause(&source, index) else {
                 continue;
             };
-            let span = clause_region(clause, &claim_proof_edit(&tokens, clause, proof));
+            let span = clause_region(clause, &claim_proof_edit(tokens, clause, proof));
             regions.push(ClaimRegion {
                 anchor: span.start,
                 span,
@@ -3608,7 +3616,7 @@ fn claim_source_regions(
         };
         let owner = function_name.to_string();
         let grouped_span = if function_block.grouped_proof().is_some() {
-            find_grouped_proof_span(&tokens, &function).ok()
+            find_grouped_proof_span(tokens, &function).ok()
         } else if expansion_covering_proof(function_block).is_some() {
             Some(tokens[function.body_close].span.clone())
         } else {
@@ -3666,7 +3674,7 @@ fn claim_source_regions(
             let Ok((clause, proof)) = written_clause(&function, source) else {
                 continue;
             };
-            let span = clause_region(clause, &claim_proof_edit(&tokens, clause, proof));
+            let span = clause_region(clause, &claim_proof_edit(tokens, clause, proof));
             regions.push(ClaimRegion {
                 anchor: span.start,
                 span,
@@ -3679,7 +3687,7 @@ fn claim_source_regions(
             let Ok((clause, proof)) = written_exceptional_clause(&function, index) else {
                 continue;
             };
-            let span = clause_region(clause, &claim_proof_edit(&tokens, clause + 1, proof));
+            let span = clause_region(clause, &claim_proof_edit(tokens, clause + 1, proof));
             regions.push(ClaimRegion {
                 anchor: span.start,
                 span,
@@ -3711,7 +3719,7 @@ fn claim_source_regions(
     }
     if scope == ClaimLocationScope::Innermost {
         let mut ordinals = std::collections::HashMap::<String, usize>::new();
-        for tactic in written_loop_tactics(click_source, &tokens, file)? {
+        for tactic in written_loop_tactics(tokens, file)? {
             let ordinal = ordinals.entry(tactic.function_name.clone()).or_default();
             let tactic_ordinal = *ordinal;
             *ordinal += 1;
@@ -3720,7 +3728,7 @@ fn claim_source_regions(
             else {
                 continue;
             };
-            for (phase, anchor, end) in loop_phase_anchors(&tokens, &tactic)? {
+            for (phase, anchor, end) in loop_phase_anchors(tokens, &tactic)? {
                 regions.push(ClaimRegion {
                     anchor,
                     span: anchor..end,
@@ -4429,7 +4437,7 @@ fn block_tactic_entries(
         match (tactic, arms) {
             (ProofTactic::Have(have), _) => have_body_tactic_entries(
                 tokens,
-                token_range,
+                token_range.clone(),
                 have,
                 site,
                 claim_label,
@@ -4556,7 +4564,7 @@ fn smart_container_alias_entries(
                     ..container.clone()
                 });
             }
-            smart_container_alias_entries(tokens, range, inner, container, entries);
+            smart_container_alias_entries(tokens, range.clone(), inner, container, entries);
         }
     }
 }
@@ -5083,7 +5091,7 @@ fn collect_tactic_block_spans<'t>(
         });
         match tactic {
             ProofTactic::Open(proof_open) => {
-                let (body_open, body_close) = tokens.body_block(&token_range, "with")?;
+                let (body_open, body_close) = tokens.body_block(token_range, "with")?;
                 collect_tactic_block_spans(
                     tokens,
                     body_open,
@@ -5094,7 +5102,7 @@ fn collect_tactic_block_spans<'t>(
             }
             ProofTactic::If(proof_if) => {
                 let [(then_open, then_close), (else_open, else_close)] =
-                    tokens.two_arms(&token_range, "if")?;
+                    tokens.two_arms(token_range, "if")?;
                 collect_tactic_block_spans(
                     tokens,
                     then_open,
@@ -5112,7 +5120,7 @@ fn collect_tactic_block_spans<'t>(
             }
             ProofTactic::SwitchBranch(branch) => {
                 let blocks: Vec<_> = tokens
-                    .child_blocks(&token_range)
+                    .child_blocks(token_range)
                     .into_iter()
                     .filter(|&(open, _)| tokens[open - 1].text == "=>")
                     .collect();
@@ -5127,7 +5135,7 @@ fn collect_tactic_block_spans<'t>(
             }
             ProofTactic::Branch(proof_branch) => {
                 let [(then_open, then_close), (else_open, else_close)] =
-                    tokens.labeled_arms(&token_range, ["true", "false"])?;
+                    tokens.labeled_arms(token_range, ["true", "false"])?;
                 collect_tactic_block_spans(
                     tokens,
                     then_open,
@@ -5144,7 +5152,7 @@ fn collect_tactic_block_spans<'t>(
                 )?;
             }
             ProofTactic::All(all) => {
-                let blocks = tokens.cases_arms(&token_range)?;
+                let blocks = tokens.cases_arms(token_range)?;
                 if blocks.len() != all.arms.len() {
                     return Err(ClickError::new(
                         "source `all` arms do not match the parsed proof",
@@ -5155,7 +5163,7 @@ fn collect_tactic_block_spans<'t>(
                 }
             }
             ProofTactic::Cases(proof_cases) => {
-                let blocks = tokens.cases_arms(&token_range)?;
+                let blocks = tokens.cases_arms(token_range)?;
                 if blocks.len() != proof_cases.arms().len() {
                     return Err(ClickError::new(
                         "source `cases` arms do not match the parsed proof",
@@ -5167,7 +5175,7 @@ fn collect_tactic_block_spans<'t>(
             }
             ProofTactic::CallOutcomes(outcomes) => {
                 let [(returned_open, returned_close), (threw_open, threw_close)] =
-                    tokens.labeled_arms(&token_range, ["returned", "threw"])?;
+                    tokens.labeled_arms(token_range, ["returned", "threw"])?;
                 collect_tactic_block_spans(
                     tokens,
                     returned_open,
@@ -5185,7 +5193,7 @@ fn collect_tactic_block_spans<'t>(
             }
             ProofTactic::Match(proof_match) => {
                 let arms = &proof_match.arms;
-                let arm_blocks = tokens.child_blocks(&token_range);
+                let arm_blocks = tokens.child_blocks(token_range);
                 if arm_blocks.len() != arms.len() {
                     return Err(ClickError::new(format!(
                         "source proof match has {} arm(s), but the parsed tactic has {}",
@@ -5204,7 +5212,7 @@ fn collect_tactic_block_spans<'t>(
                 ] {
                     if let Some(proof) = proof {
                         let (_, phase_clause) =
-                            tokens.loop_phase(&token_range, phase).ok_or_else(|| {
+                            tokens.loop_phase(token_range, phase).ok_or_else(|| {
                                 ClickError::new(format!(
                                     "parsed frontier-local loop has `{phase}` proof but source block does not"
                                 ))
@@ -5214,13 +5222,11 @@ fn collect_tactic_block_spans<'t>(
                 }
                 if let Some(body) = clause.otherwise_proof().and_then(SourceProof::tactics) {
                     let (_, phase) =
-                        tokens
-                            .loop_phase(&token_range, "otherwise")
-                            .ok_or_else(|| {
-                                ClickError::new(
-                                    "parsed loop has an otherwise block with no source span",
-                                )
-                            })?;
+                        tokens.loop_phase(token_range, "otherwise").ok_or_else(|| {
+                            ClickError::new(
+                                "parsed loop has an otherwise block with no source span",
+                            )
+                        })?;
                     collect_tactic_block_spans(tokens, phase.start, phase.last, body, spans)?;
                 }
             }
