@@ -215,7 +215,7 @@ fn embedded_field_identity_uses_only_its_explicit_path() {
         let (identity, work) = crate::instrumentation::measure_deterministic_work(|| {
             parser.contract_expression_struct_name(&expression)
         });
-        assert_eq!(identity.as_deref(), Some("Leaf"));
+        assert_eq!(identity, Some("Leaf"));
         fixed.push(work);
         let layout = parser.struct_layouts.get("Level1").unwrap();
         let (path, lookup) = crate::instrumentation::measure_deterministic_work(|| {
@@ -235,7 +235,7 @@ fn embedded_field_identity_uses_only_its_explicit_path() {
         let (identity, work) = crate::instrumentation::measure_deterministic_work(|| {
             parser.contract_expression_struct_name(&expression)
         });
-        assert_eq!(identity.as_deref(), Some("Leaf"));
+        assert_eq!(identity, Some("Leaf"));
         let layout = parser
             .struct_layouts
             .get(&format!("Level{}", depth - 1))
