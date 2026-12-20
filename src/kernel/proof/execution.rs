@@ -148,6 +148,9 @@ pub struct ExecutionEvidence {
     // Case alternatives closed at a fixed outcome. Their guards count for
     // coverage only. No individual guard authorizes the common suffix.
     joined_outcome_cases: PersistentSequence<Arc<[CheckedExecutionEvent]>>,
+    // Arm-local exchanges end at a logical join. Their termination
+    // dependencies travel with the path through enclosing execution splits.
+    joined_return_tactics: PersistentSequence<String>,
     events: PersistentSequence<CheckedExecutionEvent>,
     origin: Option<Arc<StatementOutcome>>,
     retained: Option<Arc<ExecutionState>>,
@@ -449,21 +452,9 @@ impl CheckedReturnProposition {
         base: &PureFactStore,
         context: Arc<CheckedReturnContext>,
     ) -> Result<Self, String> {
-        let FunctionOutcome::Return { value, state } = &context.published else {
-            return Err("return proof requires a published return".into());
-        };
         let outcome = proof.outcome().ok_or("return proof has no outcome")?;
-        // As for checked function propositions, resource representation may
-        // change during the proof. The program state and result may not.
-        if outcome.is_exceptional
-            || value != &outcome.result
-            || outcome.state.locals() != state.locals()
-            || outcome.state.aggregate_destination != state.aggregate_destination
-            || !crate::kernel::api::contract_certification::memories_definitionally_equal(
-                outcome.state.memory(),
-                state.memory(),
-                proof.root_assumptions().assumptions(),
-            )
+        if !outcome
+            .matches_program_state(&context.published, proof.root_assumptions().assumptions())
         {
             return Err("return proof has a different program state".into());
         }
@@ -483,7 +474,14 @@ struct PreparedTacticApplication {
     name: String,
     before_state: ExecutionState,
     after_state: ExecutionState,
-    return_path: Option<(usize, Vec<Proposition>)>,
+    return_path: Option<PreparedTacticReturn>,
+}
+
+#[derive(Clone)]
+struct PreparedTacticReturn {
+    path: usize,
+    published: bool,
+    semantic_facts: Vec<Proposition>,
 }
 
 /// A tactic application admitted to the execution trace after its obligations
@@ -6723,11 +6721,14 @@ fn retain_return_context(
         {
             *executed_under = retain_completed_path_fact(std::mem::take(executed_under), fact);
         }
-        let FunctionOutcome::Return {
+        let (FunctionOutcome::Return {
             state: published, ..
-        } = &context.published
+        }
+        | FunctionOutcome::Throw {
+            state: published, ..
+        }) = &context.published
         else {
-            return Err("return proof has no published return");
+            return Err("return proof has no published outcome");
         };
         for fact in published
             .resources()
@@ -6971,9 +6972,12 @@ fn trace_completion_from_entry<E: std::borrow::Borrow<CheckedExecutionEvent>>(
                 }
             }
             CheckedExecutionEvent::ReturnProposition(retained) => {
-                let Some((StatementOutcome::Return { state, .. }, executed_under)) = &mut completed
+                let Some((
+                    StatementOutcome::Return { state, .. } | StatementOutcome::Throw { state, .. },
+                    executed_under,
+                )) = &mut completed
                 else {
-                    return Err("return proof requires a returning path");
+                    return Err("return proof requires a completed path");
                 };
                 retain_return_context(
                     function,
@@ -7523,11 +7527,38 @@ impl ExecutionProofCore {
         Some(Arc::new(callees))
     }
 
+    /// The call just checked on an outcome cursor, before the join
+    /// drops its arm-local resource exchanges.
+    pub fn last_return_tactic(&self, path: usize) -> Option<&str> {
+        match self.return_resource_rewrites.get(&path)?.last()? {
+            CheckedExecutionEvent::TacticApplication(call) => Some(&call.name),
+            _ => None,
+        }
+    }
+
+    pub fn retain_joined_return_tactics(
+        &mut self,
+        path: usize,
+        names: std::collections::BTreeSet<String>,
+    ) {
+        if !names.is_empty() {
+            let trace = &mut self.execution_evidence[path];
+            for name in names {
+                trace.joined_return_tactics.push(name);
+            }
+        }
+    }
+
     fn retained_applied_tactics(&self) -> std::collections::BTreeSet<String> {
         let mut tactics = std::collections::BTreeSet::new();
         let mut visited = std::collections::HashSet::new();
+        let mut joined = std::collections::HashSet::new();
         for trace in &self.execution_evidence {
             collect_applied_tactics(trace.unvisited_suffix(&mut visited).0, &mut tactics);
+            for name in trace.joined_return_tactics.unvisited_suffix(&mut joined).0 {
+                crate::kernel::termination::charge_termination_work(1);
+                tactics.insert(name.clone());
+            }
         }
         tactics
     }
@@ -10431,7 +10462,25 @@ impl ExecutionProofCore {
             opened.accept_environment(environment)?;
         }
         if let Some((path, outcome)) = outcome {
-            if !self.ensure_outcome_rewrite_producer(path, outcome, before_facts) {
+            let selected = if outcome.publication.is_some() {
+                self.ensure_outcome_rewrite_producer(path, outcome, before_facts)
+            } else {
+                self.evidence_completed
+                    && self.execution_evidence.get(path).is_some()
+                    && self.return_producers.get(&path).is_none()
+                    && self
+                        .frontier
+                        .execution()
+                        .and_then(|execution| execution.paths().get(path))
+                        .is_some_and(|candidate| {
+                            outcome.selects(path, candidate)
+                                && outcome.matches_program_state(
+                                    candidate.outcome(),
+                                    before_facts.assumptions(),
+                                )
+                        })
+            };
+            if !selected {
                 return Err("a tactic application requires the selected checked outcome".into());
             }
         } else if self.evidence_completed {
@@ -10456,15 +10505,14 @@ impl ExecutionProofCore {
             name: name.to_string(),
             before_state,
             after_state: transition.state.clone(),
-            return_path: outcome.map(|(path, _)| {
-                (
-                    path,
-                    transition
-                        .facts
-                        .iter()
-                        .map(|fact| fact.proposition().clone())
-                        .collect(),
-                )
+            return_path: outcome.map(|(path, outcome)| PreparedTacticReturn {
+                path,
+                published: outcome.publication.is_some(),
+                semantic_facts: transition
+                    .facts
+                    .iter()
+                    .map(|fact| fact.proposition().clone())
+                    .collect(),
             }),
         };
         // Before any evidence, the core holds the caller-side state and the
@@ -10834,6 +10882,23 @@ impl ExecutionProofCore {
         self.prepared_return_fold.is_some()
     }
 
+    fn inherit_return_proofs(&mut self, proved: &Self, path: usize) {
+        if let Some(producer) = proved.return_producers.get(&path) {
+            self.return_producers.insert(path, producer.clone());
+        }
+        // Only the selected outcome's new proof evidence is transferred.
+        if let Some(trace) = proved.return_resource_rewrites.get(&path) {
+            self.return_resource_rewrites = self
+                .return_resource_rewrites
+                .with_inserted(path, trace.clone());
+        }
+        if let Some(pending) = proved.return_pending_propositions.get(&path) {
+            self.return_pending_propositions = self
+                .return_pending_propositions
+                .with_inserted(path, pending.clone());
+        }
+    }
+
     /// A definition-law fold changes the selected outcome presentation without
     /// an operational C-state exchange. Its premises are still proved at the
     /// original outcome; completing it retains those proofs on that path.
@@ -10870,20 +10935,7 @@ impl ExecutionProofCore {
                 .expect("completion consumes the selected prepared return fold"),
         );
         let path = prepared.path_index;
-        if let Some(producer) = proved.return_producers.get(&path) {
-            self.return_producers.insert(path, producer.clone());
-        }
-        // Only the selected outcome's new proof evidence is transferred.
-        if let Some(trace) = proved.return_resource_rewrites.get(&path) {
-            self.return_resource_rewrites = self
-                .return_resource_rewrites
-                .with_inserted(path, trace.clone());
-        }
-        if let Some(pending) = proved.return_pending_propositions.get(&path) {
-            self.return_pending_propositions = self
-                .return_pending_propositions
-                .with_inserted(path, pending.clone());
-        }
+        self.inherit_return_proofs(proved, path);
         let facts = prepared
             .semantic_facts
             .into_iter()
@@ -11933,7 +11985,11 @@ impl ExecutionProofCore {
             if !base.shares_tail_with(&source.execution_evidence[parent]) {
                 return Err("shared return belongs to a different execution path");
             }
-            checked.clone()
+            // The checked prefix precedes the logical split. Keep the
+            // dependencies recorded on its destination during the split.
+            let mut trace = checked.clone();
+            trace.joined_return_tactics = target.joined_return_tactics.clone();
+            trace
         } else {
             let cases = target
                 .suffix_since(base)

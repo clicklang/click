@@ -705,6 +705,41 @@ fn returned_proposition_trace(
 }
 
 #[test]
+fn pending_arm_keeps_the_exact_candidate_and_outcome_kind() {
+    let state = ExecutionState::new();
+    let candidate = crate::kernel::FunctionExecutionCandidate {
+        data: Arc::new(crate::kernel::FunctionExecutionCandidateData {
+            completion_delta: None,
+            outcome: Arc::new(FunctionOutcome::Throw {
+                value: int32_value(0).into(),
+                state: Box::new(state.clone()),
+            }),
+            facts: ExecutionFacts::new(),
+            effect_facts: ExecutionFacts::new(),
+            effects_public_first: true,
+            obligations: Arc::new(vec![]),
+            borrow_evidence: crate::kernel::borrows::empty_checked_borrow_evidence_sequence(),
+        }),
+    };
+    let outcome = super::super::OutcomeProofCore::continuing(2, &candidate).unwrap();
+    let facts = PureFactStore::default();
+    assert!(outcome.matches_program_state(candidate.outcome(), facts.assumptions()));
+    assert!(!outcome.matches_program_state(
+        &FunctionOutcome::Return {
+            value: int32_value(0).into(),
+            state: Box::new(state)
+        },
+        facts.assumptions()
+    ));
+    assert!(outcome.selects(2, &candidate.clone()));
+    assert!(!outcome.selects(1, &candidate));
+    let other = crate::kernel::FunctionExecutionCandidate {
+        data: Arc::new((*candidate.data).clone()),
+    };
+    assert!(!outcome.selects(2, &other));
+}
+
+#[test]
 fn return_proof_publication_shares_candidate_fact_and_effect_objects() {
     for size in [4, 64, 1024] {
         let facts: ExecutionFacts = (0..size)
