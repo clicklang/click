@@ -801,7 +801,7 @@ impl<'a> Proof<'a> {
         let result = match obligation {
             Obligation::FunctionOutcome(goal) => {
                 execution.core.state = goal.data.core.state.clone();
-                Some(FixedStateResult::Retained(&goal.data.core.result))
+                normal_outcome_result(goal)
             }
             Obligation::Frontier(_) if self.is_at_function_exit() => {
                 let written = Arc::from(written);

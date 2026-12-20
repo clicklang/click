@@ -68,10 +68,11 @@ fail for missing read permission
 (`mdtests/rb_augment_callbacks_helper_rejects_changed_cell.md` and
 `mdtests/rb_augment_callbacks_helper_consumes_suite.md`).
 
-Inside a `with(resource)` scope, a named resource fold at function exit uses
-the returned path's state before the scope closes, just as a fold at function
-exit outside the scope does. A proposed field value must still match
-that returned state (`mdtests/resource_instance_fold_after_return_in_open.md`).
+At function exit, `fold`, `unfold` and `with` use the resources still held
+on the selected return or throw. A proposed field value must match the
+state there. This also holds when execution reached that outcome inside
+the scope. See `mdtests/resource_instance_fold_after_return_in_open.md`
+and `mdtests/fold_at_either_outcome.md`.
 
 ## Smart and simple tactics
 

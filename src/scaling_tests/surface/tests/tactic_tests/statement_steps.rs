@@ -1198,3 +1198,39 @@ int32 caller(int32 a, int32 spare) {
         );
     }
 }
+
+/// Repeated wrapper exchanges should retain the current body without
+/// reconstructing earlier folds or the surrounding call history.
+#[test]
+fn repeated_outcome_folds_keep_the_checked_cell() {
+    use crate::surface::{
+        ContractProofClaim, expand_c_claim_source, verify_c_sources, without_implicit_solve,
+    };
+    let (source, files) =
+        crate::surface::tests::expansion_tests::mdtest_sources("mdtests/fold_at_either_outcome.md");
+    let files = crate::source::source_refs(&files);
+    let operations = "fold(wrapper(p)); with(wrapper(p)) { check_cell(p); } unfold(wrapper(p));\n";
+    let mut previous = None;
+    for count in [2, 4, 8] {
+        let repeated = source.replace(
+            "let c = fold(",
+            &format!("{}let c = fold(", operations.repeat(count)),
+        );
+        let expanded =
+            expand_c_claim_source(&repeated, &files, "sample", ContractProofClaim::Grouped)
+                .unwrap_or_else(|error| panic!("{}", error.report()));
+        assert_eq!(
+            expanded.matches("with(wrapper(p))").count(),
+            count + 1,
+            "{expanded}"
+        );
+        let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+            without_implicit_solve(|| verify_c_sources(&expanded, &files))
+        });
+        result.unwrap_or_else(|error| panic!("{}", error.report()));
+        if let Some(before) = previous {
+            assert!(work <= 3 * before, "{count} exchanges: {before} -> {work}");
+        }
+        previous = Some(work);
+    }
+}

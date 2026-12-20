@@ -3482,16 +3482,26 @@ fn fold_composite_resources_on_outcome_with_facts(
         let composite_body = definition
             .composite_body()
             .expect("composite_resource_law_definition should require a composite body");
-        let (guard_result, guard_state) = match &outcome {
-            FunctionOutcome::Return { value, state } => (value.clone(), state.clone()),
+        let (value, current, outcome_binding, result) = match &mut outcome {
+            FunctionOutcome::Return { value, state } => (
+                &*value,
+                state,
+                crate::kernel::CONTRACT_RESULT,
+                Some(FixedStateResult::Retained(value)),
+            ),
+            FunctionOutcome::Throw { value, state } => {
+                (&*value, state, crate::kernel::CONTRACT_EXCEPTION, None)
+            }
             _ => {
                 return Err(ClickError::new(format!(
-                    "`{claim_label}` path {path_index}: `fold({})` requires a return outcome, got {}",
+                    "`{claim_label}` path {path_index}: `fold({})` requires a completed outcome, got {}\n  execution pure facts: {}",
                     describe_resource_clause(resource),
-                    describe_function_outcome(&outcome, parameter_binding)
+                    describe_function_outcome(&outcome, parameter_binding),
+                    describe_execution_pure_facts(execution_pure_facts)
                 )));
             }
         };
+        let state = &*current;
         // A body contains executable indexed addresses. Capture an explicit
         // entry argument before substituting it there: an Old spec expression
         // cannot be embedded in a C address, and rereading it in the fold's
@@ -3508,7 +3518,7 @@ fn fold_composite_resources_on_outcome_with_facts(
             let array_refs = array_refs_for_parameters(
                 parameter_binding.parameters,
                 &values,
-                &guard_state.program_point(),
+                &state.program_point(),
             );
             let retained_states = RecordedStates::new();
             for argument in arguments {
@@ -3519,12 +3529,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                         ContractEnvironment::new(&values, &array_refs)
                             .with_parameters(parameter_binding),
                         Default::default(),
-                        FixedStateFrame::from_result(
-                            pre_state,
-                            &guard_state,
-                            Some(FixedStateResult::Retained(&guard_result)),
-                            &retained_states,
-                        ),
+                        FixedStateFrame::from_result(pre_state, state, result, &retained_states),
                         spec_definitions,
                         &BTreeSet::new(),
                     )
@@ -3541,8 +3546,8 @@ fn fold_composite_resources_on_outcome_with_facts(
             definition,
             resource,
             parameter_binding,
-            &guard_state,
-            Some(FixedStateResult::Retained(&guard_result)),
+            state,
+            result,
             pure_facts.assumptions(),
             resource_environment,
             spec_definitions,
@@ -3551,8 +3556,8 @@ fn fold_composite_resources_on_outcome_with_facts(
         let guard_target = lower_resource_clause_at_state_with_assumptions(
             resource,
             parameter_binding,
-            &guard_state,
-            Some(FixedStateResult::Retained(&guard_result)),
+            state,
+            result,
             pure_facts.assumptions(),
             Some(spec_definitions),
         )?;
@@ -3563,7 +3568,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                 resource_environment,
                 spec_definitions,
             )?,
-            &guard_state,
+            state,
             pure_facts.assumptions(),
         )
         .map_err(|message| {
@@ -3584,14 +3589,11 @@ fn fold_composite_resources_on_outcome_with_facts(
                 matches!(contained, ResourceClause::Declared { name, .. } if name == "authority")
             });
         if closure == ResourceBodyClosure::Initialize {
-            let FunctionOutcome::Return { value, state } = &mut outcome else {
-                unreachable!("the return outcome was checked above");
-            };
             let population = lower_resource_clause_at_state_with_assumptions(
                 resource,
                 parameter_binding,
                 state,
-                Some(FixedStateResult::Retained(value)),
+                result,
                 pure_facts.assumptions(),
                 Some(spec_definitions),
             )?;
@@ -3677,14 +3679,11 @@ fn fold_composite_resources_on_outcome_with_facts(
                 // An ordinary wrapper transfers its existing children.
             }
         } else {
-            let FunctionOutcome::Return { value, state } = &outcome else {
-                unreachable!("the return outcome was checked above");
-            };
             let population = lower_resource_clause_at_state_with_assumptions(
                 resource,
                 parameter_binding,
                 state,
-                Some(FixedStateResult::Retained(value)),
+                result,
                 pure_facts.assumptions(),
                 Some(spec_definitions),
             )?;
@@ -3787,7 +3786,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                     resource_environment,
                     spec_definitions,
                 )?,
-                &guard_state,
+                state,
                 pure_facts.assumptions(),
             )
             .map_err(|message| {
@@ -3799,7 +3798,7 @@ fn fold_composite_resources_on_outcome_with_facts(
         };
         for lowered in guard_children {
             if lowered.is_view()
-                && guard_state.fold_view_dependency(&lowered, &body_assumptions)
+                && state.fold_view_dependency(&lowered, &body_assumptions)
                     .map_err(|message| {
                         ClickError::new(format!(
                             "`{claim_label}` path {path_index}: `fold` cannot determine which borrow backs this body view: {message}"
@@ -3826,15 +3825,12 @@ fn fold_composite_resources_on_outcome_with_facts(
         let required_facts = if body_facts.is_empty() {
             Vec::new()
         } else {
-            let FunctionOutcome::Return { value, state } = &outcome else {
-                unreachable!("the return outcome was checked above")
-            };
             let state = authority_closing_fact_state.as_ref().unwrap_or(state);
             let target = lower_resource_clause_at_state_with_assumptions(
                 resource,
                 parameter_binding,
                 state,
-                Some(FixedStateResult::Retained(value)),
+                result,
                 pure_facts.assumptions(),
                 Some(spec_definitions),
             )?;
@@ -3863,10 +3859,7 @@ fn fold_composite_resources_on_outcome_with_facts(
             })?;
             if let Some(binding) = dynamic_body_fact_dependency(
                 &required,
-                authority_closing_fact_state.as_ref().unwrap_or(match &outcome {
-                    FunctionOutcome::Return { state, .. } => state,
-                    _ => pre_state,
-                }),
+                authority_closing_fact_state.as_ref().unwrap_or(state),
                 &body_assumptions,
                 &temporary_view_index,
             )
@@ -3934,19 +3927,15 @@ fn fold_composite_resources_on_outcome_with_facts(
                     )?);
                     // A witness bound to a semantic value is written as the proof
                     // would name that value here.
-                    // At a return, the returned value is `result`, as a
-                    // proof after the function exit names it.
-                    let returned_state;
-                    let spelling_state = match (&authority_closing_fact_state, &outcome) {
-                        (Some(state), _) => state,
-                        (None, FunctionOutcome::Return { state, value }) => {
-                            returned_state = state.as_ref().clone().with_retained_local(
-                                crate::kernel::CONTRACT_RESULT,
-                                value.clone().into_value(),
-                            );
-                            &returned_state
-                        }
-                        (None, _) => pre_state,
+                    let outcome_state;
+                    let spelling_state = if let Some(state) = &authority_closing_fact_state {
+                        state
+                    } else {
+                        outcome_state = state.as_ref().clone().with_retained_local(
+                            outcome_binding.clone(),
+                            value.clone().into_value(),
+                        );
+                        &outcome_state
                     };
                     for expression in spelling_substitutions.values_mut() {
                         if let SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) =
@@ -3999,10 +3988,7 @@ fn fold_composite_resources_on_outcome_with_facts(
             }
             if open {
                 let available_pure_facts = pure_facts.materialize();
-                let resources = match &outcome {
-                    FunctionOutcome::Return { state, .. } => state.resources().facts(),
-                    _ => pre_state.resources().facts(),
-                };
+                let resources = state.resources().facts();
                 let required_text =
                     crate::surface::diagnostics::pure_fact_shape(&required, parameter_binding);
                 let identically_printed = available_pure_facts
@@ -4064,15 +4050,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                 continue;
             }
         }
-        let FunctionOutcome::Return { value, state } = outcome else {
-            return Err(ClickError::new(format!(
-                "`{claim_label}` path {path_index}: `fold({})` requires a return outcome, got {}\n  execution pure facts: {}",
-                describe_resource_clause(resource),
-                describe_function_outcome(&outcome, parameter_binding),
-                describe_execution_pure_facts(execution_pure_facts)
-            )));
-        };
-        let mut post_state = state;
+        let mut post_state = state.clone();
         // Range forms in held resource facts embed loads at their
         // creation state; carrying them to the fold state needs the
         // execution's store effect facts alongside the pure facts.
@@ -4100,7 +4078,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                 resource,
                 parameter_binding,
                 &post_state,
-                Some(FixedStateResult::Retained(&value)),
+                result,
                 pure_facts.assumptions(),
                 Some(spec_definitions),
             )?;
@@ -4308,7 +4286,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                 resource,
                 parameter_binding,
                 &post_state,
-                Some(FixedStateResult::Retained(&value)),
+                result,
                 pure_facts.assumptions(),
                 Some(spec_definitions),
             )?;
@@ -4438,7 +4416,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                 resource,
                 parameter_binding,
                 &post_state,
-                Some(FixedStateResult::Retained(&value)),
+                result,
                 pure_facts.assumptions(),
                 Some(spec_definitions),
             )?;
@@ -4490,7 +4468,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                 resource,
                 parameter_binding,
                 &post_state,
-                Some(FixedStateResult::Retained(&value)),
+                result,
                 pure_facts.assumptions(),
                 Some(spec_definitions),
             )?;
@@ -4520,14 +4498,11 @@ fn fold_composite_resources_on_outcome_with_facts(
             resource,
             parameter_binding,
             &post_state,
-            Some(FixedStateResult::Retained(&value)),
+            result,
             pure_facts.assumptions(),
             Some(spec_definitions),
         )?);
-        outcome = FunctionOutcome::Return {
-            value,
-            state: post_state,
-        };
+        *current = post_state;
     }
 
     Ok((outcome, selections, borrow_holds))
@@ -4633,7 +4608,8 @@ pub(super) fn fold_composite_resource_on_outcome_for_proof(
     // Unrelated resources and their observation laws are unchanged; do not
     // scan/reproject the whole outcome for each closed scope.
     if matches!(closure, ResourceBodyClosure::CloseOpen { .. })
-        && let FunctionOutcome::Return { state, .. } = &outcome
+        && let FunctionOutcome::Return { state, .. } | FunctionOutcome::Throw { state, .. } =
+            &outcome
     {
         let requested = &selected;
         let viewed = ResourceFact::View(requested.resource().clone());

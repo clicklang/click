@@ -1,4 +1,4 @@
-//! Incremental successors of an already checked C return.
+//! Incremental successors of a checked return or throw.
 
 use super::*;
 
@@ -129,16 +129,37 @@ impl ReturnRewriteProducer {
         Ok(())
     }
 
+    /// Apply a checked exchange to the retained frame and, when it also
+    /// has a public presentation, to that same outcome's visible state.
+    /// Keep the value and outcome kind fixed throughout the proof.
+    fn advance_exchange(
+        &mut self,
+        retained: &ExecutionState,
+        presented: Option<&ExecutionState>,
+    ) -> Result<(), String> {
+        match (&mut self.completion, &mut self.visible) {
+            (
+                StatementOutcome::Return { state, .. } | StatementOutcome::Normal(state),
+                FunctionOutcome::Return { state: visible, .. },
+            )
+            | (
+                StatementOutcome::Throw { state, .. },
+                FunctionOutcome::Throw { state: visible, .. },
+            ) => {
+                **state = retained.clone();
+                if let Some(presented) = presented {
+                    **visible = presented.clone();
+                }
+                Ok(())
+            }
+            _ => Err("resource exchange requires matching completed and visible outcomes".into()),
+        }
+    }
+
     /// The exchange has already constructed these outputs under the retained
     /// input context. Do not select or prove its resource body a second time.
     fn accept_rewrite(&mut self, rewrite: &CheckedResourceRewrite) -> Result<(), String> {
         self.accept_facts(&rewrite.before_facts)?;
-        match &mut self.completion {
-            StatementOutcome::Return { state, .. } | StatementOutcome::Normal(state) => {
-                **state = rewrite.after_state.clone();
-            }
-            _ => return Err("return exchange requires a returning path".into()),
-        }
         let visible = rewrite
             .return_observation
             .as_ref()
@@ -149,11 +170,7 @@ impl ReturnRewriteProducer {
                     .as_ref()
                     .map(|presentation| &presentation.rewrite.after_state)
             });
-        if let (Some(state), FunctionOutcome::Return { state: current, .. }) =
-            (visible, &mut self.visible)
-        {
-            **current = state.clone();
-        }
+        self.advance_exchange(&rewrite.after_state, visible)?;
         for fact in rewrite
             .after_facts
             .introduced_since(&rewrite.before_facts)
@@ -248,18 +265,6 @@ impl ExecutionProofCore {
         outcome: &super::super::OutcomeProofCore,
         facts: &PureFactStore,
     ) {
-        if outcome.is_exceptional {
-            return;
-        }
-        self.open_outcome_rewrite_producer(index, outcome, facts);
-    }
-
-    fn open_outcome_rewrite_producer(
-        &mut self,
-        index: usize,
-        outcome: &super::super::OutcomeProofCore,
-        facts: &PureFactStore,
-    ) {
         let Some(publication) = &outcome.publication else {
             return;
         };
@@ -288,21 +293,6 @@ impl ExecutionProofCore {
         self.return_producers
             .get(&index)
             .is_some_and(|producer| producer.outcome.same_as(outcome))
-    }
-
-    pub(super) fn ensure_outcome_rewrite_producer(
-        &mut self,
-        index: usize,
-        outcome: &super::super::OutcomeProofCore,
-        facts: &PureFactStore,
-    ) -> bool {
-        if !self.evidence_completed {
-            return false;
-        }
-        if outcome.is_exceptional && self.return_producers.get(&index).is_none() {
-            self.open_outcome_rewrite_producer(index, outcome, facts);
-        }
-        self.has_return_producer(index, &outcome.identity)
     }
 
     pub fn retain_return_tactic_dependencies(
@@ -364,18 +354,7 @@ impl ExecutionProofCore {
                 .ok_or("return tactic lost its outcome")?
                 .clone();
             producer.accept_facts(proved_facts)?;
-            let (StatementOutcome::Return { state, .. } | StatementOutcome::Throw { state, .. }) =
-                &mut producer.completion
-            else {
-                return Err("an outcome tactic application requires a completed statement".into());
-            };
-            **state = retained.clone();
-            let (FunctionOutcome::Return { state, .. } | FunctionOutcome::Throw { state, .. }) =
-                &mut producer.visible
-            else {
-                return Err("an outcome tactic application requires a visible outcome".into());
-            };
-            **state = prepared.after_state.clone();
+            producer.advance_exchange(&retained, Some(&prepared.after_state))?;
             for fact in &semantic_facts {
                 producer.retain_fact(fact.clone());
             }
@@ -422,7 +401,7 @@ impl ExecutionProofCore {
         facts: &PureFactStore,
     ) -> Result<(), String> {
         let Some(producer) = self.return_producers.get(&index) else {
-            // Exceptional and refinement outcomes have no normal-return producer.
+            // A pending arm has no published outcome yet.
             return Ok(());
         };
         if !producer.outcome.same_as(&outcome.identity) {
@@ -487,7 +466,7 @@ impl ExecutionProofCore {
         facts: &PureFactStore,
         view: &ResourceFact,
     ) -> Result<ExecutionState, String> {
-        if !self.ensure_outcome_rewrite_producer(index, outcome, facts) {
+        if !self.evidence_completed || !self.has_return_producer(index, &outcome.identity) {
             return Err("release_view requires a checked function outcome".into());
         }
         let after = outcome
@@ -554,19 +533,7 @@ impl ExecutionProofCore {
             .clone();
         let before = trace.retained_state()?;
         let retained = retain_resource_delta(before, &outcome.state, after)?;
-        let state = match &mut producer.completion {
-            StatementOutcome::Return { state, .. }
-            | StatementOutcome::Throw { state, .. }
-            | StatementOutcome::Normal(state) => state,
-            _ => return Err("resource exchange requires a completed path".into()),
-        };
-        **state = retained.clone();
-        let (FunctionOutcome::Return { state, .. } | FunctionOutcome::Throw { state, .. }) =
-            &mut producer.visible
-        else {
-            return Err("resource exchange requires a visible outcome".into());
-        };
-        **state = after.clone();
+        producer.advance_exchange(&retained, Some(after))?;
         trace.retained = Some(Arc::new(retained));
         trace.presented = Some(Arc::new(after.clone()));
         self.return_resource_rewrites.insert(index, trace);

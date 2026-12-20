@@ -11,7 +11,7 @@ impl<'a> Proof<'a> {
     ) -> Result<(Self, Option<ProofCertificate>), ClickError> {
         self.driver()
             .close_scope_with_body_fact_proof(resource, restoration, false, &|proof| {
-                proof.close_outcome_resource_scope(resource, restoration, false, true)
+                proof.close_outcome_resource_scope(resource, restoration, false)
             })
     }
 }
