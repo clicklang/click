@@ -355,8 +355,8 @@ the one execution transition that fails.
 | `step()` | simple | Core | Execute one checked statement transition. | [Reference](#single-statements) |
 | `let { result: name } = step()` | simple | Specialized | Bind a checked assignment, call, or scalar step result. | [Reference](#binding-a-statement-result) |
 | `step_until(statement(i).entry)` | smart | Specialized | Execute up to a selected source point, or to `function.exit`, without splitting. | [Reference](#execution-to-a-point) |
-| `branch [ensuring { ... }] { true => { ... } false => { ... } }` | control | Core | Prove and join the arms of source control flow. | [Reference](#source-branches) |
-| `finish()` | control | Core | Prove the nearest enclosing goal in one arm and leave the join. | [Reference](#source-branches) |
+| `branch [ensuring { ... }] { true => { ... } false => { ... } }` | control | Core | Prove and join the arms of source control flow. | [Reference](#source-branches), [Switch](#source-switch-branches) |
+| `finish()` | control | Core | Prove the nearest enclosing goal in one arm and leave the join. | [Reference](#finishing-an-arm) |
 | `loop [name] { ... }` | control | Core | Prove a loop from its invariants and ranking obligations. | [Reference](#loop-transitions) |
 | `step(Contract)` | simple | Specialized | Select a named contract for a call. | [Reference](#calls-through-named-contracts) |
 | `step(callee, { binder: instance })` | simple | Specialized | Map a call's instance binders and value parameters, and name what it produces. | [Reference](#calls-with-binder-maps) |
@@ -810,6 +810,25 @@ through local pointers keep their declared element types.
 
 **Checked examples:** [`frontier_branch.md`](https://github.com/clicklang/click/blob/master/mdtests/frontier_branch.md), [`branch_interface_mixes_current_and_past_reads.md`](https://github.com/clicklang/click/blob/master/mdtests/branch_interface_mixes_current_and_past_reads.md), [`branch_interface_keeps_model_pointer_names.md`](https://github.com/clicklang/click/blob/master/mdtests/branch_interface_keeps_model_pointer_names.md), [`branch_interface_loaded_wide_pointer.md`](https://github.com/clicklang/click/blob/master/mdtests/branch_interface_loaded_wide_pointer.md)
 
+### Finishing an arm
+
+**Form:** `finish()`
+
+Use `finish();` inside a split when this path can prove the enclosing
+goal on its own. The tactics after `finish()` in the arm prove that goal.
+The path leaves the join, so it owes no `ensuring` assertions for the
+split it leaves. Facts established only on that path stay local.
+
+In a function proof the remaining steps can run to return and prove the
+postconditions. In `maintain` they can finish an iteration. In a theorem or
+`have` they prove the enclosing proposition. A `with` scope restores its
+resource on exit and introduces no goal.
+
+Write `finish();` once in the arm. To continue at the join, omit it and
+establish the join assertions instead. For examples see
+[a private C path](https://github.com/clicklang/click/blob/master/mdtests/branch_arm_finish.md)
+and [a finishing path in maintenance](https://github.com/clicklang/click/blob/master/mdtests/finish_nested_maintenance.md).
+
 ### Source switch branches
 
 **Form** `branch [ensuring { ... }] { 0 => { ... } 1 => { ... } default => { ... } }`
@@ -1258,7 +1277,8 @@ goal. Closers recognize equivalent order spellings such as `0 <= e` and
 | --- | --- | --- | --- | --- |
 | `all { P => { ... } Q => { ... } }` | control | Expansion output | Prove each conjunct. | [Reference](#conjunctions) |
 | `outcomes { returned => { ... } threw => { ... } }` | control | Specialized | Prove each returned or exceptional outcome. | [Reference](#execution-outcomes) |
-| `deduce(P, ...)` | smart | Specialized | Close one goal from written premises only. | [Reference](#simplification-with-selected-premises) |
+| `deduce(P, ...)` | smart | Specialized | Close one goal from written premises only. | [Reference](#simplification-with-selected-premises), [Arithmetic](#arithmetic-with-selected-premises) |
+| `deduce()` | smart | Specialized | Close a goal without citing facts. | [Reference](#arithmetic-search) |
 | `check_termination_local("f")` | simple | Expansion output | Establish the generated local descent classification. | [Reference](#termination-checks) |
 | `check_termination_component("f", mode)` | simple | Expansion output | Classify a generated recursive component using established premises. | [Reference](#termination-checks) |
 | `check_termination_callbacks()` | simple | Expansion output | Classify callback safety using established strict return premises. | [Reference](#termination-checks) |
@@ -1272,7 +1292,7 @@ goal. Closers recognize equivalent order spellings such as `0 <= e` and
 | `apply(theorem(args))` | simple | Core | Apply a theorem and prove any open prerequisites. | [Reference](#theorem-application) |
 | `reveal(f(args))` | simple | Core | Add one defining equality. | [Reference](#revealing-definitions) |
 | `match value [ensuring { ... }] { Type::Variant(fields) => { ... } ... }` | control | Core | Prove each constructor case of an algebraic value. | [Reference](#constructor-matches) |
-| `let ih = induct(value)` | simple | Core | Introduce scalar or structural induction. | [Reference](#proposition-reasoning) |
+| `let ih = induct(value)` | simple | Core | Introduce scalar or structural induction. | [Scalar](#scalar-induction), [Algebraic](#algebraic-induction) |
 | `apply(ih(m))` | simple | Core | Apply an induction hypothesis, looking up its premises. | [Reference](#induction-hypothesis-application) |
 | `have P by { ... }` | control | Core | Prove and retain a named or unnamed fact. | [Reference](#intermediate-facts) |
 | `if P [ensuring { ... } then] { ... } else { ... }` | control | Core | Split a proof on a chosen proposition. | [Reference](#proposition-branches) |
@@ -3523,7 +3543,7 @@ mathematical product.
 | `reveal(P(args))` | simple | Core | Add one defining equivalence. | [Reference](#revealing-definitions) |
 | `unfold(resource(args))` | simple | Core | Open an owned resource instance. | [Reference](#unfolding-resources) |
 | `fold(resource)` | simple | Core | Assemble a composite or restore an opened member. | [Reference](#folding-resources) |
-| `create(resource)` | simple | Core | Establish authority, create a member, or construct an abstract token. | [Reference](#creating-and-destroying-resources) |
+| `create(resource)` | simple | Core | Establish authority, create a member, or construct an abstract token. | [Reference](#creating-and-destroying-resources), [Tokens](#creating-abstract-tokens) |
 | `destroy(resource)` | simple | Core | Consume a member or retire empty authority. | [Reference](#creating-and-destroying-resources) |
 | `release_view(range)` | simple | Specialized | Give up one directly held produced view. | [Reference](#releasing-a-view) |
 | `fold(...) by { ... }` | control | Expansion output | Supply a proof for one fold obligation. | [Reference](#folding-with-one-obligation) |
@@ -3620,7 +3640,8 @@ profiling charges the produced body.
 
 `release_view(*p);` gives up a directly held memory view produced by a
 call. Write the whole range held by the view. If this ends the borrow,
-write access the caller lent becomes available again. The tactic runs at
+write access the caller lent becomes available again. A contract input view
+cannot be released this way. Keep it for the caller. The tactic runs at
 the current C frontier or on a returned or thrown path that still holds the
 view. After return, `result` can name the pointer. See
 [Releasing a view after return](https://github.com/clicklang/click/blob/master/mdtests/release_view_after_return.md),

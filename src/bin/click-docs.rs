@@ -1,6 +1,6 @@
 //! `click docs`: the documentation compiled into this binary.
 
-const USAGE: &str = "usage: click docs [<NAME>]\n\nPrints the documentation for a tactic, such as `normalize`, or a topic, such as `tracing`; with no name, lists every name.";
+const USAGE: &str = "usage: click docs [<NAME>]\n\nPrints the documentation for a tactic, such as `close`, or a topic, such as `tracing`; with no name, lists every name.";
 
 pub(crate) fn entry_with(arguments: impl IntoIterator<Item = String>) -> Result<(), String> {
     let arguments = arguments.into_iter().collect::<Vec<_>>();

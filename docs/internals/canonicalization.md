@@ -144,7 +144,7 @@ variables remain distinct context-free forms. A target-directed congruence
 derivation checks that both registered origins have the same memory version and
 address base, and retains exact ground-equality paths for the differing
 offset leaves. Smart proof expansion renders those paths as ordinary
-`rewrite` steps followed by `normalize`.
+`rewrite` steps followed by `close()`.
 
 Likewise, theory-aware normalization used only to group candidates in an index
 is named for that purpose. Context-inconsistency checking files order
