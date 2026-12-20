@@ -329,16 +329,15 @@ a conjunct that refutes an arm of a folded modeled instance can give the next
 conjunct the authority to read through it. That is the arm selection described
 under [structural loop measures](#structural-loop-measures).
 
-A `||` guard is the mirror image, and joins the same way on the way *in*.
-`while (a > 0 || b > 0)` has one way out and one way in per operand that can
-start an iteration, and the body is proved once against every entry path. So
-the entry paths export their join too: everything they all state, plus the
-disjunction of what each one states alone, here `a > 0 or b > 0`, in the
-guard's short-circuit order rather than the order the paths were enumerated.
-Each entry path checks the written `maintain` body under its own guard facts.
-Its tactics may produce different certificates on different paths; retained
-proofs and expansions keep those certificates under the corresponding entry
-guards. A proof can also use `cases` over the common entry disjunction:
+A short-circuit guard can also have several ways into the body.
+For `while (a > 0 || b > 0)`, the verifier checks that each operand can be
+read on the paths that evaluate it. It then joins the true paths at the
+loop head and runs `maintain` once. The proof gets the facts common to
+the paths and their disjunction, here `a > 0 or b > 0`. This also means
+a nested loop has one initialization proof even if several operands
+can start the outer iteration.
+
+Use `cases` when each way in needs a different argument.
 
 <!-- verified-example: mdtests/loop_disjunctive_guard_entry_join.md -->
 ```click

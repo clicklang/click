@@ -2,13 +2,7 @@
 
 `while (a > 0 || b > 0)` is the mirror image of a short-circuit conjunction: it
 has one way *out* and two ways *in* — `a` is positive, or `a` is not and `b`
-is. The loop rule runs the body once per entry path, and each path carries
-only its own guard facts. One preserve body serves them all, so a proof that
-needs the guard has nothing to split on: whatever it writes must read the same
-way on every entry path, and two paths that close differently produce
-different preservation certificates for the same written proof.
-
-So the entry paths export their join, exactly as
+is. The entry paths join before the written `maintain` proof runs, just as
 [`loop_conjunctive_guard_exit_join.md`](loop_conjunctive_guard_exit_join.md)
 joins the guard-false exits: every fact all the entry paths state, followed by
 the disjunction of what each one states alone, `a > 0 or b > 0`. A conjunct

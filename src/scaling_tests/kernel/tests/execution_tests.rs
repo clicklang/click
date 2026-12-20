@@ -478,7 +478,7 @@ fn loop_freshness_ignores_unrelated_live_state() {
             // execution does between loop checks.
             state = state.with_local("i", int32(1));
             let ((head, (exit, rule)), events) = collect(|| {
-                let head = crate::kernel::api::loop_phase_preservation_contexts(
+                let head = crate::kernel::api::loop_phase_preservation_context(
                     &state,
                     Some(&condition),
                     &[],
@@ -489,8 +489,9 @@ fn loop_freshness_ignores_unrelated_live_state() {
                     &assumptions,
                     size,
                 )
-                .expect("preservation context");
-                let mut budget = ExecutionBudget::continuing_from(head[0].next_kernel_variable());
+                .expect("preservation context")
+                .expect("reachable body");
+                let mut budget = ExecutionBudget::continuing_from(head.next_kernel_variable());
                 let exit =
                     crate::kernel::api::prove_symbolic_loop_exit_with_proven_phases_using_budget(
                         state,
@@ -509,10 +510,7 @@ fn loop_freshness_ignores_unrelated_live_state() {
                     );
                 (head, exit)
             });
-            assert_eq!(
-                head[0].iterations(),
-                &IntegerTerm::var(Variable(base + size))
-            );
+            assert_eq!(head.iterations(), &IntegerTerm::var(Variable(base + size)));
             assert!(!exit.paths().is_empty());
             assert!(rule.is_some());
             let reservations = events
@@ -537,4 +535,53 @@ fn loop_freshness_ignores_unrelated_live_state() {
             );
         }
     }
+}
+
+#[test]
+fn maintenance_join_ignores_ambient_facts() {
+    use crate::kernel::program_expression::{int32_literal, less_than, or, variable};
+    let state = ExecutionState::new()
+        .with_local("a", crate::kernel::test_terms::int32_variable_value(12))
+        .with_local("b", crate::kernel::test_terms::int32_variable_value(13))
+        .with_local("i", int32(0));
+    let condition = or(
+        less_than(variable("a"), int32_literal(1)),
+        less_than(variable("b"), int32_literal(1)),
+    );
+    let body = program_assign("i", int32_literal(1));
+    let work = [0, 64, 512].map(|count| {
+        let mut assumptions = PureFactContext::new();
+        for i in 0..count {
+            assumptions = assumptions.assume_proposition(Proposition::Predicate {
+                name: format!("unrelated_{i}"),
+                arguments: vec![],
+            });
+        }
+        crate::kernel::clear_machine_observation_memo();
+        let (head, work) = crate::instrumentation::measure_deterministic_work(|| {
+            loop_preservation_context(
+                &state,
+                &condition,
+                &[],
+                &[],
+                &[],
+                &[],
+                &body,
+                &assumptions,
+                0,
+            )
+            .expect("valid reads")
+            .expect("reachable body")
+        });
+        assert!(
+            head.pure_facts()
+                .iter()
+                .any(|fact| matches!(fact, Proposition::Or(..)))
+        );
+        work
+    });
+    assert!(
+        work[0] > 0 && work[1..].iter().all(|w| *w <= work[0] + 64),
+        "{work:?}"
+    );
 }

@@ -169,6 +169,9 @@ fn record_loop_entry_invariants(
     invariant_surfaces
         .iter()
         .zip(preservation.invariant_propositions())
+        // A spelling that selects different propositions on different
+        // paths cannot name any one of them after the join.
+        .filter_map(|(surface, kernel)| kernel.as_ref().map(|kernel| (surface, kernel)))
         .map(|(surface, kernel)| {
             let anchored = surface_at_program_point(
                 surface,

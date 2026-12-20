@@ -1695,7 +1695,7 @@ fn loop_head_preserves_sparse_body_field_view_reservations() {
     .unwrap();
     state.body_field_view = Some(Arc::new(view));
     let body = program_assign("i", crate::kernel::program_expression::int32_literal(1));
-    let head = crate::kernel::api::loop_phase_preservation_contexts(
+    let head = crate::kernel::api::loop_phase_preservation_context(
         &state,
         None,
         &[],
@@ -1706,12 +1706,13 @@ fn loop_head_preserves_sparse_body_field_view_reservations() {
         &PureFactContext::new(),
         0,
     )
-    .expect("preservation context");
+    .expect("preservation context")
+    .expect("reachable body");
 
     // The iteration uses the free candidate before the field's identity. The
     // havoc of i must skip over the field and take the next free identity.
-    assert_eq!(head[0].iterations(), &IntegerTerm::var(Variable(base)));
-    assert_eq!(head[0].next_kernel_variable(), 3);
+    assert_eq!(head.iterations(), &IntegerTerm::var(Variable(base)));
+    assert_eq!(head.next_kernel_variable(), 3);
 }
 
 #[test]
@@ -2897,7 +2898,7 @@ fn loop_preservation_contexts_allocate_above_the_executions_counter() {
     );
 
     let head_identities = |spent: u64| -> (BTreeSet<Variable>, u64) {
-        let contexts = loop_preservation_contexts(
+        let context = loop_preservation_context(
             &loop_entry_state,
             &condition,
             &[],
@@ -2908,10 +2909,8 @@ fn loop_preservation_contexts_allocate_above_the_executions_counter() {
             &PureFactContext::new(),
             spent,
         )
+        .expect("valid loop head")
         .expect("a bare counting loop has a preservation context");
-        let [context] = contexts.as_slice() else {
-            panic!("a single-guard loop has one preservation context");
-        };
         let mut identities = BTreeSet::new();
         crate::kernel::reasoning::collect_execution_state_bitvector_variables(
             context.state(),

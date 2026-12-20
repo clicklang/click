@@ -683,16 +683,14 @@ pub fn prove_program_condition_fact_target_transport(
 #[derive(Clone, Debug)]
 pub struct LoopPreservationContext {
     state: ExecutionState,
-    /// Guard facts for this entry path, retained before publishing the entry join.
-    entry_guard: Vec<Proposition>,
     /// Retain the exact frame paired with this persistent body checkpoint.
     /// Rebuilding an equal loop head gives a different mutation history.
     exit_frame: Option<ResourceContext>,
     loop_entry_state: ExecutionState,
     pure_facts: Vec<Proposition>,
-    /// One selected semantic proposition per declared invariant, including
-    /// clauses already present in the ambient fact context.
-    invariant_propositions: Vec<Proposition>,
+    /// Only an invariant with the same reading on every live path can
+    /// name a single proposition at the body's entry.
+    invariant_propositions: Vec<Option<Proposition>>,
     /// The binders this loop's `owns name: resource(...)` clauses declare.
     /// The back edge binds those names again on whatever the body ends
     /// holding, so the join needs them beside the head state.
@@ -1270,15 +1268,11 @@ impl LoopPreservationContext {
         &self.head.body
     }
 
-    pub fn entry_guard(&self) -> &[Proposition] {
-        &self.entry_guard
-    }
-
     pub fn pure_facts(&self) -> &[Proposition] {
         &self.pure_facts
     }
 
-    pub fn invariant_propositions(&self) -> &[Proposition] {
+    pub fn invariant_propositions(&self) -> &[Option<Proposition>] {
         &self.invariant_propositions
     }
 
@@ -1341,7 +1335,7 @@ impl From<String> for LoopHeadRefusal {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn loop_preservation_contexts(
+pub fn loop_preservation_context(
     loop_entry_state: &ExecutionState,
     condition: &ProgramExpression,
     invariant_checks: &[LoopInvariantCheck],
@@ -1351,8 +1345,8 @@ pub fn loop_preservation_contexts(
     body: &ProgramStatement,
     assumptions: &PureFactContext,
     next_kernel_variable: u64,
-) -> Result<Vec<LoopPreservationContext>, LoopHeadRefusal> {
-    loop_phase_preservation_contexts(
+) -> Result<Option<LoopPreservationContext>, LoopHeadRefusal> {
+    loop_phase_preservation_context(
         loop_entry_state,
         Some(condition),
         invariant_checks,
@@ -1365,10 +1359,10 @@ pub fn loop_preservation_contexts(
     )
 }
 
-/// Computes loop-body preservation contexts for a C `do ... while` loop.
+/// Computes the loop-body preservation context for a C `do ... while` loop.
 /// Unlike a pre-tested `while`, the first body entry cannot assume that the
 /// post-test condition is true; the condition only guards later iterations.
-pub fn program_do_while_preservation_contexts(
+pub fn program_do_while_preservation_context(
     loop_entry_state: &ExecutionState,
     condition: &ProgramExpression,
     invariant_checks: &[LoopInvariantCheck],
@@ -1378,10 +1372,10 @@ pub fn program_do_while_preservation_contexts(
     body: &ProgramStatement,
     assumptions: &PureFactContext,
     next_kernel_variable: u64,
-) -> Result<Vec<LoopPreservationContext>, LoopHeadRefusal> {
+) -> Result<Option<LoopPreservationContext>, LoopHeadRefusal> {
     let test = LoopTestRegion::expression(condition.clone(), LoopTestPosition::AfterBody);
     let pass = program_loop_pass(body, None, Some(&test));
-    loop_phase_preservation_contexts(
+    loop_phase_preservation_context(
         loop_entry_state,
         None,
         invariant_checks,
@@ -1395,7 +1389,7 @@ pub fn program_do_while_preservation_contexts(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn loop_phase_preservation_contexts(
+pub fn loop_phase_preservation_context(
     loop_entry_state: &ExecutionState,
     condition: Option<&ProgramExpression>,
     invariant_checks: &[LoopInvariantCheck],
@@ -1405,7 +1399,7 @@ pub fn loop_phase_preservation_contexts(
     body: &ProgramStatement,
     assumptions: &PureFactContext,
     next_kernel_variable: u64,
-) -> Result<Vec<LoopPreservationContext>, LoopHeadRefusal> {
+) -> Result<Option<LoopPreservationContext>, LoopHeadRefusal> {
     // The head inherits the execution's counter instead of restarting at the
     // base of the identity range. Restarting it in the middle of an execution
     // is how a havocked local, a re-bound binder's model field or an
@@ -1493,7 +1487,7 @@ pub fn loop_phase_preservation_contexts(
         .then(|| head.top.resources().clone());
     let top_state = head.body;
     let iterations = head.iterations;
-    let mut contexts = Vec::new();
+    let mut entry = MaintenanceEntry::default();
     for (invariant_facts, invariant_obligations, invariant_propositions) in assume_invariant_checks(
         &top_state,
         loop_entry_state,
@@ -1525,30 +1519,9 @@ pub fn loop_phase_preservation_contexts(
             &mut budget,
         )
         .map_err(|error| format!("could not assume the loop test: {}", error.describe()))?;
-        // A disjunctive guard such as `while (a || b)` has one way *in* per
-        // disjunct, and the body runs on each of them with only that path's
-        // own guard facts. The mirror of the exit join: export the
-        // disjunction of what each entry path states alone, so one written
-        // proof can reason by cases over the ways the guard was true instead
-        // of needing a different certificate per entry path.
-        let entry_guards = condition_contexts
-            .iter()
-            .map(|assumption| {
-                assumption
-                    .facts
-                    .iter()
-                    .map(|fact| fact.proposition().clone())
-                    .filter(|proposition| {
-                        !invariant_facts
-                            .iter()
-                            .any(|fact| fact.proposition() == proposition)
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .collect::<Vec<_>>();
-        let entry_disjunction = crate::kernel::loops::guard_path_disjunction(&entry_guards);
-        for (assumption, guard) in condition_contexts.into_iter().zip(entry_guards) {
-            let entry_guard = guard;
+        // Check every short-circuit evaluation in its own context before
+        // joining. A sibling's facts cannot justify an unreadable operand.
+        for assumption in condition_contexts {
             // A guard operand this function may not read leaves the head's
             // premises undefined; there is no iteration to describe here.
             if let Some(outcome) = assumption.undecided_outcome() {
@@ -1572,7 +1545,7 @@ pub fn loop_phase_preservation_contexts(
                     state: top_state.clone(),
                 });
             }
-            let mut pure_facts = facts
+            let pure_facts = facts
                 .into_iter()
                 .map(|fact| fact.proposition().clone())
                 .collect::<Vec<_>>();
@@ -1583,45 +1556,114 @@ pub fn loop_phase_preservation_contexts(
             // `parent != 0` against the `Top` arm's `fact parent == 0`, which
             // is what lets its proof `match` close that arm by contradiction
             // instead of unfolding a frame it does not hold.
-            pure_facts.extend(
-                crate::kernel::publish_instance_arms(
-                    top_state.resources(),
-                    definitions,
-                    &top_state,
-                    &context_assumptions,
-                )
-                .model_facts,
-            );
-            if let Some(disjunction) = &entry_disjunction {
-                pure_facts.push(disjunction.clone());
-            }
-            pure_facts.sort();
-            pure_facts.dedup();
-            contexts.push(LoopPreservationContext {
-                entry_guard,
-                state: top_state.clone(),
-                exit_frame: exit_frame.clone(),
-                loop_entry_state: loop_entry_state.clone(),
-                pure_facts,
-                invariant_propositions: invariant_propositions.iter().cloned().collect(),
-                binders: crate::kernel::loop_binders(resource_specs),
-                iterations: iterations.clone(),
-                // Filled in below from the one budget every context here was
-                // built with, so each reports the same high-water mark rather
-                // than the mark at the moment it happened to be pushed.
-                next_kernel_variable,
-                head: shared_head.clone(),
-            });
+            let model_facts = crate::kernel::publish_instance_arms(
+                top_state.resources(),
+                definitions,
+                &top_state,
+                &context_assumptions,
+            )
+            .model_facts;
+            entry.add(pure_facts, model_facts, invariant_propositions.iter());
         }
     }
-    // One budget served every context above, so its final mark bounds every
-    // identity any of them carries. An execution continuing from any of them
-    // continues from here.
-    let reached = budget.next_kernel_variable();
-    for context in &mut contexts {
-        context.next_kernel_variable = reached;
+
+    // Every reading above starts from this same body state and frame. A
+    // false guard has no iteration, hence no maintenance proof to check.
+    let Some((pure_facts, invariant_propositions)) = entry.finish() else {
+        return Ok(None);
+    };
+    Ok(Some(LoopPreservationContext {
+        state: top_state,
+        exit_frame,
+        loop_entry_state: loop_entry_state.clone(),
+        pure_facts,
+        invariant_propositions,
+        binders: crate::kernel::loop_binders(resource_specs),
+        iterations,
+        next_kernel_variable: budget.next_kernel_variable(),
+        head: shared_head,
+    }))
+}
+
+/// Deltas of the invariant readings and true guard paths only. Ambient
+/// assumptions remain in the caller. Model consequences may be shared but
+/// are not operands of the guard disjunction.
+#[derive(Default)]
+struct MaintenanceEntry {
+    alternatives: Vec<Vec<Proposition>>,
+    common: Vec<Proposition>,
+    readings: Vec<Option<Proposition>>,
+}
+
+impl MaintenanceEntry {
+    fn add<'a>(
+        &mut self,
+        facts: Vec<Proposition>,
+        model: impl IntoIterator<Item = Proposition>,
+        readings: impl Iterator<Item = &'a Proposition>,
+    ) {
+        let mut path = facts.iter().cloned().chain(model).collect::<Vec<_>>();
+        crate::instrumentation::record_deterministic_work(path.len());
+        path.sort();
+        path.dedup();
+        if self.alternatives.is_empty() {
+            self.common = path;
+            self.readings = readings.cloned().map(Some).collect();
+        } else {
+            self.common.retain(|fact| path.binary_search(fact).is_ok());
+            for (slot, reading) in self.readings.iter_mut().zip(readings) {
+                if slot.as_ref() != Some(reading) {
+                    *slot = None;
+                }
+            }
+        }
+        self.alternatives.push(facts);
     }
-    Ok(contexts)
+
+    fn finish(mut self) -> Option<(Vec<Proposition>, Vec<Option<Proposition>>)> {
+        if self.alternatives.is_empty() {
+            return None;
+        }
+        if self.alternatives.len() > 1 {
+            for path in &mut self.alternatives {
+                path.retain(|fact| self.common.binary_search(fact).is_err());
+            }
+            if let Some(disjunction) =
+                crate::kernel::loops::guard_path_disjunction(&self.alternatives)
+                && let Err(index) = self.common.binary_search(&disjunction)
+            {
+                self.common.insert(index, disjunction);
+            }
+        }
+        Some((self.common, self.readings))
+    }
+}
+
+#[test]
+fn maintenance_shares_only_common_readings_and_model_consequences() {
+    let [shared, left, right, model, private] = [1, 2, 3, 4, 5].map(|id| {
+        Proposition::condition_is(
+            crate::kernel::StoredConditionTerm::variable(crate::kernel::Variable(id)),
+            true,
+        )
+    });
+    let mut entry = MaintenanceEntry::default();
+    entry.add(
+        vec![shared.clone(), left.clone()],
+        [model.clone(), private.clone()],
+        [&shared, &left].into_iter(),
+    );
+    entry.add(
+        vec![shared.clone(), right.clone()],
+        [model.clone()],
+        [&shared, &right].into_iter(),
+    );
+    let (facts, readings) = entry.finish().unwrap();
+    assert_eq!(readings, [Some(shared.clone()), None]);
+    assert!(facts.contains(&shared));
+    assert!(facts.contains(&model));
+    assert!(facts.contains(&Proposition::Or(Box::new(left), Box::new(right))));
+    assert_eq!(facts.len(), 3);
 }
 
 /// Names the loop invariant that could not be read at the abstract loop head.
