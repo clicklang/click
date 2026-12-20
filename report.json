@@ -1,8 +1,8 @@
 {
- "commit": "cb11f7db28458f96b9b602be78f24cf53fd9786b",
- "run_url": "https://github.com/clicklang/click/actions/runs/50484374155",
- "date": "2026-12-19",
- "previous_commit": "902b20842820c81a4590722a58f138f02dbae0b3",
+ "commit": "8eaf78d9e10225be66ef163fa179f56b635bc155",
+ "run_url": "https://github.com/clicklang/click/actions/runs/50622696373",
+ "date": "2026-12-20",
+ "previous_commit": "cb11f7db28458f96b9b602be78f24cf53fd9786b",
  "jobs": [
   {
    "job": "slow-tests",
@@ -22,782 +22,517 @@
   },
   {
    "job": "integrations",
-   "result": "failure"
+   "result": "success"
   }
  ],
  "phases": [
   {
    "name": "expansion",
-   "seconds": 4090,
+   "seconds": 2637,
    "status": 1
   },
   {
    "name": "fact-stability",
-   "seconds": 189,
+   "seconds": 262,
    "status": 0
   },
   {
    "name": "raise-lower",
-   "seconds": 238,
+   "seconds": 197,
    "status": 0
   },
   {
    "name": "clippy",
-   "seconds": 176,
-   "status": 101
+   "seconds": 216,
+   "status": 0
   },
   {
    "name": "tests-1/3",
-   "seconds": 2613,
+   "seconds": 2617,
    "status": 100
   },
   {
    "name": "fixtures",
-   "seconds": 418,
-   "status": 100
+   "seconds": 344,
+   "status": 0
   },
   {
    "name": "tests-2/3",
-   "seconds": 2160,
+   "seconds": 2135,
    "status": 100
   },
   {
    "name": "tests-3/3",
-   "seconds": 2287,
+   "seconds": 2420,
    "status": 100
   }
  ],
  "failures": [
   {
    "kind": "audit",
-   "name": "examples/rbtree/rbtree-erase/rbtree_erase_augmented.click",
-   "summary": "`rbtree-erase/rbtree_erase_augmented.click:556:3 (in __rb_erase_augmented)` tactic 160: `have` failed for `at(statement(4).statement(5).statement(7).statement(6).entry, child->rb_right) == at(statement(4).statement(5).statement(7).statement(5).entry, child->rb_right)`",
+   "name": "mdtests/a_refuted_match_arm_bridge_at_function_exit_is_checked.md:27:5",
+   "summary": "cold replay: `a_refuted_match_arm_bridge_at_function_exit_is_checked.md:26:3 (in id)`: checked-only verification forbids implicit tail; write its proof steps explicitly",
    "seconds": 0.0,
-   "reproduce": "cargo run --release --bin click -- audit examples/rbtree/rbtree-erase/rbtree_erase_augmented.click",
-   "id": "audit:examples/rbtree/rbtree-erase/rbtree_erase_augmented.click",
+   "reproduce": "cargo run --release --bin click -- audit --claim mdtests/a_refuted_match_arm_bridge_at_function_exit_is_checked.md:27:5 mdtests/a_refuted_match_arm_bridge_at_function_exit_is_checked.md",
+   "id": "audit:mdtests/a_refuted_match_arm_bridge_at_function_exit_is_checked.md:27:5",
    "status": "new",
-   "signature": "`\u2026` tactic N: `\u2026` failed for `\u2026`"
+   "signature": "cold replay: `\u2026`: checked-only verification forbids implicit tail; write its proof steps explicitly"
   },
   {
    "kind": "audit",
-   "name": "examples/rbtree/rbtree-model/rbtree_erase_child.click:735:88",
-   "summary": "cold replay: rbtree-model/rbtree_erase_child.click: `rbtree-model/rbtree_erase_child.click:728:5 (in rb_remove_min_blackened_leaf)` proof step tactic 3 > have body tactic 4: `close()` requires the current goal as an available semantic fact: current goal is an equality fact",
+   "name": "mdtests/a_refuted_match_arm_bridge_at_function_exit_uses_propagated_false.md:25:5",
+   "summary": "cold replay: `a_refuted_match_arm_bridge_at_function_exit_uses_propagated_false.md:24:3 (in id)`: checked-only verification forbids implicit tail; write its proof steps explicitly",
    "seconds": 0.0,
-   "reproduce": "cargo run --release --bin click -- audit --claim examples/rbtree/rbtree-model/rbtree_erase_child.click:735:88 examples/rbtree/rbtree-model/rbtree_erase_child.click",
-   "id": "audit:examples/rbtree/rbtree-model/rbtree_erase_child.click:735:88",
+   "reproduce": "cargo run --release --bin click -- audit --claim mdtests/a_refuted_match_arm_bridge_at_function_exit_uses_propagated_false.md:25:5 mdtests/a_refuted_match_arm_bridge_at_function_exit_uses_propagated_false.md",
+   "id": "audit:mdtests/a_refuted_match_arm_bridge_at_function_exit_uses_propagated_false.md:25:5",
    "status": "new",
-   "signature": "current goal is an equality fact"
+   "signature": "cold replay: `\u2026`: checked-only verification forbids implicit tail; write its proof steps explicitly"
   },
   {
    "kind": "audit",
-   "name": "examples/rbtree/rbtree-model/rbtree_model.click:6994:13",
-   "summary": "cold replay: rbtree-model/rbtree_model.click: `rbtree-model/rbtree_model.click:6987:5 (in ctx_erase_case3_left_exit)` proof step tactic 2 > have body tactic 4: `close()` requires the current goal as an available semantic fact: current goal is an equality fact",
+   "name": "mdtests/branch_arm_finish.md:33:13",
+   "summary": "retained replay: `branch_arm_finish.md:24:3 (in pick)` tactic 3: `step()` ran past the end of its branch body; an arm of `branch` must stop at the shared continuation",
    "seconds": 0.0,
-   "reproduce": "cargo run --release --bin click -- audit --claim examples/rbtree/rbtree-model/rbtree_model.click:6994:13 examples/rbtree/rbtree-model/rbtree_model.click",
-   "id": "audit:examples/rbtree/rbtree-model/rbtree_model.click:6994:13",
+   "reproduce": "cargo run --release --bin click -- audit --claim mdtests/branch_arm_finish.md:33:13 mdtests/branch_arm_finish.md",
+   "id": "audit:mdtests/branch_arm_finish.md:33:13",
    "status": "new",
-   "signature": "current goal is an equality fact"
+   "signature": "retained replay: `\u2026` tactic N: `\u2026` ran past the end of its branch body; an arm of `\u2026` must stop at the shared continuati"
   },
   {
    "kind": "audit",
-   "name": "examples/rbtree/rbtree-model/rbtree_model.click:7086:13",
-   "summary": "cold replay: rbtree-model/rbtree_model.click: `rbtree-model/rbtree_model.click:7079:5 (in ctx_erase_case3_right_exit)` proof step tactic 2 > have body tactic 4: `close()` requires the current goal as an available semantic fact: current goal is an equality fact",
+   "name": "mdtests/match_after_deferred_outcome_guard.md:19:5",
+   "summary": "cold replay: `match_after_deferred_outcome_guard.md:18:3 (in read)`: checked-only verification forbids implicit tail; write its proof steps explicitly",
    "seconds": 0.0,
-   "reproduce": "cargo run --release --bin click -- audit --claim examples/rbtree/rbtree-model/rbtree_model.click:7086:13 examples/rbtree/rbtree-model/rbtree_model.click",
-   "id": "audit:examples/rbtree/rbtree-model/rbtree_model.click:7086:13",
+   "reproduce": "cargo run --release --bin click -- audit --claim mdtests/match_after_deferred_outcome_guard.md:19:5 mdtests/match_after_deferred_outcome_guard.md",
+   "id": "audit:mdtests/match_after_deferred_outcome_guard.md:19:5",
    "status": "new",
-   "signature": "current goal is an equality fact"
+   "signature": "cold replay: `\u2026`: checked-only verification forbids implicit tail; write its proof steps explicitly"
   },
   {
    "kind": "audit",
-   "name": "mdtests/equal_object_origins_frame_neighbor_fields.md",
-   "summary": "`equal_object_origins_frame_neighbor_fields.md:133:3 (in inner)` tactic 11 (`loop`), `maintain` tactic 17: `have` failed for `at(statement(1).statement(4).exit, parent->rb_right) == at(statement(1).statement(4).entry, parent->rb_right)`: `equal_object_origins_frame_neighbor_fields.md:133:3 (in inne\u2026",
+   "name": "mdtests/partial_join_return_bare_close.md:62:31",
+   "summary": "cold replay: `partial_join_return_bare_close.md:57:3 (in by_match)`: checked-only verification forbids implicit tail; write its proof steps explicitly",
    "seconds": 0.0,
-   "reproduce": "cargo run --release --bin click -- audit mdtests/equal_object_origins_frame_neighbor_fields.md",
-   "id": "audit:mdtests/equal_object_origins_frame_neighbor_fields.md",
+   "reproduce": "cargo run --release --bin click -- audit --claim mdtests/partial_join_return_bare_close.md:62:31 mdtests/partial_join_return_bare_close.md",
+   "id": "audit:mdtests/partial_join_return_bare_close.md:62:31",
    "status": "new",
-   "signature": "`\u2026` tactic N (`\u2026`), `\u2026` tactic N: `\u2026` failed for `\u2026`: `equal_object_origins_frame_neighbor_fields.md:N:N (in inne\u2026"
+   "signature": "cold replay: `\u2026`: checked-only verification forbids implicit tail; write its proof steps explicitly"
   },
   {
-   "kind": "audit",
-   "name": "mdtests/rotation_model_preserved.md",
-   "summary": "`rotation_model_preserved.md:87:3 (in rotate_left)` tactic 12: `have` failed for `at(statement(5).exit, root->left) == at(statement(5).entry, root->left)`: `rotation_model_preserved.md:87:3 (in rotate_left)` proof step tactic 14 > have body tactic 1: `close()` failed for `rotation_model_preserved.m\u2026",
-   "seconds": 0.0,
-   "reproduce": "cargo run --release --bin click -- audit mdtests/rotation_model_preserved.md",
-   "id": "audit:mdtests/rotation_model_preserved.md",
+   "kind": "test",
+   "name": "click-kernel kernel::proof::term_rewrite::retained_integer::scaling_tests::exact_observation_rewrite_uses_retained_integer_dags",
+   "summary": "assertion `left == right` failed: size=16, unrelated=128",
+   "seconds": 0.03,
+   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=kernel::proof::term_rewrite::retained_integer::scaling_tests::exact_observation_rewrite_uses_retained_integer_dags)'",
+   "id": "test:click-kernel kernel::proof::term_rewrite::retained_integer::scaling_tests::exact_observation_rewrite_uses_retained_integer_dags",
    "status": "new",
-   "signature": "`\u2026` failed for `rotation_model_preserved.m\u2026"
+   "signature": "assertion `\u2026` failed: size=N, unrelated=N"
   },
   {
-   "kind": "audit",
-   "name": "mdtests/unfold_region_then_write_a_descriptor_of_its_type.md",
-   "summary": "`unfold_region_then_write_a_descriptor_of_its_type.md:57:3 (in peek)` tactic 11: `have` failed for `at(statement(1).exit, s->pool->data) == at(statement(1).entry, s->pool->data)`: `unfold_region_then_write_a_descriptor_of_its_type.md:57:3 (in peek)` proof step tactic 11 > have body tactic 1: `close\u2026",
-   "seconds": 0.0,
-   "reproduce": "cargo run --release --bin click -- audit mdtests/unfold_region_then_write_a_descriptor_of_its_type.md",
-   "id": "audit:mdtests/unfold_region_then_write_a_descriptor_of_its_type.md",
+   "kind": "test",
+   "name": "click-verifier surface::expansion::tests::a_written_scripts_implicit_tail_is_an_expansion_site",
+   "summary": "panicked at verifier/../src/surface/expansion/tests.rs:4873:5; the message is the Click source it checked",
+   "seconds": 0.38,
+   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=surface::expansion::tests::a_written_scripts_implicit_tail_is_an_expansion_site)'",
+   "id": "test:click-verifier surface::expansion::tests::a_written_scripts_implicit_tail_is_an_expansion_site",
    "status": "new",
-   "signature": "`close\u2026"
+   "signature": "panicked at verifier/../src/surface/expansion/tests.rs:N:N; the message is the Click source it checked"
   },
   {
-   "kind": "clippy",
-   "name": "clippy",
-   "summary": "cargo clippy exited with 101",
-   "seconds": 176,
-   "reproduce": "cargo clippy --all-targets -- -D warnings",
-   "id": "clippy:clippy",
+   "kind": "test",
+   "name": "click-verifier surface::proof::proof_object::execution_joins::scaling_tests::terminal_route::terminal_route_joins_share_publication_along_an_early_return_chain",
+   "summary": "terminal-route thread: Any { .. }",
+   "seconds": 1.83,
+   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=surface::proof::proof_object::execution_joins::scaling_tests::terminal_route::terminal_route_joins_share_publication_along_an_early_return_chain)'",
+   "id": "test:click-verifier surface::proof::proof_object::execution_joins::scaling_tests::terminal_route::terminal_route_joins_share_publication_along_an_early_return_chain",
    "status": "new",
-   "signature": "cargo clippy exited with N"
+   "signature": "terminal-route thread: Any { .. }"
   },
   {
-   "kind": "integration",
-   "name": "json-c-array-delete-tail",
-   "summary": "unsuccessful search: `close()` failed for `array-delete-tail.click:32:3 (in array_list_del_idx)`",
-   "seconds": 4.0,
-   "reproduce": "scripts/integrations.sh json-c-array-delete-tail",
-   "id": "integration:json-c-array-delete-tail",
+   "kind": "test",
+   "name": "click-verifier surface::proof::proof_object::tests::branch_theorem_search_retains_checked_arm_steps_and_scales",
+   "summary": "assertion failed: matches!(terminal.certificate().steps(),",
+   "seconds": 0.35,
+   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=surface::proof::proof_object::tests::branch_theorem_search_retains_checked_arm_steps_and_scales)'",
+   "id": "test:click-verifier surface::proof::proof_object::tests::branch_theorem_search_retains_checked_arm_steps_and_scales",
    "status": "new",
-   "signature": "unsuccessful search: `\u2026` failed for `\u2026`"
+   "signature": "assertion failed: matches!(terminal.certificate().steps(),"
   },
   {
-   "kind": "lowering",
-   "name": "fact-stability differs",
-   "summary": "27 `differs` lowerings; first in mdtests/rb_replace_node_with_children.md",
-   "seconds": null,
-   "reproduce": "scripts/audit.sh fact-stability",
-   "id": "lowering:fact-stability differs",
-   "status": "new",
-   "signature": "N `\u2026` lowerings; first in mdtests/rb_replace_node_with_children.md"
-  },
-  {
-   "kind": "mdtest",
-   "name": "equal_object_origins_frame_neighbor_fields.md",
-   "summary": "expected pass, but failed: `70:3 (in inner)` tactic 11 (`loop`), `maintain` tactic 17: `have` failed for `at(statement(1).statement(4).exit, parent->rb_right) == at(statement(1).statement(4).entry, parent->rb_right)`: `70:3 (in inner)` proof step tactic 32 > have body tactic 1: `close()` failed for\u2026",
-   "seconds": 1.69,
-   "reproduce": "RUST_MIN_STACK=8388608 MDTEST_FILTER=equal_object_origins_frame_neighbor_fields.md cargo test --test mdtests -- --exact mdtests",
-   "id": "mdtest:equal_object_origins_frame_neighbor_fields.md",
-   "status": "new",
-   "signature": "`\u2026` failed for\u2026"
-  },
-  {
-   "kind": "mdtest",
-   "name": "rb_replace_node_keeps_parent_link.md",
-   "summary": "expected failure containing `fact 2 of 2 of arm `Top` is not established`, got ``97:3 (in rb_replace_node)` tactic 13: `have` failed for `at(statement(4).exit, new->rb_left) == at(statement(4).entry, new->rb_left)`: `97:3 (in rb_replace_node)` proof step tactic 13 > have body tactic 1: `close()` fa\u2026",
-   "seconds": 1.17,
-   "reproduce": "RUST_MIN_STACK=8388608 MDTEST_FILTER=rb_replace_node_keeps_parent_link.md cargo test --test mdtests -- --exact mdtests",
-   "id": "mdtest:rb_replace_node_keeps_parent_link.md",
-   "status": "new",
-   "signature": "expected failure containing `\u2026`Top`\u2026`, got `\u2026`N:N (in rb_replace_node)`\u2026`have`\u2026`at(statement(N).exit, new->rb_left) == a"
-  },
-  {
-   "kind": "mdtest",
-   "name": "rotation_model_preserved.md",
-   "summary": "expected pass, but failed: `52:3 (in rotate_left)` tactic 12: `have` failed for `at(statement(5).exit, root->left) == at(statement(5).entry, root->left)`: `52:3 (in rotate_left)` proof step tactic 14 > have body tactic 1: `close()` failed for `52:3 (in rotate_left)`: could not establish `at(stateme\u2026",
-   "seconds": 0.68,
-   "reproduce": "RUST_MIN_STACK=8388608 MDTEST_FILTER=rotation_model_preserved.md cargo test --test mdtests -- --exact mdtests",
-   "id": "mdtest:rotation_model_preserved.md",
-   "status": "new",
-   "signature": "could not establish `at(stateme\u2026"
-  },
-  {
-   "kind": "mdtest",
-   "name": "unfold_region_then_write_a_descriptor_of_its_type.md",
-   "summary": "expected pass, but failed: `25:3 (in peek)` tactic 11: `have` failed for `at(statement(1).exit, s->pool->data) == at(statement(1).entry, s->pool->data)`: `25:3 (in peek)` proof step tactic 11 > have body tactic 1: `close()` failed for `25:3 (in peek)`: could not establish `at(statement(1).exit, s->\u2026",
+   "kind": "test",
+   "name": "click-verifier surface::proof::proof_object::tests::decided_execution_branch_retains_one_checked_path_without_copying_context",
+   "summary": "assertion failed: matches!(decided.certificate().steps(),",
    "seconds": 0.23,
-   "reproduce": "RUST_MIN_STACK=8388608 MDTEST_FILTER=unfold_region_then_write_a_descriptor_of_its_type.md cargo test --test mdtests -- --exact mdtests",
-   "id": "mdtest:unfold_region_then_write_a_descriptor_of_its_type.md",
+   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=surface::proof::proof_object::tests::decided_execution_branch_retains_one_checked_path_without_copying_context)'",
+   "id": "test:click-verifier surface::proof::proof_object::tests::decided_execution_branch_retains_one_checked_path_without_copying_context",
    "status": "new",
-   "signature": "could not establish `at(statement(N).exit, s->\u2026"
+   "signature": "assertion failed: matches!(decided.certificate().steps(),"
   },
   {
    "kind": "test",
-   "name": "click-kernel kernel::equality_graph::machine_relations_tests::scaling_tests::widened_native_narrow_operators_are_linear",
-   "summary": "size 16 ShiftLeft",
-   "seconds": 0.02,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=kernel::equality_graph::machine_relations_tests::scaling_tests::widened_native_narrow_operators_are_linear)'",
-   "id": "test:click-kernel kernel::equality_graph::machine_relations_tests::scaling_tests::widened_native_narrow_operators_are_linear",
+   "name": "click-verifier surface::proof::proof_object::tests::terminal_execution_branch_retains_distinct_outcomes_as_a_logical_if",
+   "summary": "assertion failed: matches!(joined.certificate().steps(),",
+   "seconds": 0.28,
+   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=surface::proof::proof_object::tests::terminal_execution_branch_retains_distinct_outcomes_as_a_logical_if)'",
+   "id": "test:click-verifier surface::proof::proof_object::tests::terminal_execution_branch_retains_distinct_outcomes_as_a_logical_if",
    "status": "new",
-   "signature": "size N ShiftLeft"
+   "signature": "assertion failed: matches!(joined.certificate().steps(),"
   },
   {
    "kind": "test",
-   "name": "click-verifier surface::proof::raise_lower_audit::tests::native_equalities_over_retained_folds_raise_as_integer_observations",
-   "summary": "15:5: [",
-   "seconds": 0.36,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=surface::proof::raise_lower_audit::tests::native_equalities_over_retained_folds_raise_as_integer_observations)'",
-   "id": "test:click-verifier surface::proof::raise_lower_audit::tests::native_equalities_over_retained_folds_raise_as_integer_observations",
+   "name": "click-verifier surface::tests::diagnostic_tests::a_refused_planned_step_is_an_internal_error_naming_the_step",
+   "summary": "the planned step is refused: [VerifiedPureTheorem { theorem_definition: TheoremDefinition { kind: Proved, generic_pointer_parameters: {}, body: DeclarationBody { name: Some(SourcePosition { line: 7, column: 9, origin: None }), grouped_proof: None, open: Some(SourcePosition { line: 7, column: 55, or\u2026",
+   "seconds": 0.37,
+   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=surface::tests::diagnostic_tests::a_refused_planned_step_is_an_internal_error_naming_the_step)'",
+   "id": "test:click-verifier surface::tests::diagnostic_tests::a_refused_planned_step_is_an_internal_error_naming_the_step",
    "status": "new",
-   "signature": "N:N: ["
+   "signature": "N, or\u2026"
   },
   {
    "kind": "test",
-   "name": "click-verifier surface::tests::expansion_tests::borrowed_resource_receipts_survive_post_return_folds",
-   "summary": "all borrowed resources must survive the checked post-return folds: `25:3 (in peek)` tactic 11: `have` failed for `at(statement(1).exit, s->pool->data) == at(statement(1).entry, s->pool->data)`: `25:3 (in peek)` proof step tactic 11 > have body tactic 1: `close()` failed for `25:3 (in peek)`: could \u2026",
-   "seconds": 0.62,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=surface::tests::expansion_tests::borrowed_resource_receipts_survive_post_return_folds)'",
-   "id": "test:click-verifier surface::tests::expansion_tests::borrowed_resource_receipts_survive_post_return_folds",
-   "status": "new",
-   "signature": "could \u2026"
-  },
-  {
-   "kind": "test",
-   "name": "click-verifier surface::tests::expansion_tests::quantified_old_equality_keeps_its_introduced_binder",
-   "summary": "panicked at verifier/../src/surface/tests/expansion_tests.rs:18540:5; the message is the Click source it checked",
-   "seconds": 0.68,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=surface::tests::expansion_tests::quantified_old_equality_keeps_its_introduced_binder)'",
-   "id": "test:click-verifier surface::tests::expansion_tests::quantified_old_equality_keeps_its_introduced_binder",
+   "name": "click-verifier surface::tests::expansion_tests::cpp_templated_method_call_branch_expands_and_replays",
+   "summary": "panicked at verifier/../src/surface/tests/expansion_tests.rs:8451:5; the message is the Click source it checked",
+   "seconds": 0.34,
+   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=surface::tests::expansion_tests::cpp_templated_method_call_branch_expands_and_replays)'",
+   "id": "test:click-verifier surface::tests::expansion_tests::cpp_templated_method_call_branch_expands_and_replays",
    "status": "new",
    "signature": "panicked at verifier/../src/surface/tests/expansion_tests.rs:N:N; the message is the Click source it checked"
   },
   {
    "kind": "test",
-   "name": "click-verifier surface::tests::scaling_tests::framed_field_cells_back_edge_closure_follows_its_certificate",
-   "summary": "size 1 framed field cells fixture failed: `15:3 (in mark_tail)` (loop 0 invariant bundle preservation): `15:3 (in mark_tail)` proof step tactic 6: closure body did not prove every invariant obligation: `to_integer(start) <= to_integer(i) implies arena->occupied[0] == old(arena->occupied[0])` remain\u2026",
+   "name": "click-verifier surface::tests::expansion_tests::post_execution_solve_unfolds_predicate_goal_explicitly",
+   "summary": "assertion `left != right` failed: the expansion should expose its checked outcome condition",
+   "seconds": 0.4,
+   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=surface::tests::expansion_tests::post_execution_solve_unfolds_predicate_goal_explicitly)'",
+   "id": "test:click-verifier surface::tests::expansion_tests::post_execution_solve_unfolds_predicate_goal_explicitly",
+   "status": "new",
+   "signature": "assertion `\u2026` failed: the expansion should expose its checked outcome condition"
+  },
+  {
+   "kind": "test",
+   "name": "click-verifier surface::tests::expansion_tests::selected_tactic_batch_preserves_checked_loop_and_branch_routing",
+   "summary": "mdtests/loop_after_proof_branch_expands.md: selected function `count_after_guard` grouped contract proof tactic 3 retained no expansion",
+   "seconds": 0.71,
+   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=surface::tests::expansion_tests::selected_tactic_batch_preserves_checked_loop_and_branch_routing)'",
+   "id": "test:click-verifier surface::tests::expansion_tests::selected_tactic_batch_preserves_checked_loop_and_branch_routing",
+   "status": "new",
+   "signature": "mdtests/loop_after_proof_branch_expands.md: selected function `\u2026` grouped contract proof tactic N retained no expansion"
+  },
+  {
+   "kind": "test",
+   "name": "click-verifier surface::tests::expansion_tests::short_circuit_return_expands_after_an_early_return",
+   "summary": "called `Result::unwrap()` on an `Err` value: proof expansion is unavailable for `has_header`: surface/certificate path coverage diverged at p1: surface has 1 paths but frame certificate has 3",
+   "seconds": 0.48,
+   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=surface::tests::expansion_tests::short_circuit_return_expands_after_an_early_return)'",
+   "id": "test:click-verifier surface::tests::expansion_tests::short_circuit_return_expands_after_an_early_return",
+   "status": "new",
+   "signature": "surface has N paths but frame certificate has N"
+  },
+  {
+   "kind": "test",
+   "name": "click-verifier surface::tests::loop_tests::pointer_cursor_invariant_expands_and_replays",
+   "summary": "assertion `left == right` failed: verifying \"cursor-loop.c\";",
+   "seconds": 0.69,
+   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=surface::tests::loop_tests::pointer_cursor_invariant_expands_and_replays)'",
+   "id": "test:click-verifier surface::tests::loop_tests::pointer_cursor_invariant_expands_and_replays",
+   "status": "new",
+   "signature": "assertion `\u2026` failed: verifying \"cursor-loop.c\";"
+  },
+  {
+   "kind": "test",
+   "name": "click-verifier surface::tests::scaling_tests::completed_early_return_contexts_are_reused_for_certification",
+   "summary": "context-reuse thread: Any { .. }",
+   "seconds": 3.07,
+   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=surface::tests::scaling_tests::completed_early_return_contexts_are_reused_for_certification)'",
+   "id": "test:click-verifier surface::tests::scaling_tests::completed_early_return_contexts_are_reused_for_certification",
+   "status": "new",
+   "signature": "context-reuse thread: Any { .. }"
+  },
+  {
+   "kind": "test",
+   "name": "click-verifier surface::tests::scaling_tests::early_return_finishing_shares_path_prefixes",
+   "summary": "materialized outcome facts grew faster than the paths it finishes: [36, 104, 336]; all curves: [(\"proof completion\", [90, 166, 318]), (\"proof context finishing\", [4082, 7382, 13982]), (\"contract path preparation\", [0, 0, 0]), (\"contract claim: proposition\", [7, 11, 19]), (\"path theorem premises\", [\u2026",
+   "seconds": 0.59,
+   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=surface::tests::scaling_tests::early_return_finishing_shares_path_prefixes)'",
+   "id": "test:click-verifier surface::tests::scaling_tests::early_return_finishing_shares_path_prefixes",
+   "status": "new",
+   "signature": "proposition\", [N, N, N]), (\"path theorem premises\", [\u2026"
+  },
+  {
+   "kind": "test",
+   "name": "click-verifier surface::tests::scaling_tests::early_return_finishing_shares_path_prefixes_through_64_returns",
+   "summary": "materialized outcome facts grew faster than the paths it finishes: [104, 336, 1184, 4416]; all curves: [(\"proof completion\", [166, 318, 622, 1230]), (\"proof context finishing\", [7382, 13982, 27182, 53582]), (\"contract path preparation\", [0, 0, 0, 0]), (\"contract claim: proposition\", [11, 19, 35, 67\u2026",
+   "seconds": 1.49,
+   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=surface::tests::scaling_tests::early_return_finishing_shares_path_prefixes_through_64_returns)'",
+   "id": "test:click-verifier surface::tests::scaling_tests::early_return_finishing_shares_path_prefixes_through_64_returns",
+   "status": "new",
+   "signature": "proposition\", [N, N, N, N\u2026"
+  },
+  {
+   "kind": "test",
+   "name": "click-verifier surface::tests::step_shape_scaling_tests::heap_object_stores_and_releases_cost_the_same_at_every_position",
+   "summary": "heap_objects at 12: a step's work drifts with the statements before it: [(\"assign p# = make_box();\", [167, 175, 182, 186, 192, 196, 207, 211, 214, 218, 230, 234]), (\"drop_box(p#);\", [539, 474, 464, 456, 454, 446, 440, 432, 428, 420, 414, 404]), (\"unfold tactic\", [142, 173, 181, 187, 193, 197, 203, \u2026",
+   "seconds": 0.59,
+   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=surface::tests::step_shape_scaling_tests::heap_object_stores_and_releases_cost_the_same_at_every_position)'",
+   "id": "test:click-verifier surface::tests::step_shape_scaling_tests::heap_object_stores_and_releases_cost_the_same_at_every_position",
+   "status": "new",
+   "signature": "heap_objects at N: a step's work drifts with the statements before it: [(\"assign p# = make_box();\", [N, N, N, N, N, N, N"
+  },
+  {
+   "kind": "test",
+   "name": "click-verifier surface::tests::step_shape_scaling_tests::later_loop_clauses_ignore_unreferenced_parameters",
+   "summary": "second loop work with 4/16/48 unrelated parameters: [3341, 3437, 3693]",
+   "seconds": 0.4,
+   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=surface::tests::step_shape_scaling_tests::later_loop_clauses_ignore_unreferenced_parameters)'",
+   "id": "test:click-verifier surface::tests::step_shape_scaling_tests::later_loop_clauses_ignore_unreferenced_parameters",
+   "status": "new",
+   "signature": "second loop work with N/N/N unrelated parameters: [N, N, N]"
+  },
+  {
+   "kind": "test",
+   "name": "click-verifier surface::tests::step_shape_scaling_tests::releasing_one_box_ignores_private_pointer_slots",
+   "summary": "one release scans unrelated private slots: [[489, 404], [515, 404], [565, 404], [663, 404]]",
    "seconds": 1.38,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=surface::tests::scaling_tests::framed_field_cells_back_edge_closure_follows_its_certificate)'",
-   "id": "test:click-verifier surface::tests::scaling_tests::framed_field_cells_back_edge_closure_follows_its_certificate",
+   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=surface::tests::step_shape_scaling_tests::releasing_one_box_ignores_private_pointer_slots)'",
+   "id": "test:click-verifier surface::tests::step_shape_scaling_tests::releasing_one_box_ignores_private_pointer_slots",
    "status": "new",
-   "signature": "`\u2026` remain\u2026"
+   "signature": "one release scans unrelated private slots: [[N, N], [N, N], [N, N], [N, N]]"
   },
   {
    "kind": "test",
-   "name": "clicklang::examples own_project_guide_sessions_match_the_label_example",
-   "summary": "assertion `left == right` failed: docs/concepts/own-project.md: `$ click verify label.click`",
-   "seconds": 0.96,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test examples -E 'test(=own_project_guide_sessions_match_the_label_example)'",
-   "id": "test:clicklang::examples own_project_guide_sessions_match_the_label_example",
+   "name": "click-verifier surface::tests::step_shape_scaling_tests::repeated_writing_calls_ignore_unrelated_folded_owners",
+   "summary": "catching up the call cell index revisits folded owners: [[5203, 3910, 4474, 4347], [7227, 3930, 4490, 4363], [11275, 3970, 4522, 4395], [19371, 4050, 4586, 4459]]",
+   "seconds": 1.08,
+   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=surface::tests::step_shape_scaling_tests::repeated_writing_calls_ignore_unrelated_folded_owners)'",
+   "id": "test:click-verifier surface::tests::step_shape_scaling_tests::repeated_writing_calls_ignore_unrelated_folded_owners",
    "status": "new",
-   "signature": "assertion `\u2026` failed: docs/concepts/own-project.md: `\u2026`"
+   "signature": "catching up the call cell index revisits folded owners: [[N, N, N, N], [N, N, N, N], [N, N, N, N], [N, N, N, N]]"
   },
   {
    "kind": "test",
-   "name": "clicklang::examples rbtree_erase_black_leaf_requires_the_fixup_parent",
-   "summary": "unexpected refusal: `rbtree-erase/rbtree_erase_augmented.click:556:3 (in __rb_erase_augmented)` tactic 160: `have` failed for `at(statement(4).statement(5).statement(7).statement(6).entry, child->rb_right) == at(statement(4).statement(5).statement(7).statement(5).entry, child->rb_right)`",
-   "seconds": 5.83,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test examples -E 'test(=rbtree_erase_black_leaf_requires_the_fixup_parent)'",
-   "id": "test:clicklang::examples rbtree_erase_black_leaf_requires_the_fixup_parent",
+   "name": "clicklang::bin/click audit::tests::audits_an_undecided_wide_guard_after_a_recursive_call",
+   "summary": "the undecided C guard should expand to an anchored proof `if`: import click::separation;",
+   "seconds": 0.59,
+   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --bin click -E 'test(=audit::tests::audits_an_undecided_wide_guard_after_a_recursive_call)'",
+   "id": "test:clicklang::bin/click audit::tests::audits_an_undecided_wide_guard_after_a_recursive_call",
    "status": "new",
-   "signature": "unexpected refusal: `\u2026` tactic N: `\u2026` failed for `\u2026`"
+   "signature": "the undecided C guard should expand to an anchored proof `\u2026`: import click::separation;"
   },
   {
    "kind": "test",
-   "name": "clicklang::examples rbtree_erase_black_successor_requires_its_old_parent_as_fixup_parent",
-   "summary": "unexpected refusal: `rbtree-erase/rbtree_erase_augmented.click:556:3 (in __rb_erase_augmented)` tactic 160: `have` failed for `at(statement(4).statement(5).statement(7).statement(6).entry, child->rb_right) == at(statement(4).statement(5).statement(7).statement(5).entry, child->rb_right)`",
-   "seconds": 6.11,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test examples -E 'test(=rbtree_erase_black_successor_requires_its_old_parent_as_fixup_parent)'",
-   "id": "test:clicklang::examples rbtree_erase_black_successor_requires_its_old_parent_as_fixup_parent",
+   "name": "clicklang::bin/click audit::tests::reduced_arena_init_fixtures_audit_every_site",
+   "summary": "mdtests/loop_after_proof_branch_expands.md:45:13 should audit: expansion: selected function `count_after_guard` grouped contract proof tactic 3 retained no expansion",
+   "seconds": 0.67,
+   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --bin click -E 'test(=audit::tests::reduced_arena_init_fixtures_audit_every_site)'",
+   "id": "test:clicklang::bin/click audit::tests::reduced_arena_init_fixtures_audit_every_site",
    "status": "new",
-   "signature": "unexpected refusal: `\u2026` tactic N: `\u2026` failed for `\u2026`"
+   "signature": "mdtests/loop_after_proof_branch_expands.md:N:N should audit: expansion: selected function `\u2026` grouped contract proof tac"
   },
   {
    "kind": "test",
-   "name": "clicklang::examples rbtree_erase_black_successor_requires_the_fixup_parent",
-   "summary": "unexpected refusal: `rbtree-erase/rbtree_erase_augmented.click:556:3 (in __rb_erase_augmented)` tactic 160: `have` failed for `at(statement(4).statement(5).statement(7).statement(6).entry, child->rb_right) == at(statement(4).statement(5).statement(7).statement(5).entry, child->rb_right)`",
-   "seconds": 5.76,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test examples -E 'test(=rbtree_erase_black_successor_requires_the_fixup_parent)'",
-   "id": "test:clicklang::examples rbtree_erase_black_successor_requires_the_fixup_parent",
+   "name": "clicklang::bin/click tests::verification_preserves_diagnoses_through_loop_and_contract_wrappers",
+   "summary": "loop_invariant_viewable_range_false_at_entry_is_refused_at_entry.md: internal error: proof search planned a step that Click's own check refused; this is a Click defect, not an error in the proof",
+   "seconds": 0.54,
+   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --bin click -E 'test(=tests::verification_preserves_diagnoses_through_loop_and_contract_wrappers)'",
+   "id": "test:clicklang::bin/click tests::verification_preserves_diagnoses_through_loop_and_contract_wrappers",
    "status": "new",
-   "signature": "unexpected refusal: `\u2026` tactic N: `\u2026` failed for `\u2026`"
+   "signature": "loop_invariant_viewable_range_false_at_entry_is_refused_at_entry.md: internal error: proof search planned a step that Cl"
   },
   {
    "kind": "test",
-   "name": "clicklang::examples rbtree_erase_child_successor_requires_blackening",
-   "summary": "unexpected refusal: `rbtree-erase/rbtree_erase_augmented.click:556:3 (in __rb_erase_augmented)` tactic 160: `have` failed for `at(statement(4).statement(5).statement(7).statement(6).entry, child->rb_right) == at(statement(4).statement(5).statement(7).statement(5).entry, child->rb_right)`",
-   "seconds": 5.68,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test examples -E 'test(=rbtree_erase_child_successor_requires_blackening)'",
-   "id": "test:clicklang::examples rbtree_erase_child_successor_requires_blackening",
+   "name": "clicklang::cpp_import cpp_expansion_names_the_capture_by_its_call_result",
+   "summary": "panicked at tests/cpp_import.rs:17886:5; the message is the Click source it checked",
+   "seconds": 0.51,
+   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test cpp_import -E 'test(=cpp_expansion_names_the_capture_by_its_call_result)'",
+   "id": "test:clicklang::cpp_import cpp_expansion_names_the_capture_by_its_call_result",
    "status": "new",
-   "signature": "unexpected refusal: `\u2026` tactic N: `\u2026` failed for `\u2026`"
+   "signature": "panicked at tests/cpp_import.rs:N:N; the message is the Click source it checked"
   },
   {
    "kind": "test",
-   "name": "clicklang::examples rbtree_erase_child_successor_requires_no_fixup",
-   "summary": "unexpected refusal: `rbtree-erase/rbtree_erase_augmented.click:556:3 (in __rb_erase_augmented)` tactic 160: `have` failed for `at(statement(4).statement(5).statement(7).statement(6).entry, child->rb_right) == at(statement(4).statement(5).statement(7).statement(5).entry, child->rb_right)`",
-   "seconds": 5.58,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test examples -E 'test(=rbtree_erase_child_successor_requires_no_fixup)'",
-   "id": "test:clicklang::examples rbtree_erase_child_successor_requires_no_fixup",
+   "name": "clicklang::cpp_import cpp_expansion_writes_a_branch_over_a_struct_reference_by_its_field_offline",
+   "summary": "panicked at tests/cpp_import.rs:17973:5; the message is the Click source it checked",
+   "seconds": 0.49,
+   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test cpp_import -E 'test(=cpp_expansion_writes_a_branch_over_a_struct_reference_by_its_field_offline)'",
+   "id": "test:clicklang::cpp_import cpp_expansion_writes_a_branch_over_a_struct_reference_by_its_field_offline",
    "status": "new",
-   "signature": "unexpected refusal: `\u2026` tactic N: `\u2026` failed for `\u2026`"
+   "signature": "panicked at tests/cpp_import.rs:N:N; the message is the Click source it checked"
   },
   {
    "kind": "test",
-   "name": "clicklang::examples rbtree_erase_child_successor_requires_parent_color_write",
-   "summary": "unexpected refusal: `rbtree-erase/rbtree_erase_augmented.click:556:3 (in __rb_erase_augmented)` tactic 160: `have` failed for `at(statement(4).statement(5).statement(7).statement(6).entry, child->rb_right) == at(statement(4).statement(5).statement(7).statement(5).entry, child->rb_right)`",
-   "seconds": 6.42,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test examples -E 'test(=rbtree_erase_child_successor_requires_parent_color_write)'",
-   "id": "test:clicklang::examples rbtree_erase_child_successor_requires_parent_color_write",
+   "name": "clicklang::cpp_import scalar_int32_profile_joins_a_caught_throw_inside_conditional_cleanup",
+   "summary": "expand the mixed outcome proof: `demo.click:28:11 (in caller)` proof step tactic 2: kernel rejected the checked `ensuring` interface: a branch arm does not reach the shared continuation",
+   "seconds": 0.66,
+   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test cpp_import -E 'test(=scalar_int32_profile_joins_a_caught_throw_inside_conditional_cleanup)'",
+   "id": "test:clicklang::cpp_import scalar_int32_profile_joins_a_caught_throw_inside_conditional_cleanup",
    "status": "new",
-   "signature": "unexpected refusal: `\u2026` tactic N: `\u2026` failed for `\u2026`"
+   "signature": "a branch arm does not reach the shared continuation"
   },
   {
    "kind": "test",
-   "name": "clicklang::examples rbtree_erase_deep_black_leaf_requires_the_splice_parent",
-   "summary": "unexpected refusal: `rbtree-erase/rbtree_erase_augmented.click:556:3 (in __rb_erase_augmented)` tactic 160: `have` failed for `at(statement(4).statement(5).statement(7).statement(6).entry, child->rb_right) == at(statement(4).statement(5).statement(7).statement(5).entry, child->rb_right)`",
-   "seconds": 6.51,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test examples -E 'test(=rbtree_erase_deep_black_leaf_requires_the_splice_parent)'",
-   "id": "test:clicklang::examples rbtree_erase_deep_black_leaf_requires_the_splice_parent",
+   "name": "clicklang::documentation local_markdown_links_resolve",
+   "summary": "broken local links: /home/runner/work/click/click/docs/internals/proof-objects.md: local link ../../src/surface/proof/driver/branching.rs escapes docs/ and won't be published",
+   "seconds": 1.14,
+   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test documentation -E 'test(=local_markdown_links_resolve)'",
+   "id": "test:clicklang::documentation local_markdown_links_resolve",
    "status": "new",
-   "signature": "unexpected refusal: `\u2026` tactic N: `\u2026` failed for `\u2026`"
-  },
-  {
-   "kind": "test",
-   "name": "clicklang::examples rbtree_erase_deep_successor_refuses_the_wrong_replacement_parent",
-   "summary": "unexpected refusal: `rbtree-erase/rbtree_erase_augmented.click:556:3 (in __rb_erase_augmented)` tactic 160: `have` failed for `at(statement(4).statement(5).statement(7).statement(6).entry, child->rb_right) == at(statement(4).statement(5).statement(7).statement(5).entry, child->rb_right)`",
-   "seconds": 5.63,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test examples -E 'test(=rbtree_erase_deep_successor_refuses_the_wrong_replacement_parent)'",
-   "id": "test:clicklang::examples rbtree_erase_deep_successor_refuses_the_wrong_replacement_parent",
-   "status": "new",
-   "signature": "unexpected refusal: `\u2026` tactic N: `\u2026` failed for `\u2026`"
-  },
-  {
-   "kind": "test",
-   "name": "clicklang::examples rbtree_erase_general_explicit_closers_preserve_ownership",
-   "summary": "called `Result::unwrap()` on an `Err` value: `rbtree-erase/rbtree_erase_augmented.click:556:3 (in __rb_erase_augmented)` tactic 160: `have` failed for `at(statement(4).statement(5).statement(7).statement(6).entry, child->rb_right) == at(statement(4).statement(5).statement(7).statement(5).entry, chi\u2026",
-   "seconds": 8.42,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test examples -E 'test(=rbtree_erase_general_explicit_closers_preserve_ownership)'",
-   "id": "test:clicklang::examples rbtree_erase_general_explicit_closers_preserve_ownership",
-   "status": "new",
-   "signature": "called `\u2026` on an `\u2026` value: `\u2026` tactic N: `\u2026` failed for `at(statement(N).statement(N).statement(N).statement(N).entry, "
-  },
-  {
-   "kind": "test",
-   "name": "clicklang::examples rbtree_erase_left_child_requires_blackening",
-   "summary": "unexpected refusal: `rbtree-erase/rbtree_erase_augmented.click:556:3 (in __rb_erase_augmented)` tactic 160: `have` failed for `at(statement(4).statement(5).statement(7).statement(6).entry, child->rb_right) == at(statement(4).statement(5).statement(7).statement(5).entry, child->rb_right)`",
-   "seconds": 6.93,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test examples -E 'test(=rbtree_erase_left_child_requires_blackening)'",
-   "id": "test:clicklang::examples rbtree_erase_left_child_requires_blackening",
-   "status": "new",
-   "signature": "unexpected refusal: `\u2026` tactic N: `\u2026` failed for `\u2026`"
-  },
-  {
-   "kind": "test",
-   "name": "clicklang::examples rbtree_erase_left_child_requires_no_fixup",
-   "summary": "unexpected refusal: `rbtree-erase/rbtree_erase_augmented.click:556:3 (in __rb_erase_augmented)` tactic 160: `have` failed for `at(statement(4).statement(5).statement(7).statement(6).entry, child->rb_right) == at(statement(4).statement(5).statement(7).statement(5).entry, child->rb_right)`",
-   "seconds": 5.56,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test examples -E 'test(=rbtree_erase_left_child_requires_no_fixup)'",
-   "id": "test:clicklang::examples rbtree_erase_left_child_requires_no_fixup",
-   "status": "new",
-   "signature": "unexpected refusal: `\u2026` tactic N: `\u2026` failed for `\u2026`"
-  },
-  {
-   "kind": "test",
-   "name": "clicklang::examples rbtree_erase_red_leaf_requires_no_fixup",
-   "summary": "unexpected refusal: `rbtree-erase/rbtree_erase_augmented.click:556:3 (in __rb_erase_augmented)` tactic 160: `have` failed for `at(statement(4).statement(5).statement(7).statement(6).entry, child->rb_right) == at(statement(4).statement(5).statement(7).statement(5).entry, child->rb_right)`",
-   "seconds": 6.35,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test examples -E 'test(=rbtree_erase_red_leaf_requires_no_fixup)'",
-   "id": "test:clicklang::examples rbtree_erase_red_leaf_requires_no_fixup",
-   "status": "new",
-   "signature": "unexpected refusal: `\u2026` tactic N: `\u2026` failed for `\u2026`"
-  },
-  {
-   "kind": "test",
-   "name": "clicklang::examples rbtree_erase_red_successor_requires_no_fixup",
-   "summary": "unexpected refusal: `rbtree-erase/rbtree_erase_augmented.click:556:3 (in __rb_erase_augmented)` tactic 160: `have` failed for `at(statement(4).statement(5).statement(7).statement(6).entry, child->rb_right) == at(statement(4).statement(5).statement(7).statement(5).entry, child->rb_right)`",
-   "seconds": 5.84,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test examples -E 'test(=rbtree_erase_red_successor_requires_no_fixup)'",
-   "id": "test:clicklang::examples rbtree_erase_red_successor_requires_no_fixup",
-   "status": "new",
-   "signature": "unexpected refusal: `\u2026` tactic N: `\u2026` failed for `\u2026`"
-  },
-  {
-   "kind": "test",
-   "name": "clicklang::examples rbtree_erase_refuses_a_skipped_left_child_parent_color",
-   "summary": "unexpected refusal: `rbtree-erase/rbtree_erase_augmented.click:556:3 (in __rb_erase_augmented)` tactic 160: `have` failed for `at(statement(4).statement(5).statement(7).statement(6).entry, child->rb_right) == at(statement(4).statement(5).statement(7).statement(5).entry, child->rb_right)`",
-   "seconds": 6.42,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test examples -E 'test(=rbtree_erase_refuses_a_skipped_left_child_parent_color)'",
-   "id": "test:clicklang::examples rbtree_erase_refuses_a_skipped_left_child_parent_color",
-   "status": "new",
-   "signature": "unexpected refusal: `\u2026` tactic N: `\u2026` failed for `\u2026`"
-  },
-  {
-   "kind": "test",
-   "name": "clicklang::examples rbtree_erase_refuses_a_skipped_right_child_parent_color",
-   "summary": "unexpected refusal: `rbtree-erase/rbtree_erase_augmented.click:556:3 (in __rb_erase_augmented)` tactic 160: `have` failed for `at(statement(4).statement(5).statement(7).statement(6).entry, child->rb_right) == at(statement(4).statement(5).statement(7).statement(5).entry, child->rb_right)`",
-   "seconds": 5.78,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test examples -E 'test(=rbtree_erase_refuses_a_skipped_right_child_parent_color)'",
-   "id": "test:clicklang::examples rbtree_erase_refuses_a_skipped_right_child_parent_color",
-   "status": "new",
-   "signature": "unexpected refusal: `\u2026` tactic N: `\u2026` failed for `\u2026`"
-  },
-  {
-   "kind": "test",
-   "name": "clicklang::examples rbtree_erase_refuses_a_skipped_root_replacement",
-   "summary": "unexpected refusal: `rbtree-erase/rbtree_erase_augmented.click:556:3 (in __rb_erase_augmented)` tactic 160: `have` failed for `at(statement(4).statement(5).statement(7).statement(6).entry, child->rb_right) == at(statement(4).statement(5).statement(7).statement(5).entry, child->rb_right)`",
-   "seconds": 6.7,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test examples -E 'test(=rbtree_erase_refuses_a_skipped_root_replacement)'",
-   "id": "test:clicklang::examples rbtree_erase_refuses_a_skipped_root_replacement",
-   "status": "new",
-   "signature": "unexpected refusal: `\u2026` tactic N: `\u2026` failed for `\u2026`"
-  },
-  {
-   "kind": "test",
-   "name": "clicklang::examples rbtree_erase_right_child_requires_blackening",
-   "summary": "unexpected refusal: `rbtree-erase/rbtree_erase_augmented.click:556:3 (in __rb_erase_augmented)` tactic 160: `have` failed for `at(statement(4).statement(5).statement(7).statement(6).entry, child->rb_right) == at(statement(4).statement(5).statement(7).statement(5).entry, child->rb_right)`",
-   "seconds": 6.21,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test examples -E 'test(=rbtree_erase_right_child_requires_blackening)'",
-   "id": "test:clicklang::examples rbtree_erase_right_child_requires_blackening",
-   "status": "new",
-   "signature": "unexpected refusal: `\u2026` tactic N: `\u2026` failed for `\u2026`"
-  },
-  {
-   "kind": "test",
-   "name": "clicklang::examples rbtree_erase_right_child_requires_no_fixup",
-   "summary": "unexpected refusal: `rbtree-erase/rbtree_erase_augmented.click:556:3 (in __rb_erase_augmented)` tactic 160: `have` failed for `at(statement(4).statement(5).statement(7).statement(6).entry, child->rb_right) == at(statement(4).statement(5).statement(7).statement(5).entry, child->rb_right)`",
-   "seconds": 6.08,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test examples -E 'test(=rbtree_erase_right_child_requires_no_fixup)'",
-   "id": "test:clicklang::examples rbtree_erase_right_child_requires_no_fixup",
-   "status": "new",
-   "signature": "unexpected refusal: `\u2026` tactic N: `\u2026` failed for `\u2026`"
-  },
-  {
-   "kind": "test",
-   "name": "clicklang::examples rbtree_erase_successor_refuses_a_skipped_parent_color_write",
-   "summary": "unexpected refusal: `rbtree-erase/rbtree_erase_augmented.click:556:3 (in __rb_erase_augmented)` tactic 160: `have` failed for `at(statement(4).statement(5).statement(7).statement(6).entry, child->rb_right) == at(statement(4).statement(5).statement(7).statement(5).entry, child->rb_right)`",
-   "seconds": 6.47,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test examples -E 'test(=rbtree_erase_successor_refuses_a_skipped_parent_color_write)'",
-   "id": "test:clicklang::examples rbtree_erase_successor_refuses_a_skipped_parent_color_write",
-   "status": "new",
-   "signature": "unexpected refusal: `\u2026` tactic N: `\u2026` failed for `\u2026`"
-  },
-  {
-   "kind": "test",
-   "name": "clicklang::examples rbtree_erase_successor_requires_root_replacement",
-   "summary": "unexpected refusal: `rbtree-erase/rbtree_erase_augmented.click:556:3 (in __rb_erase_augmented)` tactic 160: `have` failed for `at(statement(4).statement(5).statement(7).statement(6).entry, child->rb_right) == at(statement(4).statement(5).statement(7).statement(5).entry, child->rb_right)`",
-   "seconds": 6.44,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test examples -E 'test(=rbtree_erase_successor_requires_root_replacement)'",
-   "id": "test:clicklang::examples rbtree_erase_successor_requires_root_replacement",
-   "status": "new",
-   "signature": "unexpected refusal: `\u2026` tactic N: `\u2026` failed for `\u2026`"
-  },
-  {
-   "kind": "test",
-   "name": "clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_proves_original_body",
-   "summary": "called `Result::unwrap()` on an `Err` value: `3699:7 (in adler2::Adler32::compute)` (loop 2 invariant bundle preservation): loop closure stopped without retaining an individual obligation; the failure applies to the bundle search: verification budget exhausted inside tactic `implicit loop closer` i\u2026",
-   "seconds": 21.53,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test rust_import -E 'test(=adler2_helpers::charon_adler2_small_batch_compute_proves_original_body)'",
-   "id": "test:clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_proves_original_body",
-   "status": "new",
-   "signature": "verification budget exhausted inside tactic `\u2026` i\u2026"
-  },
-  {
-   "kind": "test",
-   "name": "clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_rejects_false_final_checksum",
-   "summary": "`3699:7 (in adler2::Adler32::compute)` (loop 2 invariant bundle preservation): loop closure stopped without retaining an individual obligation; the failure applies to the bundle search: verification budget exhausted inside tactic `implicit loop closer` in `3699:7` exhausted its deterministic smart \u2026",
-   "seconds": 10.06,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test rust_import -E 'test(=adler2_helpers::charon_adler2_small_batch_compute_rejects_false_final_checksum)'",
-   "id": "test:clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_rejects_false_final_checksum",
-   "status": "new",
-   "signature": "`\u2026` (loop N invariant bundle preservation): loop closure stopped without retaining an individual obligation; the failure"
-  },
-  {
-   "kind": "test",
-   "name": "clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_rejects_false_induction_and_final_bounds",
-   "summary": "`3699:7 (in adler2::Adler32::compute)` (loop 2 invariant bundle preservation): loop closure stopped without retaining an individual obligation; the failure applies to the bundle search: verification budget exhausted inside tactic `implicit loop closer` in `3699:7` exhausted its deterministic smart \u2026",
-   "seconds": 12.01,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test rust_import -E 'test(=adler2_helpers::charon_adler2_small_batch_compute_rejects_false_induction_and_final_bounds)'",
-   "id": "test:clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_rejects_false_induction_and_final_bounds",
-   "status": "new",
-   "signature": "`\u2026` (loop N invariant bundle preservation): loop closure stopped without retaining an individual obligation; the failure"
-  },
-  {
-   "kind": "test",
-   "name": "clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_rejects_false_recombined_prefix_a",
-   "summary": "`3699:7 (in adler2::Adler32::compute)` (loop 2 invariant bundle preservation): loop closure stopped without retaining an individual obligation; the failure applies to the bundle search: verification budget exhausted inside tactic `implicit loop closer` in `3699:7` exhausted its deterministic smart \u2026",
-   "seconds": 9.99,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test rust_import -E 'test(=adler2_helpers::charon_adler2_small_batch_compute_rejects_false_recombined_prefix_a)'",
-   "id": "test:clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_rejects_false_recombined_prefix_a",
-   "status": "new",
-   "signature": "`\u2026` (loop N invariant bundle preservation): loop closure stopped without retaining an individual obligation; the failure"
-  },
-  {
-   "kind": "test",
-   "name": "clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_rejects_false_recombined_prefix_b",
-   "summary": "`3699:7 (in adler2::Adler32::compute)` (loop 2 invariant bundle preservation): loop closure stopped without retaining an individual obligation; the failure applies to the bundle search: verification budget exhausted inside tactic `implicit loop closer` in `3699:7` exhausted its deterministic smart \u2026",
-   "seconds": 17.14,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test rust_import -E 'test(=adler2_helpers::charon_adler2_small_batch_compute_rejects_false_recombined_prefix_b)'",
-   "id": "test:clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_rejects_false_recombined_prefix_b",
-   "status": "new",
-   "signature": "`\u2026` (loop N invariant bundle preservation): loop closure stopped without retaining an individual obligation; the failure"
-  },
-  {
-   "kind": "test",
-   "name": "clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_rejects_false_tail_state_and_ranking",
-   "summary": "`3699:7 (in adler2::Adler32::compute)` (loop 2 invariant bundle preservation): loop closure stopped without retaining an individual obligation; the failure applies to the bundle search: verification budget exhausted inside tactic `implicit loop closer` in `3699:7` exhausted its deterministic smart \u2026",
-   "seconds": 17.24,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test rust_import -E 'test(=adler2_helpers::charon_adler2_small_batch_compute_rejects_false_tail_state_and_ranking)'",
-   "id": "test:clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_rejects_false_tail_state_and_ranking",
-   "status": "new",
-   "signature": "`\u2026` (loop N invariant bundle preservation): loop closure stopped without retaining an individual obligation; the failure"
-  },
-  {
-   "kind": "test",
-   "name": "clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_rejects_false_vector_prefix_a",
-   "summary": "`3699:7 (in adler2::Adler32::compute)` (loop 2 invariant bundle preservation): loop closure stopped without retaining an individual obligation; the failure applies to the bundle search: verification budget exhausted inside tactic `implicit loop closer` in `3699:7` exhausted its deterministic smart \u2026",
-   "seconds": 15.99,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test rust_import -E 'test(=adler2_helpers::charon_adler2_small_batch_compute_rejects_false_vector_prefix_a)'",
-   "id": "test:clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_rejects_false_vector_prefix_a",
-   "status": "new",
-   "signature": "`\u2026` (loop N invariant bundle preservation): loop closure stopped without retaining an individual obligation; the failure"
-  },
-  {
-   "kind": "test",
-   "name": "clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_rejects_stale_scalar_a",
-   "summary": "`3699:7 (in adler2::Adler32::compute)` (loop 2 invariant bundle preservation): loop closure stopped without retaining an individual obligation; the failure applies to the bundle search: verification budget exhausted inside tactic `implicit loop closer` in `3699:7` exhausted its deterministic smart \u2026",
-   "seconds": 16.47,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test rust_import -E 'test(=adler2_helpers::charon_adler2_small_batch_compute_rejects_stale_scalar_a)'",
-   "id": "test:clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_rejects_stale_scalar_a",
-   "status": "new",
-   "signature": "`\u2026` (loop N invariant bundle preservation): loop closure stopped without retaining an individual obligation; the failure"
-  },
-  {
-   "kind": "test",
-   "name": "clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_rejects_wrong_scalar_byte",
-   "summary": "`3699:7 (in adler2::Adler32::compute)` (loop 2 invariant bundle preservation): loop closure stopped without retaining an individual obligation; the failure applies to the bundle search: verification budget exhausted inside tactic `implicit loop closer` in `3699:7` exhausted its deterministic smart \u2026",
-   "seconds": 19.14,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test rust_import -E 'test(=adler2_helpers::charon_adler2_small_batch_compute_rejects_wrong_scalar_byte)'",
-   "id": "test:clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_rejects_wrong_scalar_byte",
-   "status": "new",
-   "signature": "`\u2026` (loop N invariant bundle preservation): loop closure stopped without retaining an individual obligation; the failure"
-  },
-  {
-   "kind": "test",
-   "name": "clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_tools_recheck_original_contract",
-   "summary": "[\"profile\"]: stdout: Click proof profile (smart >= 100ms, simple >= 500ms, control >= 2.000s; crash-containment bound 600.000s per project)",
-   "seconds": 39.88,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test rust_import -E 'test(=adler2_helpers::charon_adler2_small_batch_compute_tools_recheck_original_contract)'",
-   "id": "test:clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_tools_recheck_original_contract",
-   "status": "new",
-   "signature": "[\"profile\"]: stdout: Click proof profile (smart >= Nms, simple >= Nms, control >= N.Ns; crash-containment bound N.Ns per"
-  },
-  {
-   "kind": "audit",
-   "name": "mdtests/rb_replace_node_with_children.md",
-   "summary": "`rb_replace_node_with_children.md:240:3 (in rb_replace_node)` tactic 84: `have` failed for `at(statement(4).exit, new->rb_left) == at(statement(4).entry, new->rb_left)`",
-   "seconds": 0.0,
-   "reproduce": "cargo run --release --bin click -- audit mdtests/rb_replace_node_with_children.md",
-   "id": "audit:mdtests/rb_replace_node_with_children.md",
-   "status": "persisting",
-   "signature": "`\u2026` tactic N: `\u2026` failed for `\u2026`"
-  },
-  {
-   "kind": "audit",
-   "name": "mdtests/solve_drops_a_conjunct_of_a_guarded_memset_postcondition.md:28:1",
-   "summary": "retained replay: `solve_drops_a_conjunct_of_a_guarded_memset_postcondition.md:28:3 (in fill)` tactic 2: `have` failed for `click::bytes::all_equal(dst, 0u64, 4u64, 7u8)`: `solve_drops_a_conjunct_of_a_guarded_memset_postcondition.md:28:3 (in fill)` proof step tactic 2 > have body tactic 2 > have bod\u2026",
-   "seconds": 0.0,
-   "reproduce": "cargo run --release --bin click -- audit --claim mdtests/solve_drops_a_conjunct_of_a_guarded_memset_postcondition.md:28:1 mdtests/solve_drops_a_conjunct_of_a_guarded_memset_postcondition.md",
-   "id": "audit:mdtests/solve_drops_a_conjunct_of_a_guarded_memset_postcondition.md:28:1",
-   "status": "persisting",
-   "signature": "`\u2026` proof step tactic N > have body tactic N > have bod\u2026"
-  },
-  {
-   "kind": "audit",
-   "name": "mdtests/strcmp_content.md:42:9",
-   "summary": "retained replay: `strcmp_content.md:38:3 (in empty)` tactic 1: `have` failed for `click::bytes::same_content((((\"compare.c\"::empty.string_literal(0) as (int8 *)) as (int8 *)) as (const uint8 *)), 0u64, (((\"compare.c\"::empty.string_literal(1) as (int8 *)) as (int8 *)) as (const uint8 *)), 0u64)`: `s\u2026",
-   "seconds": 0.0,
-   "reproduce": "cargo run --release --bin click -- audit --claim mdtests/strcmp_content.md:42:9 mdtests/strcmp_content.md",
-   "id": "audit:mdtests/strcmp_content.md:42:9",
-   "status": "persisting",
-   "signature": "`s\u2026"
-  },
-  {
-   "kind": "example",
-   "name": "rbtree/rbtree-erase",
-   "summary": "sidecar `examples/rbtree/rbtree-erase/rbtree_erase_augmented.click` failed: `rbtree-erase/rbtree_erase_augmented.click:556:3 (in __rb_erase_augmented)` tactic 160: `have` failed for `at(statement(4).statement(5).statement(7).statement(6).entry, child->rb_right) == at(statement(4).statement(5).state\u2026",
-   "seconds": 8.58,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_EXAMPLE=rbtree/rbtree-erase cargo test --test examples -- --exact example_projects",
-   "id": "example:rbtree/rbtree-erase",
-   "status": "persisting",
-   "signature": "sidecar `\u2026` failed: `\u2026` tactic N: `\u2026` failed for `at(statement(N).statement(N).statement(N).statement(N).entry, child->r"
-  },
-  {
-   "kind": "mdtest",
-   "name": "rb_replace_node_with_children.md",
-   "summary": "expected pass, but failed: `118:3 (in rb_replace_node)` tactic 84: `have` failed for `at(statement(4).exit, new->rb_left) == at(statement(4).entry, new->rb_left)`",
-   "seconds": 3.93,
-   "reproduce": "RUST_MIN_STACK=8388608 MDTEST_FILTER=rb_replace_node_with_children.md cargo test --test mdtests -- --exact mdtests",
-   "id": "mdtest:rb_replace_node_with_children.md",
-   "status": "persisting",
-   "signature": "expected pass, but failed: `\u2026` tactic N: `\u2026` failed for `\u2026`"
-  },
-  {
-   "kind": "test",
-   "name": "click-verifier program_tests::linux_rbtree::linux_rbtree_locked_contracts_verify_offline",
-   "summary": "offline pinned rbtree verification finishes: Any { .. }",
-   "seconds": 6.33,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=program_tests::linux_rbtree::linux_rbtree_locked_contracts_verify_offline)'",
-   "id": "test:click-verifier program_tests::linux_rbtree::linux_rbtree_locked_contracts_verify_offline",
-   "status": "persisting",
-   "signature": "offline pinned rbtree verification finishes: Any { .. }"
-  },
-  {
-   "kind": "test",
-   "name": "click-verifier surface::tests::expansion_tests::replacement_with_children_preserves_pointer_values_across_stores",
-   "summary": "the original replacement must cold verify after expansion: \"`118:3 (in rb_replace_node)` tactic 84: `have` failed for `at(statement(4).exit, new->rb_left) == at(statement(4).entry, new->rb_left)`\\n  error kind: unsuccessful search\\n  tactic: close\\n  this read may have changed since the retained_st\u2026",
-   "seconds": 4.42,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=surface::tests::expansion_tests::replacement_with_children_preserves_pointer_values_across_stores)'",
-   "id": "test:click-verifier surface::tests::expansion_tests::replacement_with_children_preserves_pointer_values_across_stores",
-   "status": "persisting",
-   "signature": "close\\n  this read may have changed since the retained_st\u2026"
+   "signature": "broken local links: /home/runner/work/click/click/docs/internals/proof-objects.md: local link ../../src/surface/proof/dr"
   }
  ],
  "fixed": [
-  "audit:examples/rbtree/rbtree-augmented/rbtree_size_recompute_model.click",
-  "audit:examples/rbtree/rbtree-erase/rbtree_erase_color_flips_red_all.click",
-  "audit:mdtests/cpp_class_template_const_overloads.md:56:1",
-  "audit:mdtests/model_payload_null_pointer.md",
-  "audit:mdtests/partial_join_return_bare_close.md:62:31",
-  "audit:mdtests/rewrite_pointer_null_into_an_address.md:72:17",
-  "example:rbtree/rbtree-augmented",
-  "mdtest:a_pointer_field_fact_is_not_carried_across_a_store_to_the_field.md",
-  "mdtest:a_store_to_a_retained_child_read_is_not_framed.md",
-  "mdtest:loop_node_link_rejects_store_to_same_link.md",
-  "mdtest:rb_first_rejects_wrong_frame_parent.md",
-  "test:click-verifier surface::proof::smart_closures::signed_intervals::tests::signed_interval_operations_expand_and_replay_without_certificates",
-  "test:click-verifier surface::tests::scaling_tests::owned_parameter_field_store_work_is_flat",
-  "test:click-verifier surface::tests::tactic_tests::statement_steps::scaling_tests::named_fold_obligation_source_selects_only_its_arm",
-  "test:clicklang::documentation local_markdown_links_resolve",
-  "test:clicklang::examples rbtree_erase_color_flips_red_all_requires_left_detached_child_link",
-  "test:clicklang::examples rbtree_erase_color_flips_red_all_requires_left_inner_parent_link",
-  "test:clicklang::examples rbtree_erase_color_general_flips_outer_left_requires_parent_child_link",
-  "test:clicklang::examples rbtree_erase_color_general_flips_red_exit_left_requires_parent_link",
-  "test:clicklang::examples rbtree_erase_color_general_flips_red_exit_left_requires_sibling_link",
-  "test:clicklang::examples rbtree_erase_color_general_inner_left_requires_attached_old_sibling",
-  "test:clicklang::examples rbtree_erase_color_general_inner_left_requires_detached_inner_child",
-  "test:clicklang::examples rbtree_erase_color_general_outer_left_requires_sibling_child_link",
-  "test:clicklang::examples rbtree_erase_color_general_outer_nonempty_left_requires_near_link",
-  "test:clicklang::examples rbtree_erase_color_general_red_sibling_left_requires_sibling_link",
-  "test:clicklang::examples rbtree_erase_color_general_red_sibling_outer_left_requires_second_parent_link",
-  "test:clicklang::rust_import adler2_helpers::charon_adler2_general_compute_tools_recheck_original_contract"
+  "audit:examples/rbtree/rbtree-erase/rbtree_erase_augmented.click",
+  "audit:examples/rbtree/rbtree-model/rbtree_erase_child.click:735:88",
+  "audit:examples/rbtree/rbtree-model/rbtree_model.click:6994:13",
+  "audit:examples/rbtree/rbtree-model/rbtree_model.click:7086:13",
+  "audit:mdtests/equal_object_origins_frame_neighbor_fields.md",
+  "audit:mdtests/rb_replace_node_with_children.md",
+  "audit:mdtests/rotation_model_preserved.md",
+  "audit:mdtests/solve_drops_a_conjunct_of_a_guarded_memset_postcondition.md:28:1",
+  "audit:mdtests/strcmp_content.md:42:9",
+  "audit:mdtests/unfold_region_then_write_a_descriptor_of_its_type.md",
+  "example:rbtree/rbtree-erase",
+  "integration:json-c-array-delete-tail",
+  "lowering:fact-stability differs",
+  "mdtest:equal_object_origins_frame_neighbor_fields.md",
+  "mdtest:rb_replace_node_keeps_parent_link.md",
+  "mdtest:rb_replace_node_with_children.md",
+  "mdtest:rotation_model_preserved.md",
+  "mdtest:unfold_region_then_write_a_descriptor_of_its_type.md",
+  "test:click-kernel kernel::equality_graph::machine_relations_tests::scaling_tests::widened_native_narrow_operators_are_linear",
+  "test:click-verifier program_tests::linux_rbtree::linux_rbtree_locked_contracts_verify_offline",
+  "test:click-verifier surface::proof::raise_lower_audit::tests::native_equalities_over_retained_folds_raise_as_integer_observations",
+  "test:click-verifier surface::tests::expansion_tests::borrowed_resource_receipts_survive_post_return_folds",
+  "test:click-verifier surface::tests::expansion_tests::quantified_old_equality_keeps_its_introduced_binder",
+  "test:click-verifier surface::tests::expansion_tests::replacement_with_children_preserves_pointer_values_across_stores",
+  "test:click-verifier surface::tests::scaling_tests::framed_field_cells_back_edge_closure_follows_its_certificate",
+  "test:clicklang::examples own_project_guide_sessions_match_the_label_example",
+  "test:clicklang::examples rbtree_erase_black_leaf_requires_the_fixup_parent",
+  "test:clicklang::examples rbtree_erase_black_successor_requires_its_old_parent_as_fixup_parent",
+  "test:clicklang::examples rbtree_erase_black_successor_requires_the_fixup_parent",
+  "test:clicklang::examples rbtree_erase_child_successor_requires_blackening",
+  "test:clicklang::examples rbtree_erase_child_successor_requires_no_fixup",
+  "test:clicklang::examples rbtree_erase_child_successor_requires_parent_color_write",
+  "test:clicklang::examples rbtree_erase_deep_black_leaf_requires_the_splice_parent",
+  "test:clicklang::examples rbtree_erase_deep_successor_refuses_the_wrong_replacement_parent",
+  "test:clicklang::examples rbtree_erase_general_explicit_closers_preserve_ownership",
+  "test:clicklang::examples rbtree_erase_left_child_requires_blackening",
+  "test:clicklang::examples rbtree_erase_left_child_requires_no_fixup",
+  "test:clicklang::examples rbtree_erase_red_leaf_requires_no_fixup",
+  "test:clicklang::examples rbtree_erase_red_successor_requires_no_fixup",
+  "test:clicklang::examples rbtree_erase_refuses_a_skipped_left_child_parent_color",
+  "test:clicklang::examples rbtree_erase_refuses_a_skipped_right_child_parent_color",
+  "test:clicklang::examples rbtree_erase_refuses_a_skipped_root_replacement",
+  "test:clicklang::examples rbtree_erase_right_child_requires_blackening",
+  "test:clicklang::examples rbtree_erase_right_child_requires_no_fixup",
+  "test:clicklang::examples rbtree_erase_successor_refuses_a_skipped_parent_color_write",
+  "test:clicklang::examples rbtree_erase_successor_requires_root_replacement",
+  "test:clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_proves_original_body",
+  "test:clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_rejects_false_final_checksum",
+  "test:clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_rejects_false_induction_and_final_bounds",
+  "test:clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_rejects_false_recombined_prefix_a",
+  "test:clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_rejects_false_recombined_prefix_b",
+  "test:clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_rejects_false_tail_state_and_ranking",
+  "test:clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_rejects_false_vector_prefix_a",
+  "test:clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_rejects_stale_scalar_a",
+  "test:clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_rejects_wrong_scalar_byte",
+  "test:clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_tools_recheck_original_contract"
  ],
- "not_run": [],
+ "not_run": [
+  "clippy:clippy"
+ ],
  "groups": [
   {
-   "signature": "unexpected refusal: `\u2026` tactic N: `\u2026` failed for `\u2026`",
+   "signature": "cold replay: `\u2026`: checked-only verification forbids implicit tail; write its proof steps explicitly",
    "ids": [
-    "test:clicklang::examples rbtree_erase_black_leaf_requires_the_fixup_parent",
-    "test:clicklang::examples rbtree_erase_black_successor_requires_its_old_parent_as_fixup_parent",
-    "test:clicklang::examples rbtree_erase_black_successor_requires_the_fixup_parent",
-    "test:clicklang::examples rbtree_erase_child_successor_requires_blackening",
-    "test:clicklang::examples rbtree_erase_child_successor_requires_no_fixup",
-    "test:clicklang::examples rbtree_erase_child_successor_requires_parent_color_write",
-    "test:clicklang::examples rbtree_erase_deep_black_leaf_requires_the_splice_parent",
-    "test:clicklang::examples rbtree_erase_deep_successor_refuses_the_wrong_replacement_parent",
-    "test:clicklang::examples rbtree_erase_left_child_requires_blackening",
-    "test:clicklang::examples rbtree_erase_left_child_requires_no_fixup",
-    "test:clicklang::examples rbtree_erase_red_leaf_requires_no_fixup",
-    "test:clicklang::examples rbtree_erase_red_successor_requires_no_fixup",
-    "test:clicklang::examples rbtree_erase_refuses_a_skipped_left_child_parent_color",
-    "test:clicklang::examples rbtree_erase_refuses_a_skipped_right_child_parent_color",
-    "test:clicklang::examples rbtree_erase_refuses_a_skipped_root_replacement",
-    "test:clicklang::examples rbtree_erase_right_child_requires_blackening",
-    "test:clicklang::examples rbtree_erase_right_child_requires_no_fixup",
-    "test:clicklang::examples rbtree_erase_successor_refuses_a_skipped_parent_color_write",
-    "test:clicklang::examples rbtree_erase_successor_requires_root_replacement"
+    "audit:mdtests/a_refuted_match_arm_bridge_at_function_exit_is_checked.md:27:5",
+    "audit:mdtests/a_refuted_match_arm_bridge_at_function_exit_uses_propagated_false.md:25:5",
+    "audit:mdtests/match_after_deferred_outcome_guard.md:19:5",
+    "audit:mdtests/partial_join_return_bare_close.md:62:31"
    ]
   },
   {
-   "signature": "`\u2026` (loop N invariant bundle preservation): loop closure stopped without retaining an individual obligation; the failure",
+   "signature": "panicked at tests/cpp_import.rs:N:N; the message is the Click source it checked",
    "ids": [
-    "test:clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_rejects_false_final_checksum",
-    "test:clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_rejects_false_induction_and_final_bounds",
-    "test:clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_rejects_false_recombined_prefix_a",
-    "test:clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_rejects_false_recombined_prefix_b",
-    "test:clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_rejects_false_tail_state_and_ranking",
-    "test:clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_rejects_false_vector_prefix_a",
-    "test:clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_rejects_stale_scalar_a",
-    "test:clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_rejects_wrong_scalar_byte"
-   ]
-  },
-  {
-   "signature": "current goal is an equality fact",
-   "ids": [
-    "audit:examples/rbtree/rbtree-model/rbtree_erase_child.click:735:88",
-    "audit:examples/rbtree/rbtree-model/rbtree_model.click:6994:13",
-    "audit:examples/rbtree/rbtree-model/rbtree_model.click:7086:13"
-   ]
-  },
-  {
-   "signature": "`\u2026` tactic N: `\u2026` failed for `\u2026`",
-   "ids": [
-    "audit:examples/rbtree/rbtree-erase/rbtree_erase_augmented.click",
-    "audit:mdtests/rb_replace_node_with_children.md"
+    "test:clicklang::cpp_import cpp_expansion_names_the_capture_by_its_call_result",
+    "test:clicklang::cpp_import cpp_expansion_writes_a_branch_over_a_struct_reference_by_its_field_offline"
    ]
   }
  ],
  "slowest": [
   {
    "id": "test:click-verifier surface::tests::execution_tests::every_mdtest_names_each_read_once",
-   "seconds": 668.62
+   "seconds": 644.43
   },
   {
    "id": "test:clicklang::compiler_import pinned_zlib_incremental_c_matches_checked_shared_specification_offline",
-   "seconds": 395.2
+   "seconds": 380.12
   },
   {
    "id": "test:clicklang::compiler_import pinned_zlib_canonical_seed_matches_checked_shared_specification_offline",
-   "seconds": 350.9
+   "seconds": 335.29
   },
   {
    "id": "test:clicklang::rust_import adler2_helpers::charon_adler2_general_compute_tools_recheck_original_contract",
-   "seconds": 317.91
+   "seconds": 305.4
   },
   {
    "id": "test:clicklang::compiler_import pinned_zlib_full_stream_matches_checked_shared_specification_offline",
-   "seconds": 298.8
+   "seconds": 295.72
   },
   {
    "id": "test:clicklang::compiler_import pinned_zlib_stream_matches_checked_shared_specification_offline",
-   "seconds": 292.7
-  },
-  {
-   "id": "example:rbtree/rbtree-augmented",
-   "seconds": 224.54
+   "seconds": 285.15
   },
   {
    "id": "test:clicklang::compiler_import pinned_zlib_seeded_batch_lemmas_have_checked_bodies",
-   "seconds": 213.57
-  },
-  {
-   "id": "test:clicklang::compiler_import pinned_zlib_full_stream_lemmas_have_checked_bodies",
-   "seconds": 208.28
+   "seconds": 208.37
   },
   {
    "id": "test:clicklang::rust_import adler2_helpers::adler32_prepared_demonstration_verifies_offline",
-   "seconds": 199.8
+   "seconds": 202.44
+  },
+  {
+   "id": "test:clicklang::compiler_import pinned_zlib_full_stream_lemmas_have_checked_bodies",
+   "seconds": 201.71
   },
   {
    "id": "test:clicklang::compiler_import pinned_zlib_canonical_seed_lemmas_have_checked_bodies",
-   "seconds": 188.39
+   "seconds": 193.01
   },
   {
    "id": "test:clicklang::compiler_import pinned_zlib_nmax_batch_matches_checked_shared_specification_offline",
-   "seconds": 174.48
+   "seconds": 167.58
+  },
+  {
+   "id": "example:rbtree/rbtree-augmented",
+   "seconds": 157.18
+  },
+  {
+   "id": "test:clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_tools_recheck_original_contract",
+   "seconds": 154.95
   },
   {
    "id": "test:clicklang::compiler_import pinned_zlib_repeated_blocks_match_checked_shared_specification_offline",
-   "seconds": 140.02
+   "seconds": 144.75
   },
   {
-   "id": "test:clicklang::rust_import adler2_helpers::charon_adler2_four_byte_compute_tools_recheck_original_contract",
-   "seconds": 110.32
-  },
-  {
-   "id": "test:clicklang::rust_import adler2_helpers::charon_adler2_public_serial_tails_tools_check_all_original_bodies",
-   "seconds": 106.08
+   "id": "test:click-verifier program_tests::linux_rbtree::linux_rbtree_locked_contracts_verify_offline",
+   "seconds": 124.53
   }
  ],
  "counts": [
   {
    "audit": "fact-stability",
    "outcome": "failing",
-   "count": 27,
-   "previous": 0,
-   "rose": true
+   "count": 0,
+   "previous": 27,
+   "rose": false
   },
   {
    "audit": "fact-stability",
    "outcome": "checked",
-   "count": 1060183,
-   "previous": 1046434,
+   "count": 935327,
+   "previous": 1060183,
    "rose": false
   },
   {
@@ -810,22 +545,8 @@
   {
    "audit": "fact-stability",
    "outcome": "unexpected",
-   "count": 5,
-   "previous": 3,
-   "rose": true
-  },
-  {
-   "audit": "fact-stability",
-   "outcome": "differs",
-   "count": 27,
-   "previous": null,
-   "rose": false
-  },
-  {
-   "audit": "fact-stability",
-   "outcome": "fact-chosen",
-   "count": 27,
-   "previous": null,
+   "count": 0,
+   "previous": 5,
    "rose": false
   },
   {
@@ -845,15 +566,15 @@
   {
    "audit": "raise-lower",
    "outcome": "failing",
-   "count": 112,
-   "previous": 74,
-   "rose": true
+   "count": 72,
+   "previous": 112,
+   "rose": false
   },
   {
    "audit": "raise-lower",
    "outcome": "checked",
-   "count": 168052,
-   "previous": 167301,
+   "count": 168917,
+   "previous": 168052,
    "rose": false
   },
   {
@@ -866,43 +587,40 @@
   {
    "audit": "raise-lower",
    "outcome": "unexpected",
-   "count": 5,
+   "count": 0,
    "previous": 5,
    "rose": false
   },
   {
    "audit": "raise-lower",
    "outcome": "differs",
-   "count": 98,
-   "previous": 61,
-   "rose": true
+   "count": 59,
+   "previous": 98,
+   "rose": false
   },
   {
    "audit": "raise-lower",
    "outcome": "same",
-   "count": 167948,
-   "previous": 167235,
+   "count": 168851,
+   "previous": 167948,
    "rose": false
   },
   {
    "audit": "raise-lower",
    "outcome": "unlowered",
-   "count": 3,
-   "previous": 1,
-   "rose": true
+   "count": 1,
+   "previous": 3,
+   "rose": false
   },
   {
    "audit": "raise-lower",
    "outcome": "unraised",
-   "count": 11,
-   "previous": 12,
-   "rose": false
+   "count": 12,
+   "previous": 11,
+   "rose": true
   }
  ],
  "failure_first_seen": {
-  "ce2832607a24": "2026-12-19 cb11f7db2845",
-  "a1ed61f82d55": "2026-12-16 c239ee21b864",
-  "4306a7259af6": "2026-12-16 c239ee21b864",
   "af7aaaff0e51": "2026-12-16 c239ee21b864",
   "347ddfdb4809": "2026-12-16 d9673dd084fc",
   "e74652a41c02": "2026-12-16 d9673dd084fc",
@@ -947,15 +665,14 @@
   "df9fae11263d": "2026-12-16 c239ee21b864",
   "103489030dfd": "2026-12-16 c239ee21b864",
   "898b1d805f82": "2026-12-16 c239ee21b864",
-  "d0fcd7f739a2": "2026-12-16 c239ee21b864",
-  "db1cc8d4190f": "2026-12-16 c239ee21b864",
   "2867fa31ea0b": "2026-12-16 c239ee21b864",
   "d2bdc1ac8db3": "2026-12-16 c239ee21b864",
+  "d0fcd7f739a2": "2026-12-16 c239ee21b864",
   "e8e41b08641d": "2026-12-16 c239ee21b864",
+  "db1cc8d4190f": "2026-12-16 c239ee21b864",
   "9c0e1bd24beb": "2026-12-16 c239ee21b864",
   "082bbed70665": "2026-12-16 c239ee21b864",
   "75ec6bef5546": "2026-12-16 c239ee21b864",
-  "f9014089c4cc": "2026-12-19 cb11f7db2845",
   "4d6265f4daa9": "2026-12-16 c239ee21b864",
   "cbc5d3565c3c": "2026-12-16 c239ee21b864",
   "2fe10cd0984f": "2026-12-16 c239ee21b864",
@@ -964,46 +681,9 @@
   "cac33f727d6e": "2026-12-15 a44c81b31c28",
   "bf75ad549314": "2026-12-15 a44c81b31c28",
   "1ccc5b77db86": "2026-12-15 a44c81b31c28",
+  "40e7010b76eb": "2026-12-20 8eaf78d9e102",
   "6674522b5e29": "2026-12-16 c239ee21b864",
   "ab988a562365": "2026-12-16 c239ee21b864",
-  "ff16bb23c0ad": "2026-12-19 cb11f7db2845",
-  "6ae67acb70d0": "2026-12-19 cb11f7db2845",
-  "b6e88495c007": "2026-12-19 cb11f7db2845",
-  "61d411bb2290": "2026-12-19 cb11f7db2845",
-  "a87a71d7e01e": "2026-12-19 cb11f7db2845",
-  "47d609652e3e": "2026-12-19 cb11f7db2845",
-  "5c2907078978": "2026-12-19 cb11f7db2845",
-  "53169e0b18f5": "2026-12-19 cb11f7db2845",
-  "ec7dff931920": "2026-12-19 cb11f7db2845",
-  "c03c21e9bacf": "2026-12-19 cb11f7db2845",
-  "fbba88d18ceb": "2026-12-19 cb11f7db2845",
-  "fcc456cbc1ff": "2026-12-19 cb11f7db2845",
-  "a82bd8e2f140": "2026-12-19 cb11f7db2845",
-  "b1e545891f8f": "2026-12-19 cb11f7db2845",
-  "4cd50e0947c0": "2026-12-19 cb11f7db2845",
-  "0c53447e8684": "2026-12-19 cb11f7db2845",
-  "d90565e06dd7": "2026-12-19 cb11f7db2845",
-  "302e2302532c": "2026-12-19 cb11f7db2845",
-  "886261c5c43f": "2026-12-19 cb11f7db2845",
-  "45b4ccbaa70a": "2026-12-19 cb11f7db2845",
-  "79085e1ca362": "2026-12-19 cb11f7db2845",
-  "51842066803e": "2026-12-19 cb11f7db2845",
-  "742424d5d8c8": "2026-12-19 cb11f7db2845",
-  "ffb2e97ac89f": "2026-12-19 cb11f7db2845",
-  "40bc60f37193": "2026-12-19 cb11f7db2845",
-  "859504ecd835": "2026-12-19 cb11f7db2845",
-  "7cc588df867a": "2026-12-19 cb11f7db2845",
-  "de106d447a21": "2026-12-19 cb11f7db2845",
-  "1fa65fa1ba6d": "2026-12-19 cb11f7db2845",
-  "bff54600bfab": "2026-12-19 cb11f7db2845",
-  "81b05628ea8d": "2026-12-19 cb11f7db2845",
-  "d100926d05b9": "2026-12-19 cb11f7db2845",
-  "eaf2b6202a88": "2026-12-19 cb11f7db2845",
-  "7172d207e611": "2026-12-19 cb11f7db2845",
-  "6ed0865d4992": "2026-12-19 cb11f7db2845",
-  "b2a26d148925": "2026-12-19 cb11f7db2845",
-  "d739b16a70e5": "2026-12-19 cb11f7db2845",
-  "a43721be904e": "2026-12-19 cb11f7db2845",
   "16bed8ce45db": "2026-12-16 c239ee21b864",
   "b4b9f7636bbf": "2026-12-16 c239ee21b864",
   "35e498cb1e05": "2026-12-16 c239ee21b864",
@@ -1013,581 +693,84 @@
   "aa3de9e68153": "2026-12-16 c239ee21b864",
   "e8c87e9acad4": "2026-12-16 c239ee21b864",
   "99932d6a8f48": "2026-12-16 c239ee21b864",
-  "ae8d9a546372": "2026-12-19 cb11f7db2845",
-  "121f0a64fd9b": "2026-12-19 cb11f7db2845",
-  "d0418b093044": "2026-12-19 cb11f7db2845",
-  "085d16c266a9": "2026-12-19 cb11f7db2845",
-  "d4de88bea383": "2026-12-19 cb11f7db2845",
-  "e5bbb60799a4": "2026-12-18 902b20842820",
-  "f23224f5dd82": "2026-12-19 cb11f7db2845",
-  "d3d70d228c37": "2026-12-18 902b20842820",
-  "6fc5a2e46cbf": "2026-12-18 902b20842820",
-  "0ec074b89a18": "2026-12-19 cb11f7db2845"
+  "e6e795d86ccf": "2026-12-20 8eaf78d9e102",
+  "dba49e6e0f54": "2026-12-20 8eaf78d9e102",
+  "1c6bc0b7e67a": "2026-12-20 8eaf78d9e102",
+  "6235df96288d": "2026-12-20 8eaf78d9e102",
+  "1ae3bb5e8cd0": "2026-12-20 8eaf78d9e102"
  },
  "new_audit_failures": [
   {
    "audit": "expansion",
    "outcome": "failed",
    "kind": "site",
-   "container": "examples/rbtree/rbtree-model/rbtree_model.click",
-   "place": "examples/rbtree/rbtree-model/rbtree_model.click:7086:13",
-   "fact": "cold replay: rbtree-model/rbtree_model.click: `rbtree-model/rbtree_model.click:7079:5 (in ctx_erase_case3_right_exit)` proof step tactic 2 > have body tactic 4: `close()` requires the current goal as an available semantic fact: current goal is an equality fact",
+   "container": "mdtests/partial_join_return_bare_close.md",
+   "place": "mdtests/partial_join_return_bare_close.md:62:31",
+   "fact": "cold replay: `partial_join_return_bare_close.md:57:3 (in by_match)`: checked-only verification forbids implicit tail; write its proof steps explicitly",
    "raised": "",
    "lowered": "",
-   "reproduce": "cargo run --release --bin click -- audit --claim examples/rbtree/rbtree-model/rbtree_model.click:7086:13 examples/rbtree/rbtree-model/rbtree_model.click",
-   "id": "085d16c266a9"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:PointerEqual",
-   "container": "mdtests/rb_replace_node_with_children.md",
-   "place": "rb_replace_node_with_children.md:240:3",
-   "fact": "at(statement(4).exit, *byte_offset($integer-address((at(statement(1).exit, new->rb_left->__rb_parent_color) & 1u64 | at(statement(4).exit, root->rb_node) as uint64) & 18446744073709551612u64), 16)) == at(statement(3).statement(0).exit, *byte_offset($integer-address((at(statement(1).exit, new->rb_lef",
-   "raised": "load<Pointer>(byte_offset(((((at(statement(2).statement(0).entry, exact(load<uint64>(at(statement(4).entry, new->rb_left)))) & 1u64) | address(root->rb_node)) & 18446744073709551612u64) as Pointer), 16)) == at(statement(4).entry, load<Pointer>(byte_offset(((((at(statement(2).statement(0).entry, exac",
-   "lowered": "at(statement(4).exit, root->rb_node->rb_left) == at(statement(3).statement(0).exit, root->rb_node->rb_left)",
-   "reproduce": "click audit raise-lower --claim rb_replace_node_with_children.md:240:3 mdtests/rb_replace_node_with_children.md",
-   "id": "0c53447e8684"
+   "reproduce": "cargo run --release --bin click -- audit --claim mdtests/partial_join_return_bare_close.md:62:31 mdtests/partial_join_return_bare_close.md",
+   "id": "1ae3bb5e8cd0"
   },
   {
    "audit": "expansion",
    "outcome": "failed",
    "kind": "site",
-   "container": "mdtests/unfold_region_then_write_a_descriptor_of_its_type.md",
-   "place": "mdtests/unfold_region_then_write_a_descriptor_of_its_type.md",
-   "fact": "`unfold_region_then_write_a_descriptor_of_its_type.md:57:3 (in peek)` tactic 11: `have` failed for `at(statement(1).exit, s->pool->data) == at(statement(1).entry, s->pool->data)`: `unfold_region_then_write_a_descriptor_of_its_type.md:57:3 (in peek)` proof step tactic 11 > have body tactic 1: `close\u2026",
+   "container": "mdtests/branch_arm_finish.md",
+   "place": "mdtests/branch_arm_finish.md:33:13",
+   "fact": "retained replay: `branch_arm_finish.md:24:3 (in pick)` tactic 3: `step()` ran past the end of its branch body; an arm of `branch` must stop at the shared continuation",
    "raised": "",
    "lowered": "",
-   "reproduce": "cargo run --release --bin click -- audit mdtests/unfold_region_then_write_a_descriptor_of_its_type.md",
-   "id": "0ec074b89a18"
+   "reproduce": "cargo run --release --bin click -- audit --claim mdtests/branch_arm_finish.md:33:13 mdtests/branch_arm_finish.md",
+   "id": "1c6bc0b7e67a"
+  },
+  {
+   "audit": "raise-lower",
+   "outcome": "unraised",
+   "kind": "and/and/condition:Compare(int32 <=)",
+   "container": "mdtests/loop_invariant_viewable_range_false_at_entry_is_refused_at_entry.md",
+   "place": "loop_invariant_viewable_range_false_at_entry_is_refused_at_entry.md:35:3",
+   "fact": "0 <= 0 and 0 <= n and false == true",
+   "raised": "",
+   "lowered": "",
+   "reproduce": "click audit raise-lower --claim loop_invariant_viewable_range_false_at_entry_is_refused_at_entry.md:35:3 mdtests/loop_invariant_viewable_range_false_at_entry_is_refused_at_entry.md",
+   "id": "40e7010b76eb"
   },
   {
    "audit": "expansion",
    "outcome": "failed",
    "kind": "site",
-   "container": "examples/rbtree/rbtree-model/rbtree_erase_child.click",
-   "place": "examples/rbtree/rbtree-model/rbtree_erase_child.click:735:88",
-   "fact": "cold replay: rbtree-model/rbtree_erase_child.click: `rbtree-model/rbtree_erase_child.click:728:5 (in rb_remove_min_blackened_leaf)` proof step tactic 3 > have body tactic 4: `close()` requires the current goal as an available semantic fact: current goal is an equality fact",
+   "container": "mdtests/match_after_deferred_outcome_guard.md",
+   "place": "mdtests/match_after_deferred_outcome_guard.md:19:5",
+   "fact": "cold replay: `match_after_deferred_outcome_guard.md:18:3 (in read)`: checked-only verification forbids implicit tail; write its proof steps explicitly",
    "raised": "",
    "lowered": "",
-   "reproduce": "cargo run --release --bin click -- audit --claim examples/rbtree/rbtree-model/rbtree_erase_child.click:735:88 examples/rbtree/rbtree-model/rbtree_erase_child.click",
-   "id": "121f0a64fd9b"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:PointerEqual",
-   "container": "mdtests/rb_replace_node_with_children.md",
-   "place": "rb_replace_node_with_children.md:240:3",
-   "fact": "at(statement(4).exit, *byte_offset($integer-address((at(statement(1).exit, victim->rb_left->__rb_parent_color) & 1u64 | $integer-address((at(statement(2).statement(0).exit, victim->rb_right->__rb_parent_color) & 1u64 | new as uint64 & 18446744073709551612u64) & 18446744073709551612u64) as uint64) & ",
-   "raised": "load<Pointer>(byte_offset(((((at(statement(2).statement(0).entry, exact(load<uint64>(victim->rb_left))) & 1u64) | address(((((at(statement(3).statement(0).entry, exact(load<uint64>(victim->rb_right))) & 1u64) | (address(new) & 18446744073709551612u64)) & 18446744073709551612u64) as Pointer))) & 1844",
-   "lowered": "at(statement(4).exit, new->rb_left) == at(statement(3).statement(0).exit, new->rb_left)",
-   "reproduce": "click audit raise-lower --claim rb_replace_node_with_children.md:240:3 mdtests/rb_replace_node_with_children.md",
-   "id": "1fa65fa1ba6d"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:PointerEqual",
-   "container": "mdtests/rb_replace_node_with_children.md",
-   "place": "rb_replace_node_with_children.md:240:3",
-   "fact": "at(statement(4).exit, *byte_offset($integer-address((at(statement(1).exit, new->rb_left->__rb_parent_color) & 1u64 | new as uint64 & 18446744073709551612u64) & 18446744073709551612u64), 16)) == at(statement(3).statement(0).exit, *byte_offset($integer-address((at(statement(1).exit, new->rb_left->__rb",
-   "raised": "load<Pointer>(byte_offset(((((at(statement(2).statement(0).entry, exact(load<uint64>(at(statement(4).entry, new->rb_left)))) & 1u64) | (address(new) & 18446744073709551612u64)) & 18446744073709551612u64) as Pointer), 16)) == at(statement(4).entry, load<Pointer>(byte_offset(((((at(statement(2).statem",
-   "lowered": "at(statement(4).exit, new->rb_left) == at(statement(3).statement(0).exit, new->rb_left)",
-   "reproduce": "click audit raise-lower --claim rb_replace_node_with_children.md:240:3 mdtests/rb_replace_node_with_children.md",
-   "id": "302e2302532c"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:PointerEqual",
-   "container": "mdtests/rb_replace_node_with_children.md",
-   "place": "rb_replace_node_with_children.md:240:3",
-   "fact": "at(statement(4).exit, *byte_offset($integer-address((at(statement(1).exit, victim->rb_left->__rb_parent_color) & 1u64 | $integer-address((at(statement(2).statement(0).exit, victim->rb_right->__rb_parent_color) & 1u64 | $integer-address(at(statement(2).statement(0).exit, victim->rb_left->__rb_parent_",
-   "raised": "load<Pointer>(byte_offset(((((at(statement(2).statement(0).entry, exact(load<uint64>(victim->rb_left))) & 1u64) | address(((((at(statement(3).statement(0).entry, exact(load<uint64>(victim->rb_right))) & 1u64) | address(at(statement(3).statement(0).entry, ((exact(load<uint64>(victim->rb_left)) & 1844",
-   "lowered": "at(statement(4).exit, *byte_offset($integer-address(at(statement(2).statement(0).exit, victim->rb_left->__rb_parent_color) & 18446744073709551612u64), 16)) == at(statement(3).statement(0).exit, *byte_offset($integer-address(at(statement(2).statement(0).exit, victim->rb_left->__rb_parent_color) & 184",
-   "reproduce": "click audit raise-lower --claim rb_replace_node_with_children.md:240:3 mdtests/rb_replace_node_with_children.md",
-   "id": "40bc60f37193"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:PointerEqual",
-   "container": "mdtests/rb_replace_node_with_children.md",
-   "place": "rb_replace_node_with_children.md:240:3",
-   "fact": "at(statement(4).exit, *byte_offset($integer-address((at(statement(1).exit, new->rb_left->__rb_parent_color) & 1u64 | (at(statement(1).exit, victim->rb_left->__rb_parent_color) & 1u64 | new as uint64) & 18446744073709551612u64) & 18446744073709551612u64), 16)) == at(statement(3).statement(0).exit, *b",
-   "raised": "load<Pointer>(byte_offset(((((at(statement(2).statement(0).entry, exact(load<uint64>(at(statement(4).entry, new->rb_left)))) & 1u64) | (((at(statement(2).statement(0).entry, exact(load<uint64>(victim->rb_left))) & 1u64) | address(new)) & 18446744073709551612u64)) & 18446744073709551612u64) as Pointe",
-   "lowered": "at(statement(4).exit, new->rb_left) == at(statement(3).statement(0).exit, new->rb_left)",
-   "reproduce": "click audit raise-lower --claim rb_replace_node_with_children.md:240:3 mdtests/rb_replace_node_with_children.md",
-   "id": "45b4ccbaa70a"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:PointerEqual",
-   "container": "mdtests/rb_replace_node_with_children.md",
-   "place": "rb_replace_node_with_children.md:240:3",
-   "fact": "at(statement(4).exit, *byte_offset($integer-address((at(statement(1).region(1).exit, victim->rb_left->__rb_parent_color) & 1u64 | $integer-address(at(statement(2).statement(0).exit, victim->rb_left->__rb_parent_color) & 18446744073709551612u64) as uint64) & 18446744073709551612u64), 16)) == at(state",
-   "raised": "load<Pointer>(byte_offset(((((at(statement(1).region(2).entry, exact(load<uint64>(victim->rb_left))) & 1u64) | address(at(statement(3).statement(0).entry, ((exact(load<uint64>(victim->rb_left)) & 18446744073709551612u64) as Pointer)))) & 18446744073709551612u64) as Pointer), 16)) == at(statement(4).",
-   "lowered": "at(statement(4).exit, *byte_offset($integer-address(at(statement(2).statement(0).exit, victim->rb_left->__rb_parent_color) & 18446744073709551612u64), 16)) == at(statement(3).statement(0).exit, *byte_offset($integer-address(at(statement(2).statement(0).exit, victim->rb_left->__rb_parent_color) & 184",
-   "reproduce": "click audit raise-lower --claim rb_replace_node_with_children.md:240:3 mdtests/rb_replace_node_with_children.md",
-   "id": "47d609652e3e"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:PointerEqual",
-   "container": "mdtests/rb_replace_node_with_children.md",
-   "place": "rb_replace_node_with_children.md:240:3",
-   "fact": "at(statement(4).exit, *byte_offset($integer-address((at(statement(1).exit, new->rb_left->__rb_parent_color) & 1u64 | $integer-address(at(statement(3).statement(0).exit, victim->rb_right->__rb_parent_color) & 18446744073709551612u64) as uint64) & 18446744073709551612u64), 16)) == at(statement(3).stat",
-   "raised": "load<Pointer>(byte_offset(((((at(statement(2).statement(0).entry, exact(load<uint64>(at(statement(4).entry, new->rb_left)))) & 1u64) | address(at(statement(4).entry, ((exact(load<uint64>(victim->rb_right)) & 18446744073709551612u64) as Pointer)))) & 18446744073709551612u64) as Pointer), 16)) == at(s",
-   "lowered": "at(statement(4).exit, *byte_offset($integer-address(at(statement(3).statement(0).exit, victim->rb_right->__rb_parent_color) & 18446744073709551612u64), 16)) == at(statement(3).statement(0).exit, *byte_offset($integer-address(at(statement(3).statement(0).exit, victim->rb_right->__rb_parent_color) & 1",
-   "reproduce": "click audit raise-lower --claim rb_replace_node_with_children.md:240:3 mdtests/rb_replace_node_with_children.md",
-   "id": "4cd50e0947c0"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:PointerEqual",
-   "container": "mdtests/rb_replace_node_with_children.md",
-   "place": "rb_replace_node_with_children.md:240:3",
-   "fact": "at(statement(4).exit, *byte_offset($integer-address((at(statement(1).exit, new->rb_left->__rb_parent_color) & 1u64 | (at(statement(2).statement(0).exit, victim->rb_right->__rb_parent_color) & 1u64 | new as uint64) & 18446744073709551612u64) & 18446744073709551612u64), 16)) == at(statement(3).stateme",
-   "raised": "load<Pointer>(byte_offset(((((at(statement(2).statement(0).entry, exact(load<uint64>(at(statement(4).entry, new->rb_left)))) & 1u64) | (((at(statement(3).statement(0).entry, exact(load<uint64>(victim->rb_right))) & 1u64) | address(new)) & 18446744073709551612u64)) & 18446744073709551612u64) as Point",
-   "lowered": "at(statement(4).exit, new->rb_left) == at(statement(3).statement(0).exit, new->rb_left)",
-   "reproduce": "click audit raise-lower --claim rb_replace_node_with_children.md:240:3 mdtests/rb_replace_node_with_children.md",
-   "id": "51842066803e"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:PointerEqual",
-   "container": "mdtests/rb_replace_node_with_children.md",
-   "place": "rb_replace_node_with_children.md:240:3",
-   "fact": "at(statement(4).exit, *byte_offset($integer-address((at(statement(1).exit, victim->rb_left->__rb_parent_color) & 1u64 | $integer-address(new as uint64) as uint64) & 18446744073709551612u64), 16)) == at(statement(3).statement(0).exit, *byte_offset($integer-address((at(statement(1).exit, victim->rb_le",
-   "raised": "load<Pointer>(byte_offset(((((at(statement(2).statement(0).entry, exact(load<uint64>(victim->rb_left))) & 1u64) | address((address(new) as Pointer))) & 18446744073709551612u64) as Pointer), 16)) == at(statement(4).entry, load<Pointer>(byte_offset(((((at(statement(2).statement(0).entry, exact(load<ui",
-   "lowered": "at(statement(4).exit, new->rb_left) == at(statement(3).statement(0).exit, new->rb_left)",
-   "reproduce": "click audit raise-lower --claim rb_replace_node_with_children.md:240:3 mdtests/rb_replace_node_with_children.md",
-   "id": "53169e0b18f5"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "unlowered",
-   "kind": "condition:PointerEqual",
-   "container": "mdtests/rb_replace_node_with_children.md",
-   "place": "rb_replace_node_with_children.md:240:3",
-   "fact": "at(statement(4).exit, *byte_offset($integer-address((at(statement(1).exit, victim->rb_left->__rb_parent_color) & at(statement(1).region(0).exit, new->__rb_parent_color) | $integer-address(at(statement(2).statement(0).exit, victim->rb_left->__rb_parent_color) & 18446744073709551612u64) as uint64) & 1",
-   "raised": "load<Pointer>(byte_offset(((((at(statement(2).statement(0).entry, exact(load<uint64>(victim->rb_left))) & at(statement(1).region(1).entry, new->__rb_parent_color)) | address(at(statement(3).statement(0).entry, ((exact(load<uint64>(victim->rb_left)) & 18446744073709551612u64) as Pointer)))) & 1844674",
-   "lowered": "",
-   "reproduce": "click audit raise-lower --claim rb_replace_node_with_children.md:240:3 mdtests/rb_replace_node_with_children.md",
-   "id": "5c2907078978"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "unlowered",
-   "kind": "condition:PointerEqual",
-   "container": "mdtests/rb_replace_node_with_children.md",
-   "place": "rb_replace_node_with_children.md:240:3",
-   "fact": "at(statement(4).exit, *byte_offset($integer-address((at(statement(1).exit, victim->rb_left->__rb_parent_color) & old(victim->__rb_parent_color) | $integer-address(at(statement(2).statement(0).exit, victim->rb_left->__rb_parent_color) & 18446744073709551612u64) as uint64) & 18446744073709551612u64), ",
-   "raised": "load<Pointer>(byte_offset(((((at(statement(2).statement(0).entry, exact(load<uint64>(victim->rb_left))) & old(victim->__rb_parent_color)) | address(at(statement(3).statement(0).entry, ((exact(load<uint64>(victim->rb_left)) & 18446744073709551612u64) as Pointer)))) & 18446744073709551612u64) as Point",
-   "lowered": "",
-   "reproduce": "click audit raise-lower --claim rb_replace_node_with_children.md:240:3 mdtests/rb_replace_node_with_children.md",
-   "id": "61d411bb2290"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:PointerEqual",
-   "container": "mdtests/rb_replace_node_with_children.md",
-   "place": "rb_replace_node_with_children.md:240:3",
-   "fact": "at(statement(4).exit, *byte_offset($integer-address((at(statement(1).exit, victim->rb_left->__rb_parent_color) & 1u64 | $integer-address(at(statement(2).statement(0).exit, victim->rb_left->__rb_parent_color) & 18446744073709551612u64) as uint64) & 18446744073709551612u64), 16)) == at(statement(3).st",
-   "raised": "load<Pointer>(byte_offset(((((at(statement(2).statement(0).entry, exact(load<uint64>(victim->rb_left))) & 1u64) | address(at(statement(3).statement(0).entry, ((exact(load<uint64>(victim->rb_left)) & 18446744073709551612u64) as Pointer)))) & 18446744073709551612u64) as Pointer), 16)) == at(statement(",
-   "lowered": "at(statement(4).exit, *byte_offset($integer-address(at(statement(2).statement(0).exit, victim->rb_left->__rb_parent_color) & 18446744073709551612u64), 16)) == at(statement(3).statement(0).exit, *byte_offset($integer-address(at(statement(2).statement(0).exit, victim->rb_left->__rb_parent_color) & 184",
-   "reproduce": "click audit raise-lower --claim rb_replace_node_with_children.md:240:3 mdtests/rb_replace_node_with_children.md",
-   "id": "6ae67acb70d0"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:PointerEqual",
-   "container": "mdtests/rb_replace_node_with_children.md",
-   "place": "rb_replace_node_with_children.md:240:3",
-   "fact": "at(statement(4).exit, *byte_offset($integer-address((at(statement(1).exit, victim->rb_left->__rb_parent_color) & 1u64 | $integer-address((at(statement(2).statement(0).exit, victim->rb_right->__rb_parent_color) & 1u64 | at(statement(2).statement(0).exit, victim->rb_left->__rb_parent_color) & 18446744",
-   "raised": "load<Pointer>(byte_offset(((((at(statement(2).statement(0).entry, exact(load<uint64>(victim->rb_left))) & 1u64) | address(((((at(statement(3).statement(0).entry, exact(load<uint64>(victim->rb_right))) & 1u64) | (at(statement(3).statement(0).entry, exact(load<uint64>(victim->rb_left))) & 184467440737",
-   "lowered": "at(statement(4).exit, *byte_offset($integer-address((at(statement(2).statement(0).exit, victim->rb_right->__rb_parent_color) & 1u64 | at(statement(2).statement(0).exit, victim->rb_left->__rb_parent_color) & 18446744073709551612u64) & 18446744073709551612u64), 16)) == at(statement(3).statement(0).exi",
-   "reproduce": "click audit raise-lower --claim rb_replace_node_with_children.md:240:3 mdtests/rb_replace_node_with_children.md",
-   "id": "6ed0865d4992"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:PointerEqual",
-   "container": "mdtests/rb_replace_node_with_children.md",
-   "place": "rb_replace_node_with_children.md:240:3",
-   "fact": "at(statement(4).exit, *byte_offset($integer-address((at(statement(1).exit, victim->rb_left->__rb_parent_color) & 1u64 | $integer-address((at(statement(2).statement(0).exit, victim->rb_right->__rb_parent_color) & 1u64 | (at(statement(1).exit, victim->rb_left->__rb_parent_color) & 1u64 | new as uint64",
-   "raised": "load<Pointer>(byte_offset(((((at(statement(2).statement(0).entry, exact(load<uint64>(victim->rb_left))) & 1u64) | address(((((at(statement(3).statement(0).entry, exact(load<uint64>(victim->rb_right))) & 1u64) | (((at(statement(2).statement(0).entry, exact(load<uint64>(victim->rb_left))) & 1u64) | ad",
-   "lowered": "at(statement(4).exit, new->rb_left) == at(statement(3).statement(0).exit, new->rb_left)",
-   "reproduce": "click audit raise-lower --claim rb_replace_node_with_children.md:240:3 mdtests/rb_replace_node_with_children.md",
-   "id": "7172d207e611"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:PointerEqual",
-   "container": "mdtests/rb_replace_node_with_children.md",
-   "place": "rb_replace_node_with_children.md:240:3",
-   "fact": "at(statement(4).exit, *byte_offset($integer-address((at(statement(1).exit, new->rb_left->__rb_parent_color) & 1u64 | (at(statement(2).statement(0).exit, victim->rb_right->__rb_parent_color) & 1u64 | new as uint64)) & 18446744073709551612u64), 16)) == at(statement(3).statement(0).exit, *byte_offset($",
-   "raised": "load<Pointer>(byte_offset(((((at(statement(2).statement(0).entry, exact(load<uint64>(at(statement(4).entry, new->rb_left)))) & 1u64) | ((at(statement(3).statement(0).entry, exact(load<uint64>(victim->rb_right))) & 1u64) | address(new))) & 18446744073709551612u64) as Pointer), 16)) == at(statement(4)",
-   "lowered": "at(statement(4).exit, new->rb_left) == at(statement(3).statement(0).exit, new->rb_left)",
-   "reproduce": "click audit raise-lower --claim rb_replace_node_with_children.md:240:3 mdtests/rb_replace_node_with_children.md",
-   "id": "742424d5d8c8"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:PointerEqual",
-   "container": "mdtests/rb_replace_node_with_children.md",
-   "place": "rb_replace_node_with_children.md:240:3",
-   "fact": "at(statement(4).exit, *byte_offset($integer-address((at(statement(1).exit, new->rb_left->__rb_parent_color) & 1u64 | (at(statement(1).exit, victim->rb_left->__rb_parent_color) & 1u64 | new as uint64)) & 18446744073709551612u64), 16)) == at(statement(3).statement(0).exit, *byte_offset($integer-addres",
-   "raised": "load<Pointer>(byte_offset(((((at(statement(2).statement(0).entry, exact(load<uint64>(at(statement(4).entry, new->rb_left)))) & 1u64) | ((at(statement(2).statement(0).entry, exact(load<uint64>(victim->rb_left))) & 1u64) | address(new))) & 18446744073709551612u64) as Pointer), 16)) == at(statement(4).",
-   "lowered": "at(statement(4).exit, new->rb_left) == at(statement(3).statement(0).exit, new->rb_left)",
-   "reproduce": "click audit raise-lower --claim rb_replace_node_with_children.md:240:3 mdtests/rb_replace_node_with_children.md",
-   "id": "79085e1ca362"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:PointerEqual",
-   "container": "mdtests/rb_replace_node_with_children.md",
-   "place": "rb_replace_node_with_children.md:240:3",
-   "fact": "at(statement(4).exit, *byte_offset($integer-address((at(statement(1).exit, victim->rb_left->__rb_parent_color) & 1u64 | $integer-address((at(statement(2).statement(0).exit, victim->rb_right->__rb_parent_color) & 1u64 | at(statement(4).exit, root->rb_node) as uint64) & 18446744073709551612u64) as uin",
-   "raised": "load<Pointer>(byte_offset(((((at(statement(2).statement(0).entry, exact(load<uint64>(victim->rb_left))) & 1u64) | address(((((at(statement(3).statement(0).entry, exact(load<uint64>(victim->rb_right))) & 1u64) | address(root->rb_node)) & 18446744073709551612u64) as Pointer))) & 18446744073709551612u6",
-   "lowered": "at(statement(4).exit, root->rb_node->rb_left) == at(statement(3).statement(0).exit, root->rb_node->rb_left)",
-   "reproduce": "click audit raise-lower --claim rb_replace_node_with_children.md:240:3 mdtests/rb_replace_node_with_children.md",
-   "id": "7cc588df867a"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:PointerEqual",
-   "container": "mdtests/rb_replace_node_with_children.md",
-   "place": "rb_replace_node_with_children.md:240:3",
-   "fact": "at(statement(4).exit, *byte_offset($integer-address($integer-address((at(statement(2).statement(0).exit, victim->rb_right->__rb_parent_color) & 1u64 | new as uint64) & 18446744073709551612u64) as uint64 & 18446744073709551612u64), 16)) == at(statement(3).statement(0).exit, *byte_offset($integer-addr",
-   "raised": "load<Pointer>(byte_offset(((address(((((at(statement(3).statement(0).entry, exact(load<uint64>(victim->rb_right))) & 1u64) | address(new)) & 18446744073709551612u64) as Pointer)) & 18446744073709551612u64) as Pointer), 16)) == at(statement(4).entry, load<Pointer>(byte_offset(((address(((((at(stateme",
-   "lowered": "at(statement(4).exit, new->rb_left) == at(statement(3).statement(0).exit, new->rb_left)",
-   "reproduce": "click audit raise-lower --claim rb_replace_node_with_children.md:240:3 mdtests/rb_replace_node_with_children.md",
-   "id": "81b05628ea8d"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:PointerEqual",
-   "container": "mdtests/rb_replace_node_with_children.md",
-   "place": "rb_replace_node_with_children.md:240:3",
-   "fact": "at(statement(4).exit, *byte_offset($integer-address((at(statement(1).exit, victim->rb_left->__rb_parent_color) & 1u64 | $integer-address((at(statement(2).statement(0).exit, victim->rb_right->__rb_parent_color) & 1u64 | $integer-address(at(statement(3).statement(0).exit, victim->rb_right->__rb_parent",
-   "raised": "load<Pointer>(byte_offset(((((at(statement(2).statement(0).entry, exact(load<uint64>(victim->rb_left))) & 1u64) | address(((((at(statement(3).statement(0).entry, exact(load<uint64>(victim->rb_right))) & 1u64) | address(at(statement(4).entry, ((exact(load<uint64>(victim->rb_right)) & 1844674407370955",
-   "lowered": "at(statement(4).exit, *byte_offset($integer-address(at(statement(3).statement(0).exit, victim->rb_right->__rb_parent_color) & 18446744073709551612u64), 16)) == at(statement(3).statement(0).exit, *byte_offset($integer-address(at(statement(3).statement(0).exit, victim->rb_right->__rb_parent_color) & 1",
-   "reproduce": "click audit raise-lower --claim rb_replace_node_with_children.md:240:3 mdtests/rb_replace_node_with_children.md",
-   "id": "859504ecd835"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:PointerEqual",
-   "container": "mdtests/rb_replace_node_with_children.md",
-   "place": "rb_replace_node_with_children.md:240:3",
-   "fact": "at(statement(4).exit, *byte_offset($integer-address((at(statement(1).exit, new->rb_left->__rb_parent_color) & at(statement(1).region(0).exit, new->__rb_parent_color) | new as uint64) & 18446744073709551612u64), 16)) == at(statement(3).statement(0).exit, *byte_offset($integer-address((at(statement(1)",
-   "raised": "load<Pointer>(byte_offset(((((at(statement(2).statement(0).entry, exact(load<uint64>(at(statement(4).entry, new->rb_left)))) & at(statement(1).region(1).entry, new->__rb_parent_color)) | address(new)) & 18446744073709551612u64) as Pointer), 16)) == at(statement(4).entry, load<Pointer>(byte_offset(((",
-   "lowered": "at(statement(4).exit, new->rb_left) == at(statement(3).statement(0).exit, new->rb_left)",
-   "reproduce": "click audit raise-lower --claim rb_replace_node_with_children.md:240:3 mdtests/rb_replace_node_with_children.md",
-   "id": "886261c5c43f"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "ResourceSeparate",
-   "container": "mdtests/rotation_model_preserved.md",
-   "place": "rotation_model_preserved.md:87:3",
-   "fact": "separate(region(3).footprint, memory(root->left))",
-   "raised": "separate(region(3).footprint, memory(byte_offset(root, 8)[0..1]))",
-   "lowered": "separate(region(3).footprint, memory(root->left))",
-   "reproduce": "click audit raise-lower --claim rotation_model_preserved.md:87:3 mdtests/rotation_model_preserved.md",
-   "id": "a43721be904e"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:PointerEqual",
-   "container": "mdtests/rb_replace_node_with_children.md",
-   "place": "rb_replace_node_with_children.md:240:3",
-   "fact": "at(statement(4).exit, *byte_offset($integer-address((at(statement(1).exit, new->rb_left->__rb_parent_color) & 1u64 | $integer-address(at(statement(2).statement(0).exit, victim->rb_left->__rb_parent_color) & 18446744073709551612u64) as uint64) & 18446744073709551612u64), 16)) == at(statement(3).state",
-   "raised": "load<Pointer>(byte_offset(((((at(statement(2).statement(0).entry, exact(load<uint64>(at(statement(4).entry, new->rb_left)))) & 1u64) | address(at(statement(3).statement(0).entry, ((exact(load<uint64>(victim->rb_left)) & 18446744073709551612u64) as Pointer)))) & 18446744073709551612u64) as Pointer), ",
-   "lowered": "at(statement(4).exit, *byte_offset($integer-address(at(statement(2).statement(0).exit, victim->rb_left->__rb_parent_color) & 18446744073709551612u64), 16)) == at(statement(3).statement(0).exit, *byte_offset($integer-address(at(statement(2).statement(0).exit, victim->rb_left->__rb_parent_color) & 184",
-   "reproduce": "click audit raise-lower --claim rb_replace_node_with_children.md:240:3 mdtests/rb_replace_node_with_children.md",
-   "id": "a82bd8e2f140"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:PointerEqual",
-   "container": "mdtests/rb_replace_node_with_children.md",
-   "place": "rb_replace_node_with_children.md:240:3",
-   "fact": "at(statement(4).exit, *byte_offset($integer-address($integer-address(at(statement(2).statement(0).exit, victim->rb_left->__rb_parent_color) & 18446744073709551612u64) as uint64 & 18446744073709551612u64), 16)) == at(statement(3).statement(0).exit, *byte_offset($integer-address($integer-address(at(st",
-   "raised": "load<Pointer>(byte_offset(((address(at(statement(3).statement(0).entry, ((exact(load<uint64>(victim->rb_left)) & 18446744073709551612u64) as Pointer))) & 18446744073709551612u64) as Pointer), 16)) == at(statement(4).entry, load<Pointer>(byte_offset(((address(at(statement(3).statement(0).entry, ((exa",
-   "lowered": "at(statement(4).exit, *byte_offset($integer-address(at(statement(2).statement(0).exit, victim->rb_left->__rb_parent_color) & 18446744073709551612u64), 16)) == at(statement(3).statement(0).exit, *byte_offset($integer-address(at(statement(2).statement(0).exit, victim->rb_left->__rb_parent_color) & 184",
-   "reproduce": "click audit raise-lower --claim rb_replace_node_with_children.md:240:3 mdtests/rb_replace_node_with_children.md",
-   "id": "a87a71d7e01e"
+   "reproduce": "cargo run --release --bin click -- audit --claim mdtests/match_after_deferred_outcome_guard.md:19:5 mdtests/match_after_deferred_outcome_guard.md",
+   "id": "6235df96288d"
   },
   {
    "audit": "expansion",
    "outcome": "failed",
    "kind": "site",
-   "container": "examples/rbtree/rbtree-erase/rbtree_erase_augmented.click",
-   "place": "examples/rbtree/rbtree-erase/rbtree_erase_augmented.click",
-   "fact": "`rbtree-erase/rbtree_erase_augmented.click:556:3 (in __rb_erase_augmented)` tactic 160: `have` failed for `at(statement(4).statement(5).statement(7).statement(6).entry, child->rb_right) == at(statement(4).statement(5).statement(7).statement(5).entry, child->rb_right)`",
+   "container": "mdtests/a_refuted_match_arm_bridge_at_function_exit_uses_propagated_false.md",
+   "place": "mdtests/a_refuted_match_arm_bridge_at_function_exit_uses_propagated_false.md:25:5",
+   "fact": "cold replay: `a_refuted_match_arm_bridge_at_function_exit_uses_propagated_false.md:24:3 (in id)`: checked-only verification forbids implicit tail; write its proof steps explicitly",
    "raised": "",
    "lowered": "",
-   "reproduce": "cargo run --release --bin click -- audit examples/rbtree/rbtree-erase/rbtree_erase_augmented.click",
-   "id": "ae8d9a546372"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:PointerEqual",
-   "container": "mdtests/rb_replace_node_with_children.md",
-   "place": "rb_replace_node_with_children.md:240:3",
-   "fact": "at(statement(4).exit, *byte_offset($integer-address((at(statement(1).exit, new->rb_left->__rb_parent_color) & 1u64 | $integer-address((at(statement(2).statement(0).exit, victim->rb_right->__rb_parent_color) & 1u64 | new as uint64) & 18446744073709551612u64) as uint64) & 18446744073709551612u64), 16)",
-   "raised": "load<Pointer>(byte_offset(((((at(statement(2).statement(0).entry, exact(load<uint64>(at(statement(4).entry, new->rb_left)))) & 1u64) | address(((((at(statement(3).statement(0).entry, exact(load<uint64>(victim->rb_right))) & 1u64) | address(new)) & 18446744073709551612u64) as Pointer))) & 18446744073",
-   "lowered": "at(statement(4).exit, new->rb_left) == at(statement(3).statement(0).exit, new->rb_left)",
-   "reproduce": "click audit raise-lower --claim rb_replace_node_with_children.md:240:3 mdtests/rb_replace_node_with_children.md",
-   "id": "b1e545891f8f"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:PointerEqual",
-   "container": "mdtests/rb_replace_node_with_children.md",
-   "place": "rb_replace_node_with_children.md:240:3",
-   "fact": "at(statement(4).exit, *byte_offset($integer-address((at(statement(1).exit, victim->rb_left->__rb_parent_color) & 1u64 | $integer-address((at(statement(2).statement(0).exit, victim->rb_right->__rb_parent_color) & 1u64 | at(statement(2).statement(0).exit, victim->rb_left->__rb_parent_color)) & 1844674",
-   "raised": "load<Pointer>(byte_offset(((((at(statement(2).statement(0).entry, exact(load<uint64>(victim->rb_left))) & 1u64) | address(((((at(statement(3).statement(0).entry, exact(load<uint64>(victim->rb_right))) & 1u64) | at(statement(3).statement(0).entry, exact(load<uint64>(victim->rb_left)))) & 184467440737",
-   "lowered": "at(statement(4).exit, *byte_offset($integer-address((at(statement(2).statement(0).exit, victim->rb_right->__rb_parent_color) & 1u64 | at(statement(2).statement(0).exit, victim->rb_left->__rb_parent_color)) & 18446744073709551612u64), 16)) == at(statement(3).statement(0).exit, *byte_offset($integer-a",
-   "reproduce": "click audit raise-lower --claim rb_replace_node_with_children.md:240:3 mdtests/rb_replace_node_with_children.md",
-   "id": "b2a26d148925"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:PointerEqual",
-   "container": "mdtests/rb_replace_node_with_children.md",
-   "place": "rb_replace_node_with_children.md:240:3",
-   "fact": "at(statement(4).exit, *byte_offset($integer-address((at(statement(1).exit, new->rb_left->__rb_parent_color) & 1u64 | $integer-address(at(statement(2).statement(0).exit, new->rb_left->__rb_parent_color) & 18446744073709551612u64) as uint64) & 18446744073709551612u64), 16)) == at(statement(3).statemen",
-   "raised": "load<Pointer>(byte_offset(((((at(statement(2).statement(0).entry, exact(load<uint64>(at(statement(4).entry, new->rb_left)))) & 1u64) | address(at(statement(3).statement(0).entry, ((exact(load<uint64>(at(statement(4).entry, new->rb_left))) & 18446744073709551612u64) as Pointer)))) & 18446744073709551",
-   "lowered": "at(statement(4).exit, *byte_offset($integer-address(at(statement(2).statement(0).exit, new->rb_left->__rb_parent_color) & 18446744073709551612u64), 16)) == at(statement(3).statement(0).exit, *byte_offset($integer-address(at(statement(2).statement(0).exit, new->rb_left->__rb_parent_color) & 184467440",
-   "reproduce": "click audit raise-lower --claim rb_replace_node_with_children.md:240:3 mdtests/rb_replace_node_with_children.md",
-   "id": "b6e88495c007"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:PointerEqual",
-   "container": "mdtests/rb_replace_node_with_children.md",
-   "place": "rb_replace_node_with_children.md:240:3",
-   "fact": "at(statement(4).exit, *byte_offset($integer-address((at(statement(1).exit, victim->rb_left->__rb_parent_color) & 1u64 | $integer-address((at(statement(2).statement(0).exit, new->rb_right->__rb_parent_color) & 1u64 | new as uint64) & 18446744073709551612u64) as uint64) & 18446744073709551612u64), 16)",
-   "raised": "load<Pointer>(byte_offset(((((at(statement(2).statement(0).entry, exact(load<uint64>(victim->rb_left))) & 1u64) | address(((((at(statement(3).statement(0).entry, exact(load<uint64>(at(statement(2).statement(0).entry, new->rb_right)))) & 1u64) | address(new)) & 18446744073709551612u64) as Pointer))) ",
-   "lowered": "at(statement(4).exit, new->rb_left) == at(statement(3).statement(0).exit, new->rb_left)",
-   "reproduce": "click audit raise-lower --claim rb_replace_node_with_children.md:240:3 mdtests/rb_replace_node_with_children.md",
-   "id": "bff54600bfab"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:PointerEqual",
-   "container": "mdtests/rb_replace_node_with_children.md",
-   "place": "rb_replace_node_with_children.md:240:3",
-   "fact": "at(statement(4).exit, *byte_offset($integer-address((at(statement(1).exit, victim->rb_left->__rb_parent_color) & 1u64 | $integer-address(new as uint64 & 18446744073709551612u64) as uint64) & 18446744073709551612u64), 16)) == at(statement(3).statement(0).exit, *byte_offset($integer-address((at(statem",
-   "raised": "load<Pointer>(byte_offset(((((at(statement(2).statement(0).entry, exact(load<uint64>(victim->rb_left))) & 1u64) | address(((address(new) & 18446744073709551612u64) as Pointer))) & 18446744073709551612u64) as Pointer), 16)) == at(statement(4).entry, load<Pointer>(byte_offset(((((at(statement(2).state",
-   "lowered": "at(statement(4).exit, new->rb_left) == at(statement(3).statement(0).exit, new->rb_left)",
-   "reproduce": "click audit raise-lower --claim rb_replace_node_with_children.md:240:3 mdtests/rb_replace_node_with_children.md",
-   "id": "c03c21e9bacf"
-  },
-  {
-   "audit": "fact-stability",
-   "outcome": "differs",
-   "kind": "fact-chosen (tagged address from an equal word's recorded equality): checked proof proposition",
-   "container": "mdtests/rb_replace_node_with_children.md",
-   "place": "fact-chosen (tagged address from an equal word's recorded equality): checked proof proposition",
-   "fact": "ConditionIs(PointerEqual(Pointer { address: Address { base: Load(Load(165306696828)), offset: Constant(0) }, provenance: Address { base: Load(Load(165306696828)), offset: Constant(0) }, array: Opaque(Some(Address { base: Load(Load(165306696828)), offset: Constant(0) })), program_type: Pointer, qualifiers: None }, Pointer { address: Address { base: Load(Load(240334856422)), offset: Constant(0) }, provenance: Address { base: Load(Load(240334856422)), offset: Constant(0) }, array: Opaque(Some(Address { base: Load(Load(240334856422)), offset: Constant(0) })), program_type: Pointer, qualifiers: None }), true)",
-   "raised": "",
-   "lowered": "",
-   "reproduce": "click audit fact-stability mdtests/rb_replace_node_with_children.md",
-   "id": "ce2832607a24"
+   "reproduce": "cargo run --release --bin click -- audit --claim mdtests/a_refuted_match_arm_bridge_at_function_exit_uses_propagated_false.md:25:5 mdtests/a_refuted_match_arm_bridge_at_function_exit_uses_propagated_false.md",
+   "id": "dba49e6e0f54"
   },
   {
    "audit": "expansion",
    "outcome": "failed",
    "kind": "site",
-   "container": "examples/rbtree/rbtree-model/rbtree_model.click",
-   "place": "examples/rbtree/rbtree-model/rbtree_model.click:6994:13",
-   "fact": "cold replay: rbtree-model/rbtree_model.click: `rbtree-model/rbtree_model.click:6987:5 (in ctx_erase_case3_left_exit)` proof step tactic 2 > have body tactic 4: `close()` requires the current goal as an available semantic fact: current goal is an equality fact",
+   "container": "mdtests/a_refuted_match_arm_bridge_at_function_exit_is_checked.md",
+   "place": "mdtests/a_refuted_match_arm_bridge_at_function_exit_is_checked.md:27:5",
+   "fact": "cold replay: `a_refuted_match_arm_bridge_at_function_exit_is_checked.md:26:3 (in id)`: checked-only verification forbids implicit tail; write its proof steps explicitly",
    "raised": "",
    "lowered": "",
-   "reproduce": "cargo run --release --bin click -- audit --claim examples/rbtree/rbtree-model/rbtree_model.click:6994:13 examples/rbtree/rbtree-model/rbtree_model.click",
-   "id": "d0418b093044"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:PointerEqual",
-   "container": "mdtests/rb_replace_node_with_children.md",
-   "place": "rb_replace_node_with_children.md:240:3",
-   "fact": "at(statement(4).exit, *byte_offset($integer-address((at(statement(1).region(1).exit, victim->rb_left->__rb_parent_color) & 1u64 | $integer-address((at(statement(2).statement(0).exit, victim->rb_right->__rb_parent_color) & 1u64 | new as uint64) & 18446744073709551612u64) as uint64) & 1844674407370955",
-   "raised": "load<Pointer>(byte_offset(((((at(statement(1).region(2).entry, exact(load<uint64>(victim->rb_left))) & 1u64) | address(((((at(statement(3).statement(0).entry, exact(load<uint64>(victim->rb_right))) & 1u64) | address(new)) & 18446744073709551612u64) as Pointer))) & 18446744073709551612u64) as Pointer",
-   "lowered": "at(statement(4).exit, new->rb_left) == at(statement(3).statement(0).exit, new->rb_left)",
-   "reproduce": "click audit raise-lower --claim rb_replace_node_with_children.md:240:3 mdtests/rb_replace_node_with_children.md",
-   "id": "d100926d05b9"
-  },
-  {
-   "audit": "expansion",
-   "outcome": "failed",
-   "kind": "site",
-   "container": "mdtests/equal_object_origins_frame_neighbor_fields.md",
-   "place": "mdtests/equal_object_origins_frame_neighbor_fields.md",
-   "fact": "`equal_object_origins_frame_neighbor_fields.md:133:3 (in inner)` tactic 11 (`loop`), `maintain` tactic 17: `have` failed for `at(statement(1).statement(4).exit, parent->rb_right) == at(statement(1).statement(4).entry, parent->rb_right)`: `equal_object_origins_frame_neighbor_fields.md:133:3 (in inne\u2026",
-   "raised": "",
-   "lowered": "",
-   "reproduce": "cargo run --release --bin click -- audit mdtests/equal_object_origins_frame_neighbor_fields.md",
-   "id": "d4de88bea383"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:PointerEqual",
-   "container": "mdtests/rb_replace_node_with_children.md",
-   "place": "rb_replace_node_with_children.md:240:3",
-   "fact": "at(statement(4).exit, *byte_offset($integer-address((at(statement(1).exit, victim->rb_left->__rb_parent_color) & 1u64 | $integer-address((at(statement(1).exit, victim->rb_right->__rb_parent_color) & 1u64 | new as uint64) & 18446744073709551612u64) as uint64) & 18446744073709551612u64), 16)) == at(st",
-   "raised": "load<Pointer>(byte_offset(((((at(statement(2).statement(0).entry, exact(load<uint64>(victim->rb_left))) & 1u64) | address(((((at(statement(2).statement(0).entry, exact(load<uint64>(victim->rb_right))) & 1u64) | address(new)) & 18446744073709551612u64) as Pointer))) & 18446744073709551612u64) as Poin",
-   "lowered": "at(statement(4).exit, new->rb_left) == at(statement(3).statement(0).exit, new->rb_left)",
-   "reproduce": "click audit raise-lower --claim rb_replace_node_with_children.md:240:3 mdtests/rb_replace_node_with_children.md",
-   "id": "d739b16a70e5"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:PointerEqual",
-   "container": "mdtests/rb_replace_node_with_children.md",
-   "place": "rb_replace_node_with_children.md:240:3",
-   "fact": "at(statement(4).exit, *byte_offset($integer-address((at(statement(1).exit, new->rb_left->__rb_parent_color) & old(victim->__rb_parent_color) | new as uint64) & 18446744073709551612u64), 16)) == at(statement(3).statement(0).exit, *byte_offset($integer-address((at(statement(1).exit, new->rb_left->__rb",
-   "raised": "load<Pointer>(byte_offset(((((at(statement(2).statement(0).entry, exact(load<uint64>(at(statement(4).entry, new->rb_left)))) & old(victim->__rb_parent_color)) | address(new)) & 18446744073709551612u64) as Pointer), 16)) == at(statement(4).entry, load<Pointer>(byte_offset(((((at(statement(2).statemen",
-   "lowered": "at(statement(4).exit, new->rb_left) == at(statement(3).statement(0).exit, new->rb_left)",
-   "reproduce": "click audit raise-lower --claim rb_replace_node_with_children.md:240:3 mdtests/rb_replace_node_with_children.md",
-   "id": "d90565e06dd7"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:PointerEqual",
-   "container": "mdtests/rb_replace_node_with_children.md",
-   "place": "rb_replace_node_with_children.md:240:3",
-   "fact": "at(statement(4).exit, *byte_offset($integer-address((at(statement(1).exit, victim->rb_left->__rb_parent_color) & old(victim->__rb_parent_color) | $integer-address((at(statement(2).statement(0).exit, victim->rb_right->__rb_parent_color) & old(victim->__rb_parent_color) | new as uint64) & 184467440737",
-   "raised": "load<Pointer>(byte_offset(((((at(statement(2).statement(0).entry, exact(load<uint64>(victim->rb_left))) & old(victim->__rb_parent_color)) | address(((((at(statement(3).statement(0).entry, exact(load<uint64>(victim->rb_right))) & old(victim->__rb_parent_color)) | address(new)) & 18446744073709551612u",
-   "lowered": "at(statement(4).exit, new->rb_left) == at(statement(3).statement(0).exit, new->rb_left)",
-   "reproduce": "click audit raise-lower --claim rb_replace_node_with_children.md:240:3 mdtests/rb_replace_node_with_children.md",
-   "id": "de106d447a21"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:PointerEqual",
-   "container": "mdtests/rb_replace_node_with_children.md",
-   "place": "rb_replace_node_with_children.md:240:3",
-   "fact": "at(statement(4).exit, *byte_offset($integer-address((at(statement(1).exit, victim->rb_left->__rb_parent_color) & at(statement(1).region(0).exit, new->__rb_parent_color) | $integer-address((at(statement(2).statement(0).exit, victim->rb_right->__rb_parent_color) & at(statement(1).region(0).exit, new->",
-   "raised": "load<Pointer>(byte_offset(((((at(statement(2).statement(0).entry, exact(load<uint64>(victim->rb_left))) & at(statement(1).region(1).entry, new->__rb_parent_color)) | address(((((at(statement(3).statement(0).entry, exact(load<uint64>(victim->rb_right))) & at(statement(1).region(1).entry, new->__rb_pa",
-   "lowered": "at(statement(4).exit, new->rb_left) == at(statement(3).statement(0).exit, new->rb_left)",
-   "reproduce": "click audit raise-lower --claim rb_replace_node_with_children.md:240:3 mdtests/rb_replace_node_with_children.md",
-   "id": "eaf2b6202a88"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:PointerEqual",
-   "container": "mdtests/rb_replace_node_with_children.md",
-   "place": "rb_replace_node_with_children.md:240:3",
-   "fact": "at(statement(4).exit, *byte_offset($integer-address((at(statement(1).exit, victim->rb_left->__rb_parent_color) & 1u64 | $integer-address((at(statement(1).exit, victim->rb_left->__rb_parent_color) & 1u64 | new as uint64) & 18446744073709551612u64) as uint64) & 18446744073709551612u64), 16)) == at(sta",
-   "raised": "load<Pointer>(byte_offset(((((at(statement(2).statement(0).entry, exact(load<uint64>(victim->rb_left))) & 1u64) | address(((((at(statement(2).statement(0).entry, exact(load<uint64>(victim->rb_left))) & 1u64) | address(new)) & 18446744073709551612u64) as Pointer))) & 18446744073709551612u64) as Point",
-   "lowered": "at(statement(4).exit, new->rb_left) == at(statement(3).statement(0).exit, new->rb_left)",
-   "reproduce": "click audit raise-lower --claim rb_replace_node_with_children.md:240:3 mdtests/rb_replace_node_with_children.md",
-   "id": "ec7dff931920"
-  },
-  {
-   "audit": "expansion",
-   "outcome": "failed",
-   "kind": "site",
-   "container": "mdtests/rotation_model_preserved.md",
-   "place": "mdtests/rotation_model_preserved.md",
-   "fact": "`rotation_model_preserved.md:87:3 (in rotate_left)` tactic 12: `have` failed for `at(statement(5).exit, root->left) == at(statement(5).entry, root->left)`: `rotation_model_preserved.md:87:3 (in rotate_left)` proof step tactic 14 > have body tactic 1: `close()` failed for `rotation_model_preserved.m\u2026",
-   "raised": "",
-   "lowered": "",
-   "reproduce": "cargo run --release --bin click -- audit mdtests/rotation_model_preserved.md",
-   "id": "f23224f5dd82"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:PointerEqual",
-   "container": "mdtests/equal_object_origins_frame_neighbor_fields.md",
-   "place": "equal_object_origins_frame_neighbor_fields.md:133:3",
-   "fact": "at(statement(1).statement(4).exit, *byte_offset($integer-address(p as uint64 & 18446744073709551612u64), 8)) == at(statement(1).statement(3).exit, *byte_offset($integer-address(p as uint64 & 18446744073709551612u64), 8))",
-   "raised": "at(statement(1).statement(5).entry, load<Pointer>(byte_offset(((address(p) & 18446744073709551612u64) as Pointer), 8))) == at(statement(1).statement(4).entry, load<Pointer>(byte_offset(((address(p) & 18446744073709551612u64) as Pointer), 8)))",
-   "lowered": "at(statement(1).statement(4).exit, *((char *)p + 8)) == at(statement(1).statement(3).exit, *((char *)p + 8))",
-   "reproduce": "click audit raise-lower --claim equal_object_origins_frame_neighbor_fields.md:133:3 mdtests/equal_object_origins_frame_neighbor_fields.md",
-   "id": "f9014089c4cc"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:PointerEqual",
-   "container": "mdtests/rb_replace_node_with_children.md",
-   "place": "rb_replace_node_with_children.md:240:3",
-   "fact": "at(statement(4).exit, *byte_offset($integer-address((at(statement(1).exit, victim->rb_left->__rb_parent_color) & 1u64 | $integer-address(at(statement(3).statement(0).exit, victim->rb_left->__rb_parent_color) & 18446744073709551612u64) as uint64) & 18446744073709551612u64), 16)) == at(statement(3).st",
-   "raised": "load<Pointer>(byte_offset(((((at(statement(2).statement(0).entry, exact(load<uint64>(victim->rb_left))) & 1u64) | address(at(statement(4).entry, ((exact(load<uint64>(victim->rb_left)) & 18446744073709551612u64) as Pointer)))) & 18446744073709551612u64) as Pointer), 16)) == at(statement(4).entry, loa",
-   "lowered": "at(statement(4).exit, *byte_offset($integer-address(at(statement(3).statement(0).exit, victim->rb_left->__rb_parent_color) & 18446744073709551612u64), 16)) == at(statement(3).statement(0).exit, *byte_offset($integer-address(at(statement(3).statement(0).exit, victim->rb_left->__rb_parent_color) & 184",
-   "reproduce": "click audit raise-lower --claim rb_replace_node_with_children.md:240:3 mdtests/rb_replace_node_with_children.md",
-   "id": "fbba88d18ceb"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:PointerEqual",
-   "container": "mdtests/rb_replace_node_with_children.md",
-   "place": "rb_replace_node_with_children.md:240:3",
-   "fact": "at(statement(4).exit, *byte_offset($integer-address((at(statement(1).exit, new->rb_left->__rb_parent_color) & 1u64 | new as uint64) & 18446744073709551612u64), 16)) == at(statement(3).statement(0).exit, *byte_offset($integer-address((at(statement(1).exit, new->rb_left->__rb_parent_color) & 1u64 | ne",
-   "raised": "load<Pointer>(byte_offset(((((at(statement(2).statement(0).entry, exact(load<uint64>(at(statement(4).entry, new->rb_left)))) & 1u64) | address(new)) & 18446744073709551612u64) as Pointer), 16)) == at(statement(4).entry, load<Pointer>(byte_offset(((((at(statement(2).statement(0).entry, exact(load<uin",
-   "lowered": "at(statement(4).exit, new->rb_left) == at(statement(3).statement(0).exit, new->rb_left)",
-   "reproduce": "click audit raise-lower --claim rb_replace_node_with_children.md:240:3 mdtests/rb_replace_node_with_children.md",
-   "id": "fcc456cbc1ff"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:PointerEqual",
-   "container": "mdtests/rb_replace_node_with_children.md",
-   "place": "rb_replace_node_with_children.md:240:3",
-   "fact": "at(statement(4).exit, *byte_offset($integer-address((at(statement(1).exit, victim->rb_left->__rb_parent_color) & 1u64 | new as uint64) & 18446744073709551612u64), 16)) == at(statement(3).statement(0).exit, *byte_offset($integer-address((at(statement(1).exit, victim->rb_left->__rb_parent_color) & 1u6",
-   "raised": "load<Pointer>(byte_offset(((((at(statement(2).statement(0).entry, exact(load<uint64>(victim->rb_left))) & 1u64) | address(new)) & 18446744073709551612u64) as Pointer), 16)) == at(statement(4).entry, load<Pointer>(byte_offset(((((at(statement(2).statement(0).entry, exact(load<uint64>(victim->rb_left)",
-   "lowered": "at(statement(4).exit, new->rb_left) == at(statement(3).statement(0).exit, new->rb_left)",
-   "reproduce": "click audit raise-lower --claim rb_replace_node_with_children.md:240:3 mdtests/rb_replace_node_with_children.md",
-   "id": "ff16bb23c0ad"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:PointerEqual",
-   "container": "mdtests/rb_replace_node_with_children.md",
-   "place": "rb_replace_node_with_children.md:240:3",
-   "fact": "at(statement(4).exit, *byte_offset($integer-address((at(statement(1).exit, victim->rb_left->__rb_parent_color) & 1u64 | $integer-address((at(statement(2).statement(0).exit, victim->rb_right->__rb_parent_color) & 1u64 | new as uint64) & 18446744073709551612u64) as uint64) & 18446744073709551612u64), ",
-   "raised": "load<Pointer>(byte_offset(((((at(statement(2).statement(0).entry, exact(load<uint64>(victim->rb_left))) & 1u64) | address(((((at(statement(3).statement(0).entry, exact(load<uint64>(victim->rb_right))) & 1u64) | address(new)) & 18446744073709551612u64) as Pointer))) & 18446744073709551612u64) as Poin",
-   "lowered": "at(statement(4).exit, new->rb_left) == at(statement(3).statement(0).exit, new->rb_left)",
-   "reproduce": "click audit raise-lower --claim rb_replace_node_with_children.md:240:3 mdtests/rb_replace_node_with_children.md",
-   "id": "ffb2e97ac89f"
+   "reproduce": "cargo run --release --bin click -- audit --claim mdtests/a_refuted_match_arm_bridge_at_function_exit_is_checked.md:27:5 mdtests/a_refuted_match_arm_bridge_at_function_exit_is_checked.md",
+   "id": "e6e795d86ccf"
   }
  ],
  "shapes": [
@@ -1595,26 +778,13 @@
    "audit": "raise-lower",
    "outcome": "differs",
    "kind": "ResourceSeparate",
-   "count": 41,
-   "new": 1,
+   "count": 40,
+   "new": 0,
    "example": {
     "id": "4adc26495152",
     "container": "mdtests/a_store_to_a_retained_child_read_is_not_framed.md",
     "fact": "separate(memory(p[0..8]), memory(n->right))",
     "reproduce": "click audit raise-lower --claim a_store_to_a_retained_child_read_is_not_framed.md:76:3 mdtests/a_store_to_a_retained_child_read_is_not_framed.md"
-   }
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:PointerEqual",
-   "count": 36,
-   "new": 36,
-   "example": {
-    "id": "f9014089c4cc",
-    "container": "mdtests/equal_object_origins_frame_neighbor_fields.md",
-    "fact": "at(statement(1).statement(4).exit, *byte_offset($integer-address(p as uint64 & 18446744073709551612u64), 8)) == at(statement(1).statement(3).exit, *byte_offset($integer-address(p as uint64 & 18446744073709551612u64), 8))",
-    "reproduce": "click audit raise-lower --claim equal_object_origins_frame_neighbor_fields.md:133:3 mdtests/equal_object_origins_frame_neighbor_fields.md"
    }
   },
   {
@@ -1634,13 +804,13 @@
    "audit": "expansion",
    "outcome": "failed",
    "kind": "site",
-   "count": 10,
-   "new": 7,
+   "count": 5,
+   "new": 5,
    "example": {
-    "id": "ae8d9a546372",
-    "container": "examples/rbtree/rbtree-erase/rbtree_erase_augmented.click",
-    "fact": "`rbtree-erase/rbtree_erase_augmented.click:556:3 (in __rb_erase_augmented)` tactic 160: `have` failed for `at(statement(4).statement(5).statement(7).statement(6).entry, child->rb_right) == at(statement(4).statement(5).statement(7).statement(5).entry, child->rb_right)`",
-    "reproduce": "cargo run --release --bin click -- audit examples/rbtree/rbtree-erase/rbtree_erase_augmented.click"
+    "id": "e6e795d86ccf",
+    "container": "mdtests/a_refuted_match_arm_bridge_at_function_exit_is_checked.md",
+    "fact": "cold replay: `a_refuted_match_arm_bridge_at_function_exit_is_checked.md:26:3 (in id)`: checked-only verification forbids implicit tail; write its proof steps explicitly",
+    "reproduce": "cargo run --release --bin click -- audit --claim mdtests/a_refuted_match_arm_bridge_at_function_exit_is_checked.md:27:5 mdtests/a_refuted_match_arm_bridge_at_function_exit_is_checked.md"
    }
   },
   {
@@ -1671,32 +841,6 @@
   },
   {
    "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:Compare(int32 ==)",
-   "count": 2,
-   "new": 0,
-   "example": {
-    "id": "4306a7259af6",
-    "container": "examples/rbtree/rbtree-erase/rbtree_refold_to_root.click",
-    "fact": "rb_parent_consistent(match up_model { Top => RbTree::Node(identity, grandparent, color, sibling_model, t.model), Left(_, _, k, k1, k2) => plug(k2, RbTree::Node(<pointer A>, <pointer B>, k, RbTree::Node(identity, grandparent, color, sibling_model, t.model), k1)), Right(_, _, k, k1, k2) => plug(k2, Rb",
-    "reproduce": "click audit raise-lower --claim rbtree-erase/rbtree_refold_to_root.click:14:3 examples/rbtree/rbtree-erase/rbtree_refold_to_root.click"
-   }
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "unlowered",
-   "kind": "condition:PointerEqual",
-   "count": 2,
-   "new": 2,
-   "example": {
-    "id": "5c2907078978",
-    "container": "mdtests/rb_replace_node_with_children.md",
-    "fact": "at(statement(4).exit, *byte_offset($integer-address((at(statement(1).exit, victim->rb_left->__rb_parent_color) & at(statement(1).region(0).exit, new->__rb_parent_color) | $integer-address(at(statement(2).statement(0).exit, victim->rb_left->__rb_parent_color) & 18446744073709551612u64) as uint64) & 1",
-    "reproduce": "click audit raise-lower --claim rb_replace_node_with_children.md:240:3 mdtests/rb_replace_node_with_children.md"
-   }
-  },
-  {
-   "audit": "raise-lower",
    "outcome": "unraised",
    "kind": "condition:Compare(uint8 ==)",
    "count": 2,
@@ -1706,19 +850,6 @@
     "container": "examples/rust-parse-u32/parse.click",
     "fact": "b == at(statement(4).statement(0).exit, bytes[i])",
     "reproduce": "click audit raise-lower --claim parse.click:106:3 examples/rust-parse-u32/parse.click"
-   }
-  },
-  {
-   "audit": "fact-stability",
-   "outcome": "differs",
-   "kind": "fact-chosen (tagged address from an equal word's recorded equality): checked proof proposition",
-   "count": 1,
-   "new": 1,
-   "example": {
-    "id": "ce2832607a24",
-    "container": "mdtests/rb_replace_node_with_children.md",
-    "fact": "ConditionIs(PointerEqual(Pointer { address: Address { base: Load(Load(165306696828)), offset: Constant(0) }, provenance: Address { base: Load(Load(165306696828)), offset: Constant(0) }, array: Opaque(Some(Address { base: Load(Load(165306696828)), offset: Constant(0) })), program_type: Pointer, qualifiers: None }, Pointer { address: Address { base: Load(Load(240334856422)), offset: Constant(0) }, provenance: Address { base: Load(Load(240334856422)), offset: Constant(0) }, array: Opaque(Some(Address { base: Load(Load(240334856422)), offset: Constant(0) })), program_type: Pointer, qualifiers: None }), true)",
-    "reproduce": "click audit fact-stability mdtests/rb_replace_node_with_children.md"
    }
   },
   {
@@ -1771,6 +902,19 @@
     "container": "mdtests/a_typed_load_argument_infers_a_generic_type_parameter.md",
     "fact": "pick::<int32>(old(p[0]), old(p[0])) == pick::<int32>(old(p[0]), old(p[0]))",
     "reproduce": "click audit raise-lower --claim a_typed_load_argument_infers_a_generic_type_parameter.md:23:5 mdtests/a_typed_load_argument_infers_a_generic_type_parameter.md"
+   }
+  },
+  {
+   "audit": "raise-lower",
+   "outcome": "unraised",
+   "kind": "and/and/condition:Compare(int32 <=)",
+   "count": 1,
+   "new": 1,
+   "example": {
+    "id": "40e7010b76eb",
+    "container": "mdtests/loop_invariant_viewable_range_false_at_entry_is_refused_at_entry.md",
+    "fact": "0 <= 0 and 0 <= n and false == true",
+    "reproduce": "click audit raise-lower --claim loop_invariant_viewable_range_false_at_entry_is_refused_at_entry.md:35:3 mdtests/loop_invariant_viewable_range_false_at_entry_is_refused_at_entry.md"
    }
   },
   {
@@ -1829,19 +973,19 @@
  "audit_headlines": [
   {
    "audit": "fact-stability",
-   "failing": 27,
-   "checked": 1060183,
+   "failing": 0,
+   "checked": 935327,
    "tracked": 512,
-   "unexpected": 5,
-   "previous_failing": 0
+   "unexpected": 0,
+   "previous_failing": 27
   },
   {
    "audit": "raise-lower",
-   "failing": 112,
-   "checked": 168052,
+   "failing": 72,
+   "checked": 168917,
    "tracked": 0,
-   "unexpected": 5,
-   "previous_failing": 74
+   "unexpected": 0,
+   "previous_failing": 112
   }
  ]
 }
