@@ -685,10 +685,6 @@ fn apply_frontier_source_tactic<'a>(
         proof
             .driver()
             .apply_close_invariants_body(body, None, true)?
-    } else if let ProofTactic::LetSatisfy(binding) = &indexed.tactic {
-        proof
-            .driver()
-            .apply_step_at(ProofStep::LetSatisfy(binding.clone()), indexed.source_index)?
     } else if let Some(applied) = source_application(&proof, &indexed.tactic, apply_written_theorem)
     {
         applied?

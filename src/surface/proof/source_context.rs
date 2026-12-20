@@ -72,6 +72,7 @@ impl SourceContext {
             Self::ExecutionFrontier => matches!(
                 tactic,
                 ProofTactic::Step
+                    | ProofTactic::LetSatisfy(_)
                     | ProofTactic::StepContract(_)
                     | ProofTactic::StepBind(_)
                     | ProofTactic::StepCall(_)
@@ -192,7 +193,6 @@ impl SourceContext {
                     tactic,
                     ProofTactic::CloseInvariants
                         | ProofTactic::CloseInvariantsBy(_)
-                        | ProofTactic::LetSatisfy(_)
                         | ProofTactic::StepProved { .. }
                         | ProofTactic::ApplyFact(_)
                         | ProofTactic::ApplyTheorem(_)
