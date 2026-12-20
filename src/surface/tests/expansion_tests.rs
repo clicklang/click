@@ -31345,6 +31345,85 @@ termination by {
 }
 
 #[test]
+fn fold_arguments_and_fields_share_the_outcome_binding() {
+    let program = [(
+        "sample.c",
+        "int helper(void) { return 0; } int sample(void) { return helper() + 1; }",
+    )];
+    let source = r#"verifying "sample.c";
+
+resource receipt(x: int32) {
+    field copy: int32;
+    fact x == copy;
+}
+
+int32 helper() throws int32 {
+    ensures result == 0;
+    exceptional ensures exception == 7;
+}
+
+int32 sample() throws int32 {
+    ensures result == 1;
+    exceptional ensures exception == 7;
+} by {
+    outcomes {
+        returned(v) => {
+            step();
+            let a = fold(receipt(result), { copy: result });
+            unfold(a);
+        }
+        threw(e) => {
+            let b = fold(receipt(exception), { copy: e });
+            unfold(b);
+        }
+    }
+}"#;
+    checked_branch_expansion(source, &program, "ensures result == 1;");
+    for invalid in [
+        source.replace("receipt(exception)", "receipt(result)"),
+        source.replace("copy: e", "copy: result"),
+    ] {
+        let Err(error) = verify_c_sources(&invalid, &program) else {
+            panic!("a throw supplied a normal return value");
+        };
+        assert!(
+            error.report().contains("unbound variable `result`"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn a_throw_keeps_the_same_resource_state_before_and_after_a_tactic() {
+    let (source, program) = mdtest_sources("mdtests/fold_at_either_outcome.md");
+    let program = crate::source::source_refs(&program);
+    // A joining arm gets its own checked state before publishing the
+    // contract. The same fold also works after a statement-free call.
+    for prefix in ["", "check_cell(p);"] {
+        let nested = source
+            .replace(
+                "let c = fold(",
+                &format!("if n == 0 {{ {prefix} let c = fold("),
+            )
+            .replace("unfold(c);", "unfold(c); } else {}");
+        checked_branch_expansion(&nested, &program, "ensures result == 1;");
+        let invalid = nested.replace("value: 7", "value: 8");
+        let Err(error) = verify_c_sources(&invalid, &program) else {
+            panic!("the throw ignored a false resource invariant");
+        };
+        assert!(error.report().contains("== 8"), "{error}");
+    }
+    let bad_contract = source.replace(
+        "    ensures result == 1;\n    exceptional ensures exception == 7;",
+        "    ensures result == 1;\n    exceptional ensures exception == 8;",
+    );
+    let Err(error) = verify_c_sources(&bad_contract, &program) else {
+        panic!("a completed fold bypassed the exceptional postcondition");
+    };
+    assert!(error.report().contains("exception == 8"), "{error}");
+}
+
+#[test]
 fn a_joined_outcome_match_inside_with_leaves_contract_closers_outside() {
     let program = [("sample.c", "int sample(int n, int *p) { return n; }")];
     let source = r#"verifying "sample.c";

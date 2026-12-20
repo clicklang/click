@@ -6456,7 +6456,6 @@ fn finish_ordered_proof<'a>(
                                                 resource,
                                                 restoration,
                                                 resource_transition_applied,
-                                                scope_choice.is_some(),
                                             )
                                         },
                                     )?

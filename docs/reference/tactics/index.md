@@ -3362,7 +3362,7 @@ fold. This works before and after function exit.
 
 **Specialized.** A `with` block gives temporary access to one layer of a
 composite resource's body and checks that the resource is restored on every
-path out, including a function return. For an ordinary named instance,
+path out, including a return or throw. For an ordinary named instance,
 `with(c) { ... }` selects the same instance as `unfold(c)`. The scope must
 restore its original identity and field values. If the proof already restored
 that exact instance with `fold(c)`, the scope closes without another fold.
@@ -3596,8 +3596,8 @@ resource definition determines what each label names. A child slot binds
 the opened child instance, a C-typed field binds its folded value, and a
 `let ... where` witness binds the value used to open the body. One pattern
 can mix these labels whether the resource is selected by name or by a family
-call. On a returned path, the same pattern can bind a named instance's
-fields and witnesses. Each binding stays local to its written block.
+call. On a returned or thrown path, the same pattern can bind a named
+instance's fields and witnesses. Each binding stays local to its written block.
 See [`unfold_binds_witness_and_child.md`](https://github.com/clicklang/click/blob/master/mdtests/unfold_binds_witness_and_child.md).
 
 After `unfold(r)`, a child from slot `child` is held under `r.child`. An alias
@@ -3612,9 +3612,8 @@ After a bare `unfold(resource(args))` of an unnamed composite,
 same proof block. The selected body must expose the witness.
 
 **Accepts** a declared resource with a body that the current state holds
-directly, owned or viewed, in a C function proof (at the execution frontier
-before exit, or at a function outcome after the C has returned) or in a `tactic`'s
-`by` block:
+directly, owned or viewed. Use it at the execution frontier, on a returned
+or thrown outcome, or in a `tactic`'s `by` block.
 
 - The arguments select a held resource up to equality by current facts:
   under `requires p == q;`, `unfold(cell(q))` opens a held `cell(p)`.
@@ -3694,9 +3693,9 @@ to the end of its block. The resource itself stays in the proof state after the 
 name it after the block, bind it before the block or name it in the contract:
 arms that `let d = fold(...)` a contract's `produces d` fill that instance.
 
-**Accepts** a declared resource with a body, in a C function proof (at the
-execution frontier, or at a function outcome after the C has returned) or in a
-`tactic`'s `by` block, when:
+**Accepts** a declared resource with a body at the execution frontier, on a
+returned or thrown outcome, or in a `tactic`'s `by` block. The same conditions
+apply in each context.
 
 - The body's `if` guard, or its `match` arm, is decided by current facts; a
   decided false guard folds an empty body.
@@ -3736,6 +3735,12 @@ refer to an owned, folded resource of the slot's family.
 
 Expansion prints a single input map and retains any
 proofs of body facts. Profiling charges the resource body.
+
+A throwing contract can lend memory with `owns` or `views`. The proof can
+package that memory temporarily on either outcome. Resource arguments
+and field initializers can use `result` after a return or `exception` after
+a throw. Each arm must restore the permissions the contract requires. See
+[folding on both outcomes](https://github.com/clicklang/click/blob/master/mdtests/fold_at_either_outcome.md).
 
 **Checked examples:** [`composite_resource_composes_token.md`](https://github.com/clicklang/click/blob/master/mdtests/composite_resource_composes_token.md), [`a_fold_binds_same_named_children_explicitly.md`](https://github.com/clicklang/click/blob/master/mdtests/a_fold_binds_same_named_children_explicitly.md), [`a_fold_rejects_an_unfolded_child.md`](https://github.com/clicklang/click/blob/master/mdtests/a_fold_rejects_an_unfolded_child.md), [`a_fold_requires_an_explicit_same_named_child.md`](https://github.com/clicklang/click/blob/master/mdtests/a_fold_requires_an_explicit_same_named_child.md), [`fold_proves_an_unstated_body_fact_by_implicit_solve.md`](https://github.com/clicklang/click/blob/master/mdtests/fold_proves_an_unstated_body_fact_by_implicit_solve.md), [`a_block_bound_instance_name_ends_with_its_block.md`](https://github.com/clicklang/click/blob/master/mdtests/a_block_bound_instance_name_ends_with_its_block.md), [`an_instance_bound_before_a_block_is_named_inside_it.md`](https://github.com/clicklang/click/blob/master/mdtests/an_instance_bound_before_a_block_is_named_inside_it.md)
 

@@ -122,56 +122,6 @@ impl<'a> Proof<'a> {
         self.apply_execution_population_member_exchange(resource, source, create)
     }
 
-    /// Ordinary wrappers transfer existing children; they do not create or
-    /// destroy a member by exposing its private memory body.
-    fn is_authority_transfer_wrapper(&self, resource: &ResourceClause) -> bool {
-        let ResourceClause::Declared { name, .. } = resource else {
-            return false;
-        };
-        let ProofContext::Execution(context) = self.context.as_ref() else {
-            return false;
-        };
-        let Some(execution) = self.execution() else {
-            return false;
-        };
-        let (state, result) = match self.focused_obligation() {
-            Some(Obligation::FunctionOutcome(goal)) => {
-                (&*goal.data.core.state, Some(&goal.data.core.result))
-            }
-            _ => (&*execution.core.state, None),
-        };
-        let selected = if let Some(result) = result {
-            lower_resource_clause_at_state_with_result(
-                resource,
-                context.parameter_binding(),
-                state,
-                result,
-            )
-        } else {
-            lower_resource_clause_at_state(resource, context.parameter_binding(), state)
-        };
-        if selected.is_ok_and(|selected| state.tracks_authority_member(&selected)) {
-            return false;
-        }
-        let Some(definition) = context.resource_environment.get(name) else {
-            return false;
-        };
-        let Some(body) = definition.composite_body() else {
-            return false;
-        };
-        definition.resource_parameters().is_empty()
-            && definition.fields().is_empty()
-            && body.children.is_empty()
-            && body.matched.is_none()
-            && body.condition.is_none()
-            && body.facts.is_empty()
-            && body.witnesses.is_empty()
-            && !body.contains.is_empty()
-            && body.contains.iter().all(|child| {
-                matches!(child, ResourceClause::Declared { name, .. } if name != "authority")
-            })
-    }
-
     fn apply_execution_population_member_exchange(
         &self,
         resource: &ResourceClause,
@@ -241,8 +191,7 @@ impl<'a> Proof<'a> {
                     clause,
                     context.parameter_binding(),
                     before,
-                    (!goal.data.core.is_exceptional)
-                        .then_some(FixedStateResult::Retained(&goal.data.core.result)),
+                    normal_outcome_result(goal),
                     before_facts.assumptions(),
                     Some(context.spec_definitions),
                 )
@@ -440,8 +389,7 @@ impl<'a> Proof<'a> {
             ))
         };
         let obligation = if let Obligation::FunctionOutcome(goal) = &original.obligation {
-            let result = (!goal.data.core.is_exceptional)
-                .then_some(FixedStateResult::Retained(&goal.data.core.result));
+            let result = normal_outcome_result(goal);
             let view = crate::surface::lowering::lower_resource_clause_at_state_with_assumptions(
                 resource,
                 context.parameter_binding(),
@@ -524,8 +472,7 @@ impl<'a> Proof<'a> {
                     resource,
                     context.parameter_binding(),
                     &goal.data.core.state,
-                    (!goal.data.core.is_exceptional)
-                        .then_some(FixedStateResult::Retained(&goal.data.core.result)),
+                    normal_outcome_result(goal),
                     facts.assumptions(),
                     Some(context.spec_definitions),
                 )?;
@@ -650,12 +597,13 @@ impl<'a> Proof<'a> {
             // arguments, so `fold(cell_at(id), ...)` names the pointer a
             // `have` goal raising `id` does.
             let resource = &self.substitute_fixed_state_locals_in_resource_arguments(resource)?;
+            let result = outcome.and_then(normal_outcome_result);
             let lowered = lower_resource_clause_at_current_locals_with_entry_and_assumptions(
                 resource,
                 context.parameter_binding(),
                 pre_state,
                 before,
-                outcome.map(|goal| FixedStateResult::Retained(&goal.data.core.result)),
+                result,
                 self.facts().assumptions(),
                 context.spec_definitions,
             )?;
@@ -705,7 +653,7 @@ impl<'a> Proof<'a> {
                         .with_parameters(context.parameter_binding()),
                     pre_state,
                     before,
-                    None,
+                    result,
                     &execution.presentation.recorded_states,
                     context.spec_definitions,
                 )
@@ -3467,7 +3415,7 @@ impl<'a> Proof<'a> {
             source_resource,
             context.parameter_binding(),
             (*before).clone(),
-            Some(FixedStateResult::Retained(&goal.data.core.result)),
+            normal_outcome_result(goal),
             self.facts().clone(),
             &mut data.surface_propositions,
             context.spec_definitions,
@@ -3534,8 +3482,8 @@ impl<'a> Proof<'a> {
     }
 
     /// Applies one source-ordered composite fold to the focused branch's typed outcome.
-    /// The result/state state and persistent fact root advance together in
-    /// the returned Proof successor; no caller-owned outcome is mutated.
+    /// The successor advances the resource state and facts together,
+    /// preserving the outcome kind and value.
     pub(super) fn apply_outcome_resource_fold(
         &self,
         resource: &ResourceClause,
@@ -3554,7 +3502,6 @@ impl<'a> Proof<'a> {
                 ResourceBodyClosure::Initialize
             },
             true,
-            false,
         )
     }
 
@@ -3565,7 +3512,6 @@ impl<'a> Proof<'a> {
         resource: &OpenTarget,
         restoration: &OpenResourceRestoration,
         contract_resources_established: bool,
-        opened_at_return: bool,
     ) -> Result<Self, ClickError> {
         let (resource, preserve_exposed_body) = match (resource, restoration) {
             (_, OpenResourceRestoration::Iterated(step)) => {
@@ -3588,7 +3534,6 @@ impl<'a> Proof<'a> {
                 preserve_exposed_body: *preserve_exposed_body,
             },
             !contract_resources_established,
-            opened_at_return,
         )?;
         let successor = Self {
             site: self.site.clone(),
@@ -3604,7 +3549,6 @@ impl<'a> Proof<'a> {
         resource: &ResourceClause,
         closure: ResourceBodyClosure,
         retain_return_exchange: bool,
-        restore_return_exchange: bool,
     ) -> Result<CheckedFocusedTransition, ClickError> {
         let ProofContext::Execution(context) = self.context.as_ref() else {
             return Err(self.step_error("outcome resource `fold` requires an execution proof"));
@@ -3621,10 +3565,7 @@ impl<'a> Proof<'a> {
             .core
             .frontier
             .execution_start_state(&execution.core.state);
-        let outcome = FunctionOutcome::Return {
-            value: goal.data.core.result.clone(),
-            state: Box::new((*goal.data.core.state).clone()),
-        };
+        let outcome = self.focused_outcome_state()?;
         let family_reaches_population = self.family_reaches_population(resource);
         let checked = fold_composite_resource_on_outcome_for_proof(
             context.resource_environment,
@@ -3640,44 +3581,16 @@ impl<'a> Proof<'a> {
             closure,
             family_reaches_population,
         )?;
-        let FunctionOutcome::Return { value, state } = checked.outcome else {
-            unreachable!("folding a return outcome preserves its outcome kind")
+        let (FunctionOutcome::Return { state, .. } | FunctionOutcome::Throw { state, .. }) =
+            checked.outcome
+        else {
+            unreachable!("folding preserves the completed outcome")
         };
-        // Ordinary macro folds keep their final contract-definition law.
-        // Authority wrappers and guarded ownership need an execution exchange.
-        // Named outputs also require the exact published frontier after an
-        // ordinary refold, including a static wrapper with no guarded body.
-        // Contracts with only ordinary outputs retain their definition law.
-        let operational_exchange = match checked.selected.resource() {
-            Resource::Composite { name, .. } => context
-                .function
-                .composite_resource_definition(name)
-                .is_some_and(|definition| {
-                    definition.contains().iter().any(|spec| {
-                        matches!(
-                            spec.term(),
-                            crate::kernel::ResourceTerm::PopulationAuthority { .. }
-                                | crate::kernel::ResourceTerm::Iterated(_)
-                        )
-                    })
-                }),
-            _ => false,
-        };
-        // The checked contract transition has its own resource evidence and
-        // may bind outputs to their interface identities. A later scope close
-        // still checks its body law, but does not exchange that final contract
-        // presentation against the earlier C-body publication.
-        if retain_return_exchange
-            && *state != *goal.data.core.state
-            && (restore_return_exchange
-                || operational_exchange
-                || context
-                    .function
-                    .resource_ensures()
-                    .iter()
-                    .any(|spec| spec.is_instance())
-                || (self.is_authority_transfer_wrapper(resource) && family_reaches_population))
-        {
+        // Before contract resource transfer, a later step can consume
+        // the exact occurrences produced here, even for a static wrapper.
+        // After transfer the contract owns that evidence and only the
+        // scope's closing law remains to check.
+        if retain_return_exchange && *state != *goal.data.core.state {
             let viewed = ResourceFact::View(checked.selected.resource().clone());
             let selected = if state
                 .resources()
@@ -3718,7 +3631,6 @@ impl<'a> Proof<'a> {
             );
         }
         let mut data = (*goal.data).clone();
-        data.core.result = value;
         data.core.state = (*state).into();
         let mut updated = goal.clone();
         updated.data = Arc::new(data);

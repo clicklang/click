@@ -1197,9 +1197,7 @@ impl<'a> Proof<'a> {
             .clone()
             .with_selected_call_binders(callee, parameters.len(), bindings);
         let before = outcome.map_or(&*execution.core.state, |goal| &*goal.data.core.state);
-        let result = outcome
-            .filter(|goal| !goal.data.core.is_exceptional)
-            .map(|goal| FixedStateResult::Retained(&goal.data.core.result));
+        let result = outcome.and_then(normal_outcome_result);
         let pre_state = context.old_reference_state(&execution.core.frontier, before);
         let values = parameter_values(context.parameter_binding())?;
         let array_refs = array_refs_for_parameters(

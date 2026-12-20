@@ -1736,6 +1736,12 @@ type PropositionObligation =
     KernelPropositionObligation<PropositionPresentation, Arc<OutcomeProofData>>;
 type OutcomeObligation = FunctionOutcomeObligation<Arc<OutcomeProofData>>;
 
+/// Only a normal return binds `result`. On a throw the stored value
+/// belongs to `exception` and is available through the outcome locals.
+fn normal_outcome_result(goal: &OutcomeObligation) -> Option<FixedStateResult<'_>> {
+    (!goal.data.core.is_exceptional).then_some(FixedStateResult::Retained(&goal.data.core.result))
+}
+
 /// Opaque diagnostic view over the same persistent kernel handle used by the
 /// checker. Formatting happens only when the terminal error message is read.
 struct ProofDiagnosticProofState(

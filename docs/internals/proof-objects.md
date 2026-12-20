@@ -289,7 +289,7 @@ the original state as a premise even for an ordinary, uncertified call
 bound. Certification still controls which facts persist as checked effects;
 transport does not replace the evidence the statement was checked under.
 
-Named-instance folds after return are persistent, path-indexed trace extensions.
+Named-instance folds after return or throw extend the selected path's trace.
 The fold reads the selected trace's completing state, never a sibling's state
 or the caller-side postcondition projection. Guarded folds must select the case
 justified by that path's retained assumptions. Outcome finishing checks each
@@ -299,19 +299,21 @@ without re-certifying every sibling for each fold. Indexing and extending one
 path shares the unchanged traces and history.
 
 An instance exchange also retains its checked observation at the published
-return state, where automatic locals have ended. Its input must be that
+outcome, where automatic locals have ended. Its input must be that
 path's publication or the preceding observed exchange's output. Certification
 checks the selected resource body at both states and imports only the
 semantic facts those exchanges produce, including exact read validity facts.
-Before a named output exchange, ordinary composite refolds retain the same
-checked return presentation, including wrappers containing only a static owned
-range. The next named fold observes that presentation rather than the resources
-published before the refold. This uses the existing selected-resource exchange;
-it does not rescan unrelated return paths or resource entries. The gate fixture
-`static_return_refold_before_named_resource.md` covers the static case.
-Post-return unfolds do not materialize additional cached cells: no C statement
-follows the return, and naming those loads would change the state used by
-claim completion. Unfolds during execution still name their exposed cells.
+A published return or throw opens its resource producer immediately.
+A checked exchange advances the retained execution frame and its visible
+outcome together, keeping the outcome kind and value. Before contract
+resource transfer, even a wrapper around a static owned range retains
+its checked exchange. The next operation can use the exact occurrences
+exposed by that wrapper. Each operation touches the selected path and
+its resource delta. See `static_return_refold_before_named_resource.md`
+and `fold_at_either_outcome.md`.
+After return or throw, no C statement follows. Unfolding leaves the cache
+unchanged because naming more loads would change the state used by claim
+completion. Unfolds during execution still name their exposed cells.
 
 A `match` names constructor fields with case binders from the proof
 session's `CaseBinderAllocator`, which the claim's root creates and every

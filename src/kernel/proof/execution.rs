@@ -385,6 +385,15 @@ struct CheckedReturnContext {
 }
 
 impl CheckedReturnContext {
+    fn published_state(&self) -> Result<&ExecutionState, &'static str> {
+        match &self.published {
+            FunctionOutcome::Return { state, .. } | FunctionOutcome::Throw { state, .. } => {
+                Ok(state)
+            }
+            _ => Err("return proof has no published outcome"),
+        }
+    }
+
     fn from_candidate(
         origin: StatementOutcome,
         candidate: &crate::kernel::FunctionExecutionCandidate,
@@ -6721,15 +6730,7 @@ fn retain_return_context(
         {
             *executed_under = retain_completed_path_fact(std::mem::take(executed_under), fact);
         }
-        let (FunctionOutcome::Return {
-            state: published, ..
-        }
-        | FunctionOutcome::Throw {
-            state: published, ..
-        }) = &context.published
-        else {
-            return Err("return proof has no published outcome");
-        };
+        let published = context.published_state()?;
         for fact in published
             .resources()
             .observable_facts_assuming_valid(executed_under)
@@ -7049,8 +7050,10 @@ fn trace_completion_from_entry<E: std::borrow::Borrow<CheckedExecutionEvent>>(
             CheckedExecutionEvent::ResourceRewrite(rewrite) => {
                 fallthrough = None;
                 if let Some((outcome, executed_under)) = &mut completed {
-                    let StatementOutcome::Return { state, .. } = outcome else {
-                        return Err("resource rewriting requires a returned state");
+                    let (StatementOutcome::Return { state, .. }
+                    | StatementOutcome::Throw { state, .. }) = outcome
+                    else {
+                        return Err("resource rewriting requires a completed outcome");
                     };
                     if let Some(context) = &rewrite.return_context {
                         retain_return_context(
@@ -10463,7 +10466,7 @@ impl ExecutionProofCore {
         }
         if let Some((path, outcome)) = outcome {
             let selected = if outcome.publication.is_some() {
-                self.ensure_outcome_rewrite_producer(path, outcome, before_facts)
+                self.evidence_completed && self.has_return_producer(path, &outcome.identity)
             } else {
                 self.evidence_completed
                     && self.execution_evidence.get(path).is_some()
@@ -11416,13 +11419,14 @@ impl ExecutionProofCore {
             .get(&path_index)
             .or_else(|| self.execution_evidence.get(path_index))
             .ok_or("return rewrite selected an unknown path")?;
-        let before = match trace.presented.as_deref() {
-            Some(state) => state.clone(),
-            None => match &context.published {
-                FunctionOutcome::Return { state, .. } => *state.clone(),
-                _ => return Err("return observation requires a returning path".into()),
-            },
-        };
+        if lifecycle && matches!(context.published, FunctionOutcome::Throw { .. }) {
+            return Err("member exchange requires a checked return outcome".into());
+        }
+        let before = trace
+            .presented
+            .as_deref()
+            .unwrap_or(context.published_state()?)
+            .clone();
         let _capture = crate::kernel::CheckedLoadEqualityCapture::start_with_call_events(
             &self.checked_call_events,
         );
@@ -11635,9 +11639,7 @@ impl ExecutionProofCore {
             return Ok(successor);
         }
         let context = self.return_context_for_path(path_index)?;
-        if !matches!(&context.published, FunctionOutcome::Return { .. }) {
-            return Err("return composite exchange requires a returning path".into());
-        }
+        context.published_state()?;
         // Publication ends automatic local lifetimes. Apply only this
         // logical resource exchange on the C-body state, retaining the local
         // cells that publication removed from its expression-facing outcome.
