@@ -8059,8 +8059,16 @@ mod prepared_scaling_tests {
             let sources = ProgramSourceContext::prepared(&imports);
             let click = "verifying \"shared.c\";\n";
             let file = parse_click_file_with_program_sources(click, &sources).unwrap();
+            let unit =
+                c_frontend::parse_c_source_unit("shared.c", &sources, file.selected_c_target())
+                    .unwrap();
             let functions = parse_verified_sources_context(&file, &sources).unwrap();
             assert_eq!(functions.len(), size);
+            assert!(Arc::ptr_eq(
+                &unit,
+                &sources.parsed_units.borrow()["shared.c"]
+            ));
+            assert_eq!(unit.functions.len(), size);
             assert_eq!(sources.prepared_parse_count.get(), 1);
             parse_c_layouts(click, &sources).unwrap();
             assert_eq!(sources.prepared_parse_count.get(), 1);
