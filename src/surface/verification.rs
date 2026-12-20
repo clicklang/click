@@ -1433,32 +1433,30 @@ fn c_imported_headers(
 ) -> Result<BTreeMap<String, BTreeSet<String>>, ClickError> {
     let mut imported = BTreeMap::new();
     for source_path in &file.verifying_sources {
-        let mut pending = vec![source_path.clone()];
-        let mut seen = BTreeSet::new();
         let mut headers = BTreeSet::new();
-        while let Some(path) = pending.pop() {
-            if !seen.insert(path.clone()) {
-                continue;
-            }
-            let source = c_sources.get(path.as_str()).copied().ok_or_else(|| {
-                ClickError::new(format!(
-                    "source bundle is missing `{path}` while tracking local C headers"
-                ))
-            })?;
-            for include in crate::languages::c::source::local_include_paths_for_target(
-                &path,
-                source,
-                file.selected_c_target(),
-            )
-            .map_err(|error| {
-                ClickError::new(format!(
-                    "failed to process local C headers for `{path}`: {error}"
-                ))
-            })? {
-                headers.insert(include.clone());
-                pending.push(include);
-            }
-        }
+        crate::inputs::walk_c_sources(
+            vec![source_path.clone()],
+            crate::inputs::IncludeOrder::DepthFirst,
+            |path| {
+                let source = c_sources.get(path.as_str()).copied().ok_or_else(|| {
+                    ClickError::new(format!(
+                        "source bundle is missing `{path}` while tracking local C headers"
+                    ))
+                })?;
+                let includes = crate::languages::c::source::local_include_paths_for_target(
+                    &path,
+                    source,
+                    file.selected_c_target(),
+                )
+                .map_err(|error| {
+                    ClickError::new(format!(
+                        "failed to process local C headers for `{path}`: {error}"
+                    ))
+                })?;
+                headers.extend(includes.iter().cloned());
+                Ok::<_, ClickError>(includes)
+            },
+        )?;
         imported.insert(source_path.clone(), headers);
     }
     Ok(imported)
