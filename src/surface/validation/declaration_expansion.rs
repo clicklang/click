@@ -344,7 +344,7 @@ struct LibraryModule {
 /// a name index of its theorems.
 #[derive(Debug)]
 pub(in crate::surface) struct LibrarySelection {
-    file: ClickFile,
+    pub(super) file: ClickFile,
     theorem_index: BTreeMap<String, usize>,
     theorem_conclusions: planning::theorems::TheoremConclusionIndex,
     next_resource_field_variable: u64,
@@ -524,17 +524,18 @@ fn library_theorem_owners() -> Result<&'static BTreeMap<String, usize>, ClickErr
 /// declared in a Click library module that `file` does not see.
 pub(in crate::surface) fn reject_unimported_library_citations(
     file: &ClickFile,
+    local: &ClickFile,
 ) -> Result<(), ClickError> {
     // Library theorems are cited by their qualified identity, so a file
     // theorem may share a library theorem's bare name.
     let owners = library_theorem_owners()?;
     let mut cited = BTreeSet::new();
-    for theorem in file.theorem_definitions() {
+    for theorem in local.theorem_definitions() {
         for clause in theorem.ensures() {
             crate::surface::collect_applied_theorems_from_proof(&clause.proof, &mut cited);
         }
     }
-    for function in file.function_blocks() {
+    for function in local.function_blocks() {
         if let Some(proof) = function.grouped_proof() {
             crate::surface::collect_applied_theorems_from_proof(proof, &mut cited);
         }
@@ -901,17 +902,27 @@ pub(in crate::surface) fn standard_library_function_block(
 /// the library itself, so it applies neither; every verification unit's
 /// expansion below applies both.
 fn expand_declared_resource_clauses(file: ClickFile) -> Result<ClickFile, ClickError> {
-    expand_declared_resource_clauses_with_rules(file, false)
+    expand_declarations(file, None, None)
 }
 
-/// The expansion every verification unit passes through, single-file or
-/// project. It
-/// applies the declared field schemas and refuses a count or quantity of a
-/// family that is not `authorized`.
+/// Expand a single file against its selected library. Project modules
+/// additionally inherit declarations from their checked imports.
 pub(in crate::surface) fn expand_declared_resource_clauses_for_project(
     file: ClickFile,
 ) -> Result<ClickFile, ClickError> {
-    expand_declared_resource_clauses_with_rules(file, true)
+    let library = file_library(&file)?;
+    expand_declarations(file, Some(&library.file), None)
+}
+
+/// An imported declaration has already been expanded where it was defined.
+/// Its signature participates in inference, but its body is never rewritten
+/// in the importer's larger namespace.
+pub(in crate::surface) fn expand_module_declarations(
+    local: ClickFile,
+    imports: &ClickFile,
+) -> Result<ClickFile, ClickError> {
+    let library = file_library(imports)?;
+    expand_declarations(local, Some(&library.file), Some(imports))
 }
 
 /// Resolve ghost parameters after imports and forward declarations are
@@ -919,7 +930,7 @@ pub(in crate::surface) fn expand_declared_resource_clauses_for_project(
 /// the trailing proof parameters can acquire a carrier here.
 fn resolve_contract_value_parameters(
     file: &mut ClickFile,
-    library_types: &[AlgebraicTypeDefinition],
+    types: &[AlgebraicTypeDefinition],
 ) -> Result<(), ClickError> {
     let functions = file
         .function_blocks
@@ -945,12 +956,7 @@ fn resolve_contract_value_parameters(
     if parameters.peek().is_none() {
         return Ok(());
     }
-    let types = library_types
-        .iter()
-        .chain(&file.algebraic_type_definitions)
-        .cloned()
-        .collect::<Vec<_>>();
-    let env = ClickFunctionEnvironment::with_algebraic_types(&[], &types);
+    let env = ClickFunctionEnvironment::with_algebraic_types(&[], types);
     env.datatypes().map_err(ClickError::new)?;
     let definitions = types.iter().map(|d| (d.name(), d)).collect();
     for parameter in parameters {
@@ -971,48 +977,31 @@ fn resolve_contract_value_parameters(
     Ok(())
 }
 
-fn expand_declared_resource_clauses_with_rules(
+fn expand_declarations(
     mut file: ClickFile,
-    family_rules: bool,
+    library: Option<&ClickFile>,
+    imports: Option<&ClickFile>,
 ) -> Result<ClickFile, ClickError> {
-    // A failure before the first declaration belongs to none of them.
     crate::surface::clear_ambient_proof_source();
-    // The standard library's expansion must not re-enter its OnceLock.
-    // Field schemas use the same checked algebraic definitions as lowering.
+    // The library itself has neither a parent library nor family rules.
+    let family_rules = library.is_some();
+    let inherited = library.into_iter().chain(imports);
+    let types = inherited
+        .clone()
+        .flat_map(ClickFile::algebraic_type_definitions)
+        .chain(file.algebraic_type_definitions())
+        .cloned()
+        .collect::<Vec<_>>();
     if family_rules {
-        super::validate_resource_fields(&file)?;
+        super::validate_resource_fields(&file, &types)?;
     }
-    // A verification unit sees the resources of the library modules it sees,
-    // as it sees their predicates and functions; the file's own declarations
-    // follow them. The standard library's own expansion has its resources in
-    // `file` already.
-    let library_resources = if family_rules {
-        file_library(&file)?.resource_definitions()
-    } else {
-        &[]
-    };
-    let library_types = if family_rules {
-        file_library(&file)?.file.algebraic_type_definitions()
-    } else {
-        &[]
-    };
-    resolve_contract_value_parameters(&mut file, library_types)?;
-    let field_environment = if family_rules
-        && library_resources
-            .iter()
-            .chain(file.resource_definitions())
-            .any(|definition| !definition.is_fieldless())
-    {
-        Some(ClickFunctionEnvironment::with_algebraic_types(
-            &[],
-            &combined_algebraic_type_definitions(&file)?,
-        ))
-    } else {
-        None
-    };
-    let mut resource_definitions = library_resources
-        .iter()
-        .chain(file.resource_definitions())
+    resolve_contract_value_parameters(&mut file, &types)?;
+    if family_rules {
+        crate::surface::lowering::resolve_resource_field_schemas(&mut file, &types)?;
+    }
+    let visible = inherited.chain(std::iter::once(&file));
+    let resources = visible.clone().flat_map(ClickFile::resource_definitions);
+    let mut resource_definitions = resources
         .map(|definition| {
             Ok((
                 definition.name().to_string(),
@@ -1023,9 +1012,7 @@ fn expand_declared_resource_clauses_with_rules(
                     witnesses: std::sync::Arc::new(definition.composite_body().into_iter()
                         .flat_map(|body| body.witnesses())
                         .map(|witness| (witness.name().to_owned(), witness.interface_type())).collect()),
-                    field_schema: field_environment.as_ref().map(|environment|
-                        crate::surface::lowering::resolve_resource_field_schema(definition, environment)
-                    ).transpose()?,
+                    field_schema: definition.field_schema.clone(),
                     has_fields: !definition.is_fieldless(),
                     authorized: definition.is_authorized(),
                     resource_parameter_families: definition.resource_parameters().iter().map(|parameter| {
@@ -1084,36 +1071,14 @@ fn expand_declared_resource_clauses_with_rules(
         );
     }
     resource_definitions.insert("authority".into(), DeclaredResourceInfo::token(Vec::new()));
-    // The standard library's own expansion reads only its own
-    // declarations; it must not re-enter its OnceLock.
-    let constructors = if family_rules {
-        let library = &file_library(&file)?.file;
-        ConstructorTypes::new(
-            library
-                .algebraic_type_definitions()
-                .iter()
-                .chain(file.algebraic_type_definitions()),
-            library
-                .click_function_definitions()
-                .iter()
-                .chain(file.click_function_definitions()),
-            library
-                .predicate_definitions()
-                .iter()
-                .chain(file.predicate_definitions()),
-            library
-                .theorem_definitions()
-                .iter()
-                .chain(file.theorem_definitions()),
-        )
-    } else {
-        ConstructorTypes::new(
-            file.algebraic_type_definitions(),
-            file.click_function_definitions(),
-            file.predicate_definitions(),
-            file.theorem_definitions(),
-        )
-    };
+    let constructors = ConstructorTypes::new(
+        &types,
+        visible
+            .clone()
+            .flat_map(ClickFile::click_function_definitions),
+        visible.clone().flat_map(ClickFile::predicate_definitions),
+        visible.flat_map(ClickFile::theorem_definitions),
+    );
     let resource_definitions = DeclaredResourceScope {
         family_rules,
         definitions: resource_definitions,

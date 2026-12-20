@@ -129,9 +129,20 @@ struct Analysis<'a> {
     expressions: BTreeMap<usize, Origins>,
 }
 
-pub(super) fn pointer_result_types(
+#[cfg(test)]
+fn pointer_result_types(
     definitions: &[ClickFunctionDefinition],
     models: &[AlgebraicTypeDefinition],
+) -> (BTreeMap<String, Origins>, Option<(String, String)>) {
+    analyze_pointer_results(definitions, models, definitions.iter())
+}
+
+/// Calls need the origins of every visible function. Only the module that
+/// declares a function checks that its body respects those interfaces.
+pub(super) fn analyze_pointer_results<'a>(
+    definitions: &[ClickFunctionDefinition],
+    models: &[AlgebraicTypeDefinition],
+    mut check_bodies: impl Iterator<Item = &'a ClickFunctionDefinition>,
 ) -> (BTreeMap<String, Origins>, Option<(String, String)>) {
     let mut analysis = Analysis {
         functions: definitions.iter().map(|d| (d.name(), d)).collect(),
@@ -143,7 +154,10 @@ pub(super) fn pointer_result_types(
     for definition in definitions {
         analysis.function(definition.name());
     }
-    let error = definitions.iter().find_map(|definition| {
+    let error = check_bodies.find_map(|local| {
+        // Check the same syntax nodes inference memoized, even when the
+        // visible file is a linked copy of the declaration.
+        let definition = analysis.functions[local.name()];
         analysis
             .check_definition(definition)
             .err()
@@ -162,8 +176,8 @@ impl Analysis<'_> {
         if let Some(class) = nominal_return_class(definition) {
             // Recursive calls may assume the declared interface while checking
             // its implementation, just as they assume the parameter types.
-            // check_definition validates every body before these summaries can
-            // be used by verification. Termination is checked independently.
+            // Its owner checks the body before publishing the declaration.
+            // Termination is checked independently.
             let result = Some(Arc::new(PurePointerResult {
                 classes: BTreeSet::from([class.clone()]),
                 arguments: BTreeSet::new(),

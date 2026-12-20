@@ -64,187 +64,32 @@ pub(in crate::surface) fn resolve_click_project_with_layouts(
         )));
     }
 
-    let mut locals = BTreeMap::<String, ClickFile>::new();
-    let mut model_modules = BTreeMap::<String, parser::ObjectModels>::new();
+    // Schedule in dependency order. A module can see only its own imports,
+    // never an unrelated module that happened to finish first.
+    let mut checked = BTreeMap::new();
     let mut entry_combined = None;
     for identity in &order {
-        let module = modules[identity];
-        let imported_ids = transitive_imports(identity, &modules)?;
-        let imported_algebraic_types = imported_ids
+        let ids = transitive_imports(identity, &modules)?;
+        let imports = ids
             .iter()
-            .filter_map(|imported| locals.get(imported))
-            .flat_map(|file| file.algebraic_type_definitions().iter().cloned())
+            .map(|id| (id.as_str(), &checked[id]))
             .collect::<Vec<_>>();
-        let imported_integer_functions = imported_ids
-            .iter()
-            .filter_map(|imported| locals.get(imported))
-            .flat_map(|file| file.click_function_definitions())
-            .filter(|function| *function.return_type() == ClickType::Integer)
-            .map(|function| function.name().to_string())
-            .collect::<BTreeSet<_>>();
-        let imported_proposition_functions = imported_ids
-            .iter()
-            .filter_map(|imported| locals.get(imported))
-            .flat_map(|file| file.click_function_definitions())
-            .filter(|function| *function.return_type() == ClickType::Proposition)
-            .map(|function| function.name().to_string())
-            .collect::<BTreeSet<_>>();
-        let imported_pointer_functions = imported_ids
-            .iter()
-            .filter_map(|imported| locals.get(imported))
-            .flat_map(|file| file.click_function_definitions())
-            .filter(|function| match function.return_type() {
-                ClickType::Program(interface_type) => {
-                    interface_type.is_pointer()
-                        || matches!(interface_type, InterfaceType::ParameterPointer(_))
-                }
-                ClickType::CObjectPointer { .. } => true,
-                _ => false,
-            })
-            .map(|function| function.name().to_string())
-            .collect::<BTreeSet<_>>();
-        // An argument for an imported `Integer` parameter is read at an
-        // Integer position, as one for a local parameter is.
-        let integer_positions = |parameters: &[FunctionParameter]| {
-            let positions = parameters
-                .iter()
-                .enumerate()
-                .filter(|(_, parameter)| *parameter.click_type() == ClickType::Integer)
-                .map(|(index, _)| index)
-                .collect::<Vec<_>>();
-            (!positions.is_empty()).then_some(positions)
-        };
-        let imported_integer_parameters = imported_ids
-            .iter()
-            .filter_map(|imported| locals.get(imported))
-            .flat_map(|file| {
-                file.click_function_definitions()
-                    .iter()
-                    .map(|function| (function.name(), function.parameters()))
-                    .chain(
-                        file.theorem_definitions()
-                            .iter()
-                            .map(|theorem| (theorem.name(), theorem.parameters())),
-                    )
-            })
-            .filter_map(|(name, parameters)| {
-                integer_positions(parameters).map(|positions| (name.to_string(), positions))
-            })
-            .collect::<BTreeMap<_, _>>();
-        let imported_callees = imported_ids
-            .iter()
-            .filter_map(|imported| locals.get(imported))
-            .flat_map(|file| {
-                file.function_blocks()
-                    .iter()
-                    .map(parser::ImportedCallee::Function)
-                    .chain(
-                        file.binding_contracts
-                            .written
-                            .iter()
-                            .map(|(contract, block)| {
-                                parser::ImportedCallee::ReferenceBinding(contract, block)
-                            }),
-                    )
-                    .chain(
-                        file.tactic_definitions()
-                            .iter()
-                            .map(parser::ImportedCallee::Tactic),
-                    )
-                    .chain(
-                        file.contract_definitions()
-                            .iter()
-                            .map(parser::ImportedCallee::Contract),
-                    )
-            })
-            .collect::<Vec<_>>();
-        let imported_resources = imported_ids
-            .iter()
-            .filter_map(|imported| locals.get(imported))
-            .flat_map(|file| file.resource_definitions().iter())
-            .collect::<Vec<_>>();
-        let imported_declarations = imported_ids
-            .iter()
-            .filter_map(|imported| locals.get(imported))
-            .flat_map(module_declarations)
-            .collect::<Vec<_>>();
-        let imported_c_library_values = imported_ids
-            .iter()
-            .filter_map(|imported| locals.get(imported))
-            .flat_map(|file| file.c_library_values.iter())
-            .map(|(name, declaration)| (name.clone(), declaration.clone()))
-            .collect();
         let catalog = library_contracts
             .as_deref()
             .filter(|_| identity == project.entry());
-        let mut imported_models = parser::ObjectModels::default();
-        for models in imported_ids.iter().filter_map(|id| model_modules.get(id)) {
-            imported_models.import(models);
-        }
-        let (mut local, models) = parser::parse_file_items_for_module(
-            module.source(),
-            identity,
-            module.line_offset(),
-            &imported_algebraic_types,
-            &imported_callees,
-            &imported_resources,
-            &imported_declarations,
-            &imported_integer_functions,
-            &imported_proposition_functions,
-            &imported_pointer_functions,
-            &imported_integer_parameters,
-            imported_c_library_values,
-            layouts.clone(),
-            catalog,
-            &imported_models,
-        )?;
-        if local.imports().len() != module.imports().len() {
-            return Err(ClickError::new(format!(
-                "module `{identity}` resolved {} imports but its source declares {}",
-                module.imports().len(),
-                local.imports().len()
-            )));
-        }
-        assign_local_owners(&mut local, identity)?;
-        locals.insert(identity.clone(), local);
-        model_modules.insert(identity.clone(), models);
-
-        // Validate now, before an importer can contribute names. This is the
-        // capture boundary: a module can use its own declarations, its import
-        // closure, and the standard library, but never an importer-only name.
-        let closure_ids = transitive_imports(identity, &modules)?;
-        let mut combined = merge_modules(&closure_ids, identity, &locals)?;
-        combined = validation::expand_declared_resource_clauses_for_project(combined).map_err(
-            |error| {
-                error
-                    .with_kind(ClickErrorKind::Type)
-                    .located_by_ambient_declaration()
-            },
-        )?;
-        lowering::elaborate_definition_range_types(&mut combined);
-        crate::surface::clear_ambient_proof_source();
-        validation::validate_click_definitions(&combined).map_err(|error| {
-            error
-                .with_kind(ClickErrorKind::Type)
-                .with_context(format!("while checking module `{identity}`"))
-                .located_by_ambient_declaration()
-        })?;
-        crate::surface::clear_ambient_proof_source();
-        lowering::check_resource_field_schemas(&mut combined).map_err(|error| {
-            error
-                .with_kind(ClickErrorKind::Type)
-                .located_by_ambient_declaration()
-        })?;
+        let (module, combined) = check_module(modules[identity], &imports, &layouts, catalog)?;
         if identity == project.entry() {
             entry_combined = Some(combined);
+        } else {
+            checked.insert(identity.clone(), module);
         }
     }
 
-    // Every module is reachable from the entry, so the entry's import
-    // closure is every other module and its checked merge above is the
-    // project's. Expansion, validation, and field schemas never read the
-    // target or runtime the profile overrides, so it is not checked again.
+    // The entry reaches the entire project. Allocate symbolic fields once,
+    // in canonical link order, so siblings never share a binder's variables.
     let mut combined = entry_combined.expect("the entry module is resolved");
+    lowering::check_resource_field_schemas(&mut combined).map_err(module_type_error)?;
+    // Expansion, validation, and field schemas do not read these overrides.
     if let Some(profile) = project.c_profile() {
         if let Some(target) = profile.target {
             combined.c_target = Some(target);
@@ -255,6 +100,198 @@ pub(in crate::surface) fn resolve_click_project_with_layouts(
     }
     reject_theorem_justification_cycles(&combined)?;
     Ok(combined)
+}
+
+/// A module publishes only its own expanded declarations. The import graph
+/// supplies its dependencies once, even along both arms of a diamond.
+/// The entry's proof selection and symbolic field variables belong to the
+/// linked file, never to a reusable dependency.
+struct CheckedModule {
+    declarations: ClickFile,
+    models: parser::ObjectModels,
+}
+
+/// The unit of work for one node. All inputs are immutable and the result
+/// is published only after checking in the defining module's namespace.
+fn check_module(
+    module: &ClickModuleSource,
+    imports: &[(&str, &CheckedModule)],
+    layouts: &parser::ProgramLayouts,
+    catalog: Option<&str>,
+) -> Result<(CheckedModule, ClickFile), ClickError> {
+    let identity = module.identity();
+    let (local, models) = parse_module(module, imports, layouts, catalog)?;
+    let mut combined = merge_imports(imports, identity, &local)?;
+    let mut local =
+        validation::expand_module_declarations(local, &combined).map_err(module_type_error)?;
+    lowering::elaborate_module_range_types(&mut local, combined.algebraic_type_definitions());
+    append_declarations(&mut combined, identity, &local, &local.verify_interfaces)?;
+    if let Some(missing) = local
+        .verify_interfaces
+        .difference(&combined.verify_interfaces)
+        .next()
+    {
+        return Err(ClickError::new(format!(
+            "`verify {missing};` requires an imported .interface.click function"
+        ))
+        .with_kind(ClickErrorKind::Type));
+    }
+    validation::validate_module_definitions(&combined, &local).map_err(|error| {
+        module_type_error(error.with_context(format!("while checking module `{identity}`")))
+    })?;
+    crate::surface::clear_ambient_proof_source();
+    Ok((
+        CheckedModule {
+            declarations: local,
+            models,
+        },
+        combined,
+    ))
+}
+
+/// Give the parser signatures and object models from exactly the same
+/// dependencies that will be visible during expansion and validation.
+fn parse_module(
+    module: &ClickModuleSource,
+    imports: &[(&str, &CheckedModule)],
+    layouts: &parser::ProgramLayouts,
+    catalog: Option<&str>,
+) -> Result<(ClickFile, parser::ObjectModels), ClickError> {
+    let identity = module.identity();
+    let files = imports
+        .iter()
+        .map(|(_, dependency)| &dependency.declarations);
+    let imported_algebraic_types = files
+        .clone()
+        .flat_map(|file| file.algebraic_type_definitions().iter().cloned())
+        .collect::<Vec<_>>();
+    let imported_integer_functions = files
+        .clone()
+        .flat_map(|file| file.click_function_definitions())
+        .filter(|function| *function.return_type() == ClickType::Integer)
+        .map(|function| function.name().to_string())
+        .collect::<BTreeSet<_>>();
+    let imported_proposition_functions = files
+        .clone()
+        .flat_map(|file| file.click_function_definitions())
+        .filter(|function| *function.return_type() == ClickType::Proposition)
+        .map(|function| function.name().to_string())
+        .collect::<BTreeSet<_>>();
+    let imported_pointer_functions = files
+        .clone()
+        .flat_map(|file| file.click_function_definitions())
+        .filter(|function| match function.return_type() {
+            ClickType::Program(interface_type) => {
+                interface_type.is_pointer()
+                    || matches!(interface_type, InterfaceType::ParameterPointer(_))
+            }
+            ClickType::CObjectPointer { .. } => true,
+            _ => false,
+        })
+        .map(|function| function.name().to_string())
+        .collect::<BTreeSet<_>>();
+    // An argument for an imported `Integer` parameter is read at an
+    // Integer position, as one for a local parameter is.
+    let integer_positions = |parameters: &[FunctionParameter]| {
+        let positions = parameters
+            .iter()
+            .enumerate()
+            .filter(|(_, parameter)| *parameter.click_type() == ClickType::Integer)
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>();
+        (!positions.is_empty()).then_some(positions)
+    };
+    let imported_integer_parameters = files
+        .clone()
+        .flat_map(|file| {
+            file.click_function_definitions()
+                .iter()
+                .map(|function| (function.name(), function.parameters()))
+                .chain(
+                    file.theorem_definitions()
+                        .iter()
+                        .map(|theorem| (theorem.name(), theorem.parameters())),
+                )
+        })
+        .filter_map(|(name, parameters)| {
+            integer_positions(parameters).map(|positions| (name.to_string(), positions))
+        })
+        .collect::<BTreeMap<_, _>>();
+    let imported_callees = files
+        .clone()
+        .flat_map(|file| {
+            file.function_blocks()
+                .iter()
+                .map(parser::ImportedCallee::Function)
+                .chain(
+                    file.binding_contracts
+                        .written
+                        .iter()
+                        .map(|(contract, block)| {
+                            parser::ImportedCallee::ReferenceBinding(contract, block)
+                        }),
+                )
+                .chain(
+                    file.tactic_definitions()
+                        .iter()
+                        .map(parser::ImportedCallee::Tactic),
+                )
+                .chain(
+                    file.contract_definitions()
+                        .iter()
+                        .map(parser::ImportedCallee::Contract),
+                )
+        })
+        .collect::<Vec<_>>();
+    let imported_resources = files
+        .clone()
+        .flat_map(|file| file.resource_definitions().iter())
+        .collect::<Vec<_>>();
+    let imported_declarations = files
+        .clone()
+        .flat_map(module_declarations)
+        .collect::<Vec<_>>();
+    let imported_c_library_values = files
+        .clone()
+        .flat_map(|file| file.c_library_values.iter())
+        .map(|(name, declaration)| (name.clone(), declaration.clone()))
+        .collect();
+    let mut imported_models = parser::ObjectModels::default();
+    for (_, dependency) in imports {
+        imported_models.import(&dependency.models);
+    }
+    let (mut local, models) = parser::parse_file_items_for_module(
+        module.source(),
+        identity,
+        module.line_offset(),
+        &imported_algebraic_types,
+        &imported_callees,
+        &imported_resources,
+        &imported_declarations,
+        &imported_integer_functions,
+        &imported_proposition_functions,
+        &imported_pointer_functions,
+        &imported_integer_parameters,
+        imported_c_library_values,
+        layouts.clone(),
+        catalog,
+        &imported_models,
+    )?;
+    if local.imports().len() != module.imports().len() {
+        return Err(ClickError::new(format!(
+            "module `{identity}` resolved {} imports but its source declares {}",
+            module.imports().len(),
+            local.imports().len()
+        )));
+    }
+    assign_local_owners(&mut local, identity)?;
+    Ok((local, models))
+}
+
+fn module_type_error(error: ClickError) -> ClickError {
+    error
+        .with_kind(ClickErrorKind::Type)
+        .located_by_ambient_declaration()
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -452,28 +489,19 @@ fn assign_local_owners(file: &mut ClickFile, identity: &str) -> Result<(), Click
     Ok(())
 }
 
-fn merge_modules(
-    imported: &[String],
+/// Build the import environment in canonical order, checking conflicts
+/// before expanding the local declarations against it.
+fn merge_imports(
+    imported: &[(&str, &CheckedModule)],
     entry: &str,
-    locals: &BTreeMap<String, ClickFile>,
+    own: &ClickFile,
 ) -> Result<ClickFile, ClickError> {
-    let mut identities = imported.to_vec();
-    identities.sort();
-    identities.dedup();
-    identities.retain(|identity| identity != entry);
-    identities.push(entry.to_string());
     let mut merged = ClickFile {
-        struct_sizes: locals
-            .get(entry)
-            .map(|file| file.struct_sizes.clone())
-            .unwrap_or_default(),
-        program_function_names: locals
-            .get(entry)
-            .map(|file| file.program_function_names.clone())
-            .unwrap_or_default(),
-        imports: Vec::new(),
+        struct_sizes: own.struct_sizes.clone(),
+        program_function_names: own.program_function_names.clone(),
+        imports: own.imports.clone(),
         library_imports: Vec::new(),
-        verifying_sources: Vec::new(),
+        verifying_sources: own.verifying_sources.clone(),
         verify_interfaces: BTreeSet::new(),
         c_library_values: BTreeMap::new(),
         c_target: None,
@@ -488,35 +516,22 @@ fn merge_modules(
         cpp_virtual_interfaces: BTreeMap::new(),
         override_contracts: BTreeMap::new(),
         binding_contracts: ReferenceBindingContracts {
-            conversions: locals
-                .get(entry)
-                .map(|file| file.binding_contracts.conversions.clone())
-                .unwrap_or_default(),
-            rust_conversions: locals
-                .get(entry)
-                .map(|file| file.binding_contracts.rust_conversions.clone())
-                .unwrap_or_default(),
+            conversions: own.binding_contracts.conversions.clone(),
+            rust_conversions: own.binding_contracts.rust_conversions.clone(),
             written: BTreeMap::new(),
         },
         tactic_definitions: Vec::new(),
-        termination_proof: locals
-            .get(entry)
-            .and_then(|file| file.termination_proof.clone()),
-        termination_span: locals
-            .get(entry)
-            .and_then(|file| file.termination_span.clone()),
+        termination_proof: own.termination_proof.clone(),
+        termination_span: own.termination_span.clone(),
         declaration_owners: BTreeMap::new(),
         entry_module: Some(entry.to_string()),
-        source_spans: locals
-            .get(entry)
-            .map(|file| file.source_spans.clone())
-            .unwrap_or_default(),
+        source_spans: own.source_spans.clone(),
     };
-    let requested = &locals[entry].verify_interfaces;
-    for identity in identities {
-        let local = locals
-            .get(&identity)
-            .ok_or_else(|| ClickError::new(format!("module `{identity}` was not parsed")))?;
+    for (identity, local) in imported
+        .iter()
+        .map(|(id, module)| (*id, &module.declarations))
+        .chain(std::iter::once((entry, own)))
+    {
         for (declaration, owner) in &local.declaration_owners {
             if let Some(previous) = merged
                 .declaration_owners
@@ -568,94 +583,94 @@ fn merge_modules(
                 merged.library_imports.push(library.clone());
             }
         }
-        if identity == entry {
-            merged.imports = local.imports.clone();
-            merged.verifying_sources = local.verifying_sources.clone();
-        }
         merged.c_library_values.extend(
             local
                 .c_library_values
                 .iter()
                 .map(|(name, value)| (name.clone(), value.clone())),
         );
-        merged
-            .contract_definitions
-            .extend(local.contract_definitions.iter().cloned());
-        // A selection belongs to this entry only. Retain the declaration's
-        // origin and check the imported clauses as an ordinary body proof.
-        for mut block in local.function_blocks.iter().cloned() {
-            let name = block.signature().name();
-            if block.is_external()
-                && identity.ends_with(".interface.click")
-                && requested.contains(name)
-            {
-                merged.verify_interfaces.insert(name.to_owned());
-                block.external = false;
-            }
-            merged.function_blocks.push(block);
+        if identity != entry {
+            append_declarations(&mut merged, identity, local, &own.verify_interfaces)?;
         }
-        for (contract, block) in &local.binding_contracts.written {
-            if merged
-                .binding_contracts
-                .written
-                .insert(contract.clone(), block.clone())
-                .is_some()
-            {
-                return Err(ClickError::new(format!(
-                    "conflicting contracts for {contract}"
-                )));
-            }
-        }
-        for (implementation, contract) in &local.override_contracts {
-            if merged
-                .override_contracts
-                .insert(implementation.clone(), contract.clone())
-                .is_some()
-            {
-                return Err(ClickError::new(format!(
-                    "conflicting implementation interfaces for `{}`",
-                    crate::languages::display_source_names(&implementation.0),
-                )));
-            }
-        }
-        for (method, interface) in &local.cpp_virtual_interfaces {
-            if merged
-                .cpp_virtual_interfaces
-                .insert(method.clone(), interface.clone())
-                .is_some()
-            {
-                return Err(ClickError::new(format!(
-                    "conflicting virtual interfaces for `{}`",
-                    crate::languages::display_source_names(method),
-                )));
-            }
-        }
-        merged
-            .tactic_definitions
-            .extend(local.tactic_definitions.iter().cloned());
-        merged
-            .algebraic_type_definitions
-            .extend(local.algebraic_type_definitions.iter().cloned());
-        merged
-            .predicate_definitions
-            .extend(local.predicate_definitions.iter().cloned());
-        merged
-            .click_function_definitions
-            .extend(local.click_function_definitions.iter().cloned());
-        merged
-            .resource_definitions
-            .extend(local.resource_definitions.iter().cloned());
-        merged
-            .theorem_definitions
-            .extend(local.theorem_definitions.iter().cloned());
-    }
-    if let Some(missing) = requested.difference(&merged.verify_interfaces).next() {
-        return Err(ClickError::new(format!(
-            "`verify {missing};` requires an imported .interface.click function"
-        ))
-        .with_kind(ClickErrorKind::Type));
     }
     Ok(merged)
+}
+
+fn append_declarations(
+    merged: &mut ClickFile,
+    identity: &str,
+    local: &ClickFile,
+    requested: &BTreeSet<String>,
+) -> Result<(), ClickError> {
+    merged
+        .contract_definitions
+        .extend(local.contract_definitions.iter().cloned());
+    // A selection belongs to this entry only. Retain the declaration's
+    // origin and check the imported clauses as an ordinary body proof.
+    for mut block in local.function_blocks.iter().cloned() {
+        let name = block.signature().name();
+        if block.is_external() && identity.ends_with(".interface.click") && requested.contains(name)
+        {
+            merged.verify_interfaces.insert(name.to_owned());
+            block.external = false;
+        }
+        merged.function_blocks.push(block);
+    }
+    for (contract, block) in &local.binding_contracts.written {
+        if merged
+            .binding_contracts
+            .written
+            .insert(contract.clone(), block.clone())
+            .is_some()
+        {
+            return Err(ClickError::new(format!(
+                "conflicting contracts for {contract}"
+            )));
+        }
+    }
+    for (implementation, contract) in &local.override_contracts {
+        if merged
+            .override_contracts
+            .insert(implementation.clone(), contract.clone())
+            .is_some()
+        {
+            return Err(ClickError::new(format!(
+                "conflicting implementation interfaces for `{}`",
+                crate::languages::display_source_names(&implementation.0),
+            )));
+        }
+    }
+    for (method, interface) in &local.cpp_virtual_interfaces {
+        if merged
+            .cpp_virtual_interfaces
+            .insert(method.clone(), interface.clone())
+            .is_some()
+        {
+            return Err(ClickError::new(format!(
+                "conflicting virtual interfaces for `{}`",
+                crate::languages::display_source_names(method),
+            )));
+        }
+    }
+    merged
+        .tactic_definitions
+        .extend(local.tactic_definitions.iter().cloned());
+    merged
+        .algebraic_type_definitions
+        .extend(local.algebraic_type_definitions.iter().cloned());
+    merged
+        .predicate_definitions
+        .extend(local.predicate_definitions.iter().cloned());
+    merged
+        .click_function_definitions
+        .extend(local.click_function_definitions.iter().cloned());
+    merged
+        .resource_definitions
+        .extend(local.resource_definitions.iter().cloned());
+    merged
+        .theorem_definitions
+        .extend(local.theorem_definitions.iter().cloned());
+    Ok(())
 }
 
 pub(in crate::surface) fn reject_theorem_justification_cycles(
@@ -711,6 +726,11 @@ fn visit_theorem(
 }
 
 #[cfg(test)]
+mod scaling_tests {
+    include!("../scaling_tests/surface/modules.rs");
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -755,9 +775,8 @@ abstract resource tree_token(key: int32);
         )
     }
 
-    /// The entry module's checked merge is the project's, so resolution
-    /// validates each module once and not the whole project again; every
-    /// validation re-checks the standard library.
+    /// The entry's checked merge doubles as the project's final file.
+    /// A second validation would also repeat the standard library checks.
     #[test]
     fn resolution_validates_each_module_once() {
         let single = ClickProject::new(
@@ -779,6 +798,156 @@ abstract resource tree_token(key: int32);
                 modules
             );
         }
+    }
+
+    #[cfg(feature = "fast-gate")]
+    crate::surface::tests::test_batches! {
+        file: "modules.rs",
+        marker: "module_batch_",
+        module_batch_00: [
+            siblings_can_share_a_checked_interface_without_sharing_proof_selection,
+            a_bad_imported_body_is_rejected_in_its_own_module,
+            reexported_range_keeps_the_cell_type_from_an_imported_enum,
+            sibling_contracts_get_distinct_variables_for_the_same_field,
+        ],
+    }
+
+    #[test]
+    #[cfg_attr(feature = "fast-gate", ignore = "covered by module_batch_00")]
+    fn siblings_can_share_a_checked_interface_without_sharing_proof_selection() {
+        let layouts = parser::ProgramLayouts::default();
+        let interface = ClickModuleSource::new(
+            "identity.interface.click",
+            "int32 identity(int32 x) { ensures result == x; }",
+            [],
+        );
+        let (shared, _) = check_module(&interface, &[], &layouts, None).unwrap();
+        let imports = [(interface.identity(), &shared)];
+        let check = |name: &str, selection: &str| {
+            let source = ClickModuleSource::new(
+                name,
+                format!(r#"import "identity.interface.click"; {selection}"#),
+                [interface.identity().to_owned()],
+            );
+            let (_, linked) = check_module(&source, &imports, &layouts, None).unwrap();
+            linked.function_blocks()[0].is_external()
+        };
+        // Exercise the worker boundary directly, outside the serial scheduler.
+        std::thread::scope(|scope| {
+            let selected = scope.spawn(|| check("proof.click", "verify identity;"));
+            assert!(check("client.click", ""));
+            assert!(!selected.join().unwrap());
+        });
+        assert!(shared.declarations.function_blocks()[0].is_external());
+    }
+
+    #[test]
+    #[cfg_attr(feature = "fast-gate", ignore = "covered by module_batch_00")]
+    fn a_bad_imported_body_is_rejected_in_its_own_module() {
+        for (source, expected) in [
+            (
+                "resource bad(p: int32*) { views p[0..1]; fact p[1] == 0; }",
+                "current read authority",
+            ),
+            (
+                "function bad(p: struct other*) -> struct node* { p }",
+                "return value requires original object class `struct node`",
+            ),
+        ] {
+            let project = ClickProject::new(
+                "entry.click",
+                [
+                    ClickModuleSource::new("shared.click", source, []),
+                    ClickModuleSource::new(
+                        "entry.click",
+                        r#"import "shared.click";"#,
+                        ["shared.click".to_string()],
+                    ),
+                ],
+            );
+            let error = resolve_click_project(&project, &[]).expect_err("invalid unused body");
+            assert_eq!(error.kind(), ClickErrorKind::Type);
+            assert!(error.message().contains(expected), "{error}");
+            assert!(error.message().contains("shared.click"), "{error}");
+        }
+    }
+
+    #[test]
+    #[cfg_attr(feature = "fast-gate", ignore = "covered by module_batch_00")]
+    fn reexported_range_keeps_the_cell_type_from_an_imported_enum() {
+        let project = ClickProject::new(
+            "entry.click",
+            [
+                ClickModuleSource::new("types.click", "spec enum Link { At(uint64*) }", []),
+                ClickModuleSource::new(
+                    "resource.click",
+                    r#"import "types.click";
+resource region(key: int32) {
+    field link: Link;
+    match link {
+        Link::At(p) => { owns p[0..1]; },
+    }
+}"#,
+                    ["types.click".to_string()],
+                ),
+                ClickModuleSource::new(
+                    "entry.click",
+                    r#"import "resource.click";"#,
+                    ["resource.click".to_string()],
+                ),
+            ],
+        );
+        let file = resolve_click_project(&project, &[]).unwrap();
+        let body = file.resource_definitions()[0].composite_body().unwrap();
+        let arm = &body.matched.as_ref().unwrap().arms[0];
+        let ResourceClause::OwnMemory(range) = &arm.body.contains[0] else {
+            panic!("expected the range over the pointer bound by Link::At");
+        };
+        assert_eq!(range.cell_type(), Some(ProgramType::UInt64));
+    }
+
+    #[test]
+    #[cfg_attr(feature = "fast-gate", ignore = "covered by module_batch_00")]
+    fn sibling_contracts_get_distinct_variables_for_the_same_field() {
+        let interface = |name: &str| {
+            ClickModuleSource::new(
+                format!("{name}.interface.click"),
+                format!(
+                    r#"import "model.click"; void {name}(int32* p) {{ consumes c: cell(p); }}"#
+                ),
+                ["model.click".to_string()],
+            )
+        };
+        let project = ClickProject::new(
+            "entry.click",
+            [
+                ClickModuleSource::new(
+                    "model.click",
+                    "resource cell(p: int32*) { field value: int32; owns *p; fact *p == value; }",
+                    [],
+                ),
+                interface("a"),
+                interface("b"),
+                ClickModuleSource::new(
+                    "entry.click",
+                    r#"import "b.interface.click"; import "a.interface.click";"#,
+                    [
+                        "b.interface.click".to_string(),
+                        "a.interface.click".to_string(),
+                    ],
+                ),
+            ],
+        );
+        let file = resolve_click_project(&project, &[]).unwrap();
+        let fields = |index: usize| {
+            let Requirement::Resource(ResourceClause::Named { binding, .. }) =
+                &file.function_blocks()[index].requires()[0]
+            else {
+                panic!("expected a named resource");
+            };
+            binding.fields.as_ref().unwrap()
+        };
+        assert_ne!(fields(0), fields(1));
     }
 
     #[test]

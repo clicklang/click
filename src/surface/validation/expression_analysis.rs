@@ -576,13 +576,12 @@ pub(in crate::surface) fn collect_click_function_calls_in_proposition(
     }
 }
 
-pub(super) fn validate_well_founded_click_recursion(
-    definitions: &[ClickFunctionDefinition],
+pub(super) fn validate_well_founded_click_recursion<'a>(
+    definitions: impl Iterator<Item = &'a ClickFunctionDefinition>,
     function_calls: &BTreeMap<String, BTreeSet<String>>,
     algebraic_definitions: &[AlgebraicTypeDefinition],
 ) -> Result<(), ClickError> {
     let definitions = definitions
-        .iter()
         .map(|definition| (definition.name(), definition))
         .collect::<BTreeMap<_, _>>();
     let recursive_functions = definitions
