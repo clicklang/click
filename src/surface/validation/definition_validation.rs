@@ -1407,22 +1407,19 @@ fn validate_resource_definition<'a>(
             &format!("composite resource `{}` body", definition.name()),
         )?;
     }
-    let facts = composite_body.facts();
-    for (index, fact) in facts.iter().enumerate() {
-        let context = format!("resource `{}` fact", definition.name());
-        reject_held_outside_execution(fact, &context)?;
-        validate_proposition(fact, &context)?;
-        validate_resource_fact_memory_read_authority(
-            definition,
-            composite_body,
-            fact,
-            &facts[..index],
-            predicate_definitions,
-            click_function_definitions,
-            spec_definitions,
-        )?;
-    }
-    Ok(())
+    validate_resource_fact_memory_read_authority(
+        definition,
+        composite_body,
+        composite_body.facts(),
+        |fact| {
+            let context = format!("resource `{}` fact", definition.name());
+            reject_held_outside_execution(fact, &context)?;
+            validate_proposition(fact, &context)
+        },
+        predicate_definitions,
+        click_function_definitions,
+        spec_definitions,
+    )
 }
 
 /// Checks every iterated guarded-ownership clause of one body: the kernel can
@@ -1562,8 +1559,8 @@ fn validate_iterated_resource_clauses(
         validate_resource_fact_memory_read_authority(
             definition,
             composite_body,
-            &guard_fact,
-            &[],
+            std::slice::from_ref(&guard_fact),
+            |_| Ok(()),
             predicate_definitions,
             click_function_definitions,
             spec_definitions,
@@ -1675,21 +1672,30 @@ struct ResourceFactReadAuthorityAnalysis {
 fn validate_resource_fact_memory_read_authority(
     definition: &ResourceDefinition,
     composite_body: &CompositeResourceBody,
-    fact: &SyntaxProposition,
-    prior_facts: &[SyntaxProposition],
+    facts: &[SyntaxProposition],
+    validate: impl Fn(&SyntaxProposition) -> Result<(), ClickError>,
     predicate_definitions: &BTreeMap<&str, &PredicateDefinition>,
     click_function_definitions: &BTreeMap<&str, &ClickFunctionDefinition>,
     spec_definitions: SpecDefinitions<'_>,
 ) -> Result<(), ClickError> {
-    #[cfg(test)]
-    RESOURCE_FACT_CHECKS.with(|count| count.set(count.get() + 1));
-    let mut reads = Vec::new();
-    ResourceReadCollector::new(
-        predicate_definitions,
-        click_function_definitions,
-        definition.name(),
-    )
-    .proposition(fact, &mut reads)?;
+    // Keep type checking, read collection and authorization in source order.
+    // An empty body needs no symbolic state.
+    let mut checks = facts.iter().map(|fact| {
+        validate(fact)?;
+        #[cfg(test)]
+        RESOURCE_FACT_CHECKS.with(|count| count.set(count.get() + 1));
+        let mut reads = Vec::new();
+        ResourceReadCollector::new(
+            predicate_definitions,
+            click_function_definitions,
+            definition.name(),
+        )
+        .proposition(fact, &mut reads)?;
+        Ok::<_, ClickError>((fact, reads))
+    });
+    let Some((mut fact, mut reads)) = checks.next().transpose()? else {
+        return Ok(());
+    };
     let mut values = pure_theorem_parameter_values(definition.parameters());
     // Witnesses are validated as opaque symbolic pointers: they exist for
     // the body's own clauses exactly as parameters do.
@@ -1771,55 +1777,67 @@ fn validate_resource_fact_memory_read_authority(
             proposition: debt.proposition,
         })
         .collect::<Vec<_>>();
-    for body_fact in prior_facts {
-        collect_resource_fact_scalar_assumptions_from_proposition(
-            body_fact,
-            predicate_definitions,
-            ContractEnvironment::new(&values, &array_refs),
-            &at,
-            spec_definitions,
-            &mut Vec::new(),
-            &mut scalar_assumptions,
-            definition.name(),
-        )?;
-    }
     let empty_memory = SymbolicMemory::new();
     let empty_at = crate::kernel::ProgramPoint::starting_at(&empty_memory);
     let empty_array_refs = pure_theorem_array_refs(definition.parameters(), &values, &empty_at);
-    collect_resource_fact_scalar_assumptions_from_proposition(
-        fact,
-        predicate_definitions,
-        ContractEnvironment::new(&values, &empty_array_refs),
-        &empty_at,
-        spec_definitions,
-        &mut Vec::new(),
-        &mut scalar_assumptions,
-        definition.name(),
-    )?;
-    let assumption_propositions = scalar_assumptions
-        .iter()
-        .map(|assumption| assumption.proposition.clone())
-        .collect::<Vec<_>>();
-    let assumptions = assumptions_from_propositions(&assumption_propositions);
-    for read in reads {
-        let analysis = analyze_resource_fact_read_authority(
-            &read,
-            composite_body.contains(),
-            &assumptions,
-            ContractEnvironment::new(&values, &array_refs),
-            &at,
+    let collect = |fact, array_refs, point, assumptions: &mut Vec<_>| {
+        collect_resource_fact_scalar_assumptions_from_proposition(
+            fact,
+            predicate_definitions,
+            ContractEnvironment::new(&values, array_refs),
+            point,
             spec_definitions,
-        );
-        if !analysis.covered {
-            return Err(ClickError::new(resource_fact_read_authority_error(
-                definition.name(),
-                &read,
-                &analysis,
-                &scalar_assumptions,
-            )));
+            &mut Vec::new(),
+            assumptions,
+            definition.name(),
+        )
+    };
+    let extend = |context, added: &[ResourceFactScalarAssumption]| {
+        added
+            .iter()
+            .fold(context, |context: PureFactContext, scalar| {
+                context.assume_proposition(crate::kernel::clone_proposition_iteratively(
+                    &scalar.proposition,
+                ))
+            })
+    };
+    let mut prior = extend(PureFactContext::new(), &scalar_assumptions);
+    loop {
+        // A fact may supply its own scalar bounds, but cannot assume reads
+        // from the memory it is still seeking permission to use.
+        let start = scalar_assumptions.len();
+        collect(fact, &empty_array_refs, &empty_at, &mut scalar_assumptions)?;
+        if !reads.is_empty() {
+            let assumptions = extend(prior.clone(), &scalar_assumptions[start..]);
+            for read in reads {
+                let analysis = analyze_resource_fact_read_authority(
+                    &read,
+                    composite_body.contains(),
+                    &assumptions,
+                    ContractEnvironment::new(&values, &array_refs),
+                    &at,
+                    spec_definitions,
+                );
+                if !analysis.covered {
+                    return Err(ClickError::new(resource_fact_read_authority_error(
+                        definition.name(),
+                        &read,
+                        &analysis,
+                        &scalar_assumptions,
+                    )));
+                }
+            }
         }
+        let Some((next_fact, next_reads)) = checks.next().transpose()? else {
+            return Ok(());
+        };
+        // Only a checked fact enters the persistent prefix. Lower it once
+        // against the materialized body for all subsequent facts.
+        scalar_assumptions.truncate(start);
+        collect(fact, &array_refs, &at, &mut scalar_assumptions)?;
+        prior = extend(prior, &scalar_assumptions[start..]);
+        (fact, reads) = (next_fact, next_reads);
     }
-    Ok(())
 }
 
 fn collect_resource_fact_scalar_assumptions_from_proposition(
@@ -2949,6 +2967,11 @@ fn reject_composite_resource_cycles_from(
 }
 
 #[cfg(test)]
+mod scaling_tests {
+    include!("../../scaling_tests/surface/validation/definition_validation.rs");
+}
+
+#[cfg(test)]
 mod read_authority_tests {
     use super::*;
     use crate::kernel::test_terms as t;
@@ -3185,6 +3208,23 @@ mod read_authority_tests {
                 .expect("the viewed resource definition should parse");
         validate_click_definitions(&file)
             .expect("current viewed memory should provide static read authority");
+    }
+
+    #[test]
+    fn only_earlier_facts_can_supply_missing_bounds_for_a_read() {
+        let resource = |facts: &str| {
+            parser::parse(&format!(
+                "resource bounded(p: int32*, q: int32*, n: int32) {{
+                    views p[0..n];
+                    views q[0..1];
+                    fact 0 <= q[0];
+                    {facts}
+                }}"
+            ))
+        };
+        resource("fact q[0] < n; fact p[q[0]] == 0;").expect("both bounds use the body memory");
+        let error = resource("fact p[q[0]] == 0; fact q[0] < n;").unwrap_err();
+        assert!(error.message().contains("current read authority"));
     }
 
     #[test]
