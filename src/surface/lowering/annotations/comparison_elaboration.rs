@@ -3512,7 +3512,7 @@ impl Elaborator<'_> {
         // is the operation applied to the operand's.
         if let SyntaxTerm::CUnary {
             operand,
-            op: CUnaryOp::AddressOf { .. } | CUnaryOp::CheckedObjectAddress,
+            op: CUnaryOp::AddressOf { .. } | CUnaryOp::CheckedObjectAddress(_),
         } = &term
             && let Some(lowered) = super::contract_expression_as_program_expression(&term)
             && let Ok(expression) = {

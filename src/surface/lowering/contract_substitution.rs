@@ -4066,7 +4066,7 @@ fn substitute_contract_expression_node(
             if substitutions.current_program_values
                 && matches!(
                     op,
-                    CUnaryOp::AddressOf { .. } | CUnaryOp::CheckedObjectAddress
+                    CUnaryOp::AddressOf { .. } | CUnaryOp::CheckedObjectAddress(_)
                 )
                 && matches!(
                     contract_expression_as_program_expression(operand),
@@ -4853,7 +4853,7 @@ pub(in crate::surface) fn substitute_program_expression_in(
                 substitutions,
             )?),
         }),
-        ProgramExpression::AddressOf(body) | ProgramExpression::CheckedObjectAddress(body)
+        ProgramExpression::AddressOf(body) | ProgramExpression::CheckedObjectAddress(_, body)
             if substitutions.current_program_values
                 && matches!(body.as_ref(), ProgramExpression::Variable(_)) =>
         {
@@ -4862,10 +4862,11 @@ pub(in crate::surface) fn substitute_program_expression_in(
         ProgramExpression::AddressOf(body) => Ok(ProgramExpression::AddressOf(Box::new(
             substitute_program_expression_in(body, substitutions)?,
         ))),
-        ProgramExpression::CheckedObjectAddress(body) => {
-            Ok(ProgramExpression::CheckedObjectAddress(Box::new(
-                substitute_program_expression_in(body, substitutions)?,
-            )))
+        ProgramExpression::CheckedObjectAddress(extent, body) => {
+            Ok(ProgramExpression::CheckedObjectAddress(
+                *extent,
+                Box::new(substitute_program_expression_in(body, substitutions)?),
+            ))
         }
         ProgramExpression::PointerOffsetBytes { pointer, bytes } => {
             Ok(ProgramExpression::PointerOffsetBytes {

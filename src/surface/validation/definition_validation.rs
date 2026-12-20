@@ -3135,7 +3135,7 @@ fn collect_resource_fact_reads_from_program_expression(
             collect_resource_fact_reads_from_program_expression(then_branch, reads);
             collect_resource_fact_reads_from_program_expression(else_branch, reads);
         }
-        ProgramExpression::AddressOf(_) | ProgramExpression::CheckedObjectAddress(_) => {}
+        ProgramExpression::AddressOf(_) | ProgramExpression::CheckedObjectAddress(_, _) => {}
         ProgramExpression::PointerOffsetBytes { pointer, .. }
         | ProgramExpression::Subobject { pointer, .. } => {
             collect_resource_fact_reads_from_program_expression(pointer, reads);

@@ -17865,33 +17865,44 @@ int32& run(int32& value) { ensures &result == &value; }
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn cpp_reference_results_bind_live_pointer_referents_without_loading() {
-    let project = Project::with_fixture(
-        "return.cpp",
-        "run",
-        "int& run(int* data) noexcept { return *data; }",
-    );
-    refresh_import(&project.config()).unwrap();
-    fs::remove_file(&project.exporter).unwrap();
-    let import = load_import(&project.config()).unwrap();
-    let aliases = r#"verifying "return.cpp";
-int32& run(int32* data) { views data[0..1]; ensures &result == data; }
-"#;
-    check_first_claim_certificate(&project, &import, aliases);
-    let values = aliases.replace(
-        "ensures &result == data;",
-        "ensures &result == data; ensures result == old(data[0]);",
-    );
-    check_first_claim_certificate(&project, &import, &values);
-    for hostile in [
-        aliases.replace("views data[0..1];", ""),
-        aliases.replace("ensures &result == data;", "ensures &result == data + 1;"),
+    for (cpp, click) in [
+        ("int", "int32"),
+        ("unsigned char", "uint8"),
+        ("unsigned int", "uint32"),
     ] {
-        let path = project.directory.join("bad.click");
-        fs::write(&path, &hostile).unwrap();
-        assert!(
-            verify_program_prepared_project(&read_click_project(&path, &hostile).unwrap(), &import)
-                .is_err()
+        let project = Project::with_fixture(
+            "return.cpp",
+            "run",
+            &format!("{cpp}& run({cpp}* data) noexcept {{ return *data; }}"),
         );
+        refresh_import(&project.config()).unwrap();
+        fs::remove_file(&project.exporter).unwrap();
+        let import = load_import(&project.config()).unwrap();
+        let aliases = format!(
+            r#"verifying "return.cpp";
+{click}& run({click}* data) {{ views data[0..1]; ensures &result == data; }}
+"#
+        );
+        check_first_claim_certificate(&project, &import, &aliases);
+        let values = aliases.replace(
+            "ensures &result == data;",
+            "ensures &result == data; ensures result == old(data[0]);",
+        );
+        check_first_claim_certificate(&project, &import, &values);
+        for hostile in [
+            aliases.replace("views data[0..1];", ""),
+            aliases.replace("ensures &result == data;", "ensures &result == data + 1;"),
+        ] {
+            let path = project.directory.join("bad.click");
+            fs::write(&path, &hostile).unwrap();
+            assert!(
+                verify_program_prepared_project(
+                    &read_click_project(&path, &hostile).unwrap(),
+                    &import
+                )
+                .is_err()
+            );
+        }
     }
 }
 

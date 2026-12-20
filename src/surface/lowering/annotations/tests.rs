@@ -182,7 +182,7 @@ fn addressed_result_members_bind_the_builtin_and_preserve_explicit_program_names
                 pointee_constant: false,
                 access_class: None,
                 source: Default::default(),
-                checked: false,
+                checked_extent: None,
             })),
         );
     }

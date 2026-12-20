@@ -2059,7 +2059,7 @@ fn program_expression_steps_for_mode(expression: &ProgramExpression, lvalue: boo
             // state during budget construction.
             ProgramExpression::Variable(_) => pending.push((expression, true)),
             ProgramExpression::AddressOf(target)
-            | ProgramExpression::CheckedObjectAddress(target) => pending.push((target, true)),
+            | ProgramExpression::CheckedObjectAddress(_, target) => pending.push((target, true)),
             ProgramExpression::PointerOffsetBytes { pointer, .. }
             | ProgramExpression::Subobject { pointer, .. }
             | ProgramExpression::Not(pointer)

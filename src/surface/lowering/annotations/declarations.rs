@@ -429,7 +429,7 @@ impl Declarations<'_> {
                         .pointee_type()
                 }),
             ProgramExpression::AddressOf(target)
-            | ProgramExpression::CheckedObjectAddress(target) => match target.as_ref() {
+            | ProgramExpression::CheckedObjectAddress(_, target) => match target.as_ref() {
                 ProgramExpression::TypedLoad { value_type, .. } => Some(*value_type),
                 ProgramExpression::Variable(name) => {
                     // A record parameter has an address-backed private copy.

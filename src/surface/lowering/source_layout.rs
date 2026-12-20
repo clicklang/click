@@ -309,7 +309,7 @@ fn expression_operands(expression: &ProgramExpression) -> Vec<(&ProgramExpressio
         ProgramExpression::Load(pointer) | ProgramExpression::TypedLoad { pointer, .. } => {
             vec![(pointer, true)]
         }
-        ProgramExpression::AddressOf(place) | ProgramExpression::CheckedObjectAddress(place) => {
+        ProgramExpression::AddressOf(place) | ProgramExpression::CheckedObjectAddress(_, place) => {
             vec![(place, false)]
         }
         ProgramExpression::Cast { expression, .. }
@@ -3037,7 +3037,7 @@ pub(in crate::surface) fn collect_program_expression_referenced_bindings<N: Refe
             }
         }
         ProgramExpression::AddressOf(expression)
-        | ProgramExpression::CheckedObjectAddress(expression)
+        | ProgramExpression::CheckedObjectAddress(_, expression)
         | ProgramExpression::Not(expression)
         | ProgramExpression::Load(expression) => {
             collect_program_expression_referenced_bindings(expression, names);

@@ -9009,7 +9009,8 @@ pub(super) fn collect_address_taken_in_expression(
     match expression {
         // `&target`: any local reachable in the target may have its address
         // escape, so conservatively record every variable it mentions.
-        ProgramExpression::AddressOf(target) | ProgramExpression::CheckedObjectAddress(target) => {
+        ProgramExpression::AddressOf(target)
+        | ProgramExpression::CheckedObjectAddress(_, target) => {
             collect_variable_names(target, names)
         }
         ProgramExpression::StringLiteral(_)
@@ -9112,7 +9113,7 @@ pub(super) fn collect_variable_names(
         ProgramExpression::PointerOffsetBytes { pointer, .. }
         | ProgramExpression::Subobject { pointer, .. } => collect_variable_names(pointer, names),
         ProgramExpression::AddressOf(inner)
-        | ProgramExpression::CheckedObjectAddress(inner)
+        | ProgramExpression::CheckedObjectAddress(_, inner)
         | ProgramExpression::Not(inner)
         | ProgramExpression::Load(inner) => collect_variable_names(inner, names),
         ProgramExpression::TypedLoad { pointer, .. } => collect_variable_names(pointer, names),

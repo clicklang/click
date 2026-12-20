@@ -3537,7 +3537,7 @@ fn collect_program_expression_bound_variables(
             }
         }
         ProgramExpression::AddressOf(body)
-        | ProgramExpression::CheckedObjectAddress(body)
+        | ProgramExpression::CheckedObjectAddress(_, body)
         | ProgramExpression::Not(body)
         | ProgramExpression::Load(body)
         | ProgramExpression::BitwiseNot(body) => {
@@ -6152,10 +6152,13 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_program_expression<'r>
         ProgramExpression::AddressOf(body) => ProgramExpression::AddressOf(Box::new(
             substitute_bitvector_variable_in_program_expression(body, from, to),
         )),
-        ProgramExpression::CheckedObjectAddress(body) => {
-            ProgramExpression::CheckedObjectAddress(Box::new(
-                substitute_bitvector_variable_in_program_expression(body, from, to),
-            ))
+        ProgramExpression::CheckedObjectAddress(extent, body) => {
+            ProgramExpression::CheckedObjectAddress(
+                *extent,
+                Box::new(substitute_bitvector_variable_in_program_expression(
+                    body, from, to,
+                )),
+            )
         }
         ProgramExpression::PointerOffsetBytes { pointer, bytes } => {
             ProgramExpression::PointerOffsetBytes {
@@ -8610,10 +8613,13 @@ fn substitute_pointer_variable_in_program_expression(
         ProgramExpression::AddressOf(body) => ProgramExpression::AddressOf(Box::new(
             substitute_pointer_variable_in_program_expression(body, from, to),
         )),
-        ProgramExpression::CheckedObjectAddress(body) => {
-            ProgramExpression::CheckedObjectAddress(Box::new(
-                substitute_pointer_variable_in_program_expression(body, from, to),
-            ))
+        ProgramExpression::CheckedObjectAddress(extent, body) => {
+            ProgramExpression::CheckedObjectAddress(
+                *extent,
+                Box::new(substitute_pointer_variable_in_program_expression(
+                    body, from, to,
+                )),
+            )
         }
         ProgramExpression::PointerOffsetBytes { pointer, bytes } => {
             ProgramExpression::PointerOffsetBytes {

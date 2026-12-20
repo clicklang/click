@@ -2197,9 +2197,10 @@ mod tests {
 
     #[test]
     fn a_read_through_a_checked_object_address_spells_the_original_place() {
-        let address = ProgramExpression::CheckedObjectAddress(Box::new(
-            ProgramExpression::Variable("value".into()),
-        ));
+        let address = ProgramExpression::CheckedObjectAddress(
+            crate::kernel::ObjectExtent::FromType,
+            Box::new(ProgramExpression::Variable("value".into())),
+        );
         let zero = ProgramExpression::value(crate::kernel::test_terms::int32_literal_value(0));
         // Call substitution retains a Surface index; lowered C expressions
         // can also carry the read. Both must print the original lvalue.

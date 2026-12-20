@@ -118,7 +118,7 @@ void SpanReader::read(std::span<std::byte> dst) throws std::ios_base::failure {
         apply(separation::separate_restrict(memory(at(copied, ((&dst) as (uint8 *)))[0..8]) * memory(at(copied, ((&dst) as (uint8 *)))[8..16]), memory(at(output_pointer_returned, output_pointer)[0u64..copy_size]), memory(at(copied, ((&dst) as (uint8 *)))[0..16]), memory(at(output_pointer_returned, output_pointer)[0u64..copy_size])));
     }
     step_until(region(18).entry);
-    have separate(memory(at(region(17).exit, region(17).result)[0..16]), memory(at(output_pointer_returned, output_pointer)[0u64..copy_size])) by { close(); }
+    have separate(memory(at(region(17).exit, (region(17).result as (uint8 *)))[0..16]), memory(at(output_pointer_returned, output_pointer)[0u64..copy_size])) by { close(); }
     step_until(function.exit);
     have old(std_span_size(dst)) == copy_size by { close(); }
     // Transport one destination byte across each later write.
@@ -154,9 +154,9 @@ void SpanReader::read(std::span<std::byte> dst) throws std::ios_base::failure {
                 have at(call(memcpy, 0).entry, load<uint8>((old(std_span_data(this->m_data)) + k))) == old(load<uint8>((std_span_data(this->m_data) + k))) by {
                     close();
                 }
-                have contains(memory(at(region(17).exit, region(17).result)[0..16]), memory(at(region(17).exit, region(17).result)[0..16])) by { apply(separation::contains_refl(memory(at(region(17).exit, region(17).result)[0..16]))); }
-                have separate(memory(at(region(17).exit, region(17).result)[0..16]), memory(at(output_pointer_returned, output_pointer)[k])) by {
-                    apply(separation::separate_restrict(memory(at(region(17).exit, region(17).result)[0..16]), memory(at(output_pointer_returned, output_pointer)[0u64..copy_size]), memory(at(region(17).exit, region(17).result)[0..16]), memory(at(output_pointer_returned, output_pointer)[k])));
+                have contains(memory(at(region(17).exit, (region(17).result as (uint8 *)))[0..16]), memory(at(region(17).exit, (region(17).result as (uint8 *)))[0..16])) by { apply(separation::contains_refl(memory(at(region(17).exit, (region(17).result as (uint8 *)))[0..16]))); }
+                have separate(memory(at(region(17).exit, (region(17).result as (uint8 *)))[0..16]), memory(at(output_pointer_returned, output_pointer)[k])) by {
+                    apply(separation::separate_restrict(memory(at(region(17).exit, (region(17).result as (uint8 *)))[0..16]), memory(at(output_pointer_returned, output_pointer)[0u64..copy_size]), memory(at(region(17).exit, (region(17).result as (uint8 *)))[0..16]), memory(at(output_pointer_returned, output_pointer)[k])));
                 }
                 have separate(region(15).footprint, memory(at(output_pointer_returned, output_pointer)[k])) by { close(); }
                 have at(region(15).exit, load<uint8>((output_pointer + k))) == at(region(15).entry, load<uint8>((output_pointer + k))) by {

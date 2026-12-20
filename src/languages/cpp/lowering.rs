@@ -2951,35 +2951,35 @@ impl LoweringContext<'_> {
         if matches!(address, CppExpression::AddressOf { .. }) {
             return Ok(pointer);
         }
-        let (pointer, element) = if let Some((_, name, _)) = scalar::record_referent(value_type) {
-            // The byte-array lvalue denotes the complete record footprint.
-            // Checked address formation validates it without reading fields.
+        use crate::kernel::program_expression::{
+            cast_with_pointee_qualifiers, checked_object_address, checked_record_address,
+            typed_load,
+        };
+
+        if let Some((_, name, constant)) = scalar::record_referent(value_type) {
             let bytes = self
                 .record_layout(name)?
                 .size()
                 .bytes()
-                .ok_or("C++ byte view of a symbolic record is outside the supported slice")?;
-            // The array lvalue checks the whole footprint without selecting
-            // a new subobject. Keep the source pointer's designation/bounds.
-            (pointer, ProgramType::UInt8.array(bytes))
+                .ok_or("C++ binding to a symbolic record needs a concrete extent")?;
+            let record = ProgramType::struct_type(name);
+            let address = checked_record_address(pointer, record, bytes);
+            return Ok(cast_with_pointee_qualifiers(
+                address,
+                record.ptr(),
+                false,
+                constant,
+            ));
+        }
+        let element = scalar::reference_element(value_type)
+            .ok_or("C++ reference binding requires an object type")?;
+        let ty = element.kind.kernel_type();
+        let address = checked_object_address(typed_load(pointer, ty));
+        Ok(if element.is_const {
+            cast_with_pointee_qualifiers(address, ty.ptr(), false, true)
         } else {
-            (pointer, ProgramType::Int32)
-        };
-        let checked = crate::kernel::program_expression::checked_object_address(
-            crate::kernel::program_expression::typed_load(pointer, element),
-        );
-        Ok(
-            if let Some((_, name, constant)) = scalar::record_referent(value_type) {
-                crate::kernel::program_expression::cast_with_pointee_qualifiers(
-                    checked,
-                    ProgramType::struct_type(name).ptr(),
-                    false,
-                    constant,
-                )
-            } else {
-                checked
-            },
-        )
+            address
+        })
     }
 
     fn record_layout(&self, name: &str) -> Result<AggregateLayout, String> {

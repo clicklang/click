@@ -3121,7 +3121,7 @@ pub(crate) fn collect_program_expression_variables(
             collect_program_expression_variables(else_branch, names);
         }
         ProgramExpression::AddressOf(inner)
-        | ProgramExpression::CheckedObjectAddress(inner)
+        | ProgramExpression::CheckedObjectAddress(_, inner)
         | ProgramExpression::PointerOffsetBytes { pointer: inner, .. }
         | ProgramExpression::Subobject { pointer: inner, .. }
         | ProgramExpression::Not(inner)

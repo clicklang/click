@@ -643,10 +643,10 @@ impl Parser {
             SyntaxTerm::ProgramExpression(ProgramExpression::SliceData(_)) => true,
             // An address, `&r->arr[0]`, or a cast to a pointer or float type.
             SyntaxTerm::ProgramExpression(
-                ProgramExpression::AddressOf(_) | ProgramExpression::CheckedObjectAddress(_),
+                ProgramExpression::AddressOf(_) | ProgramExpression::CheckedObjectAddress(_, _),
             )
             | SyntaxTerm::CUnary {
-                op: CUnaryOp::AddressOf { .. } | CUnaryOp::CheckedObjectAddress,
+                op: CUnaryOp::AddressOf { .. } | CUnaryOp::CheckedObjectAddress(_),
                 ..
             } => true,
             SyntaxTerm::ProgramExpression(ProgramExpression::Cast { target_type, .. })

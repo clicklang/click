@@ -1393,7 +1393,7 @@ pub(in crate::kernel) fn collect_program_expression_bitvector_variables(
             collect_program_expression_bitvector_variables(expression, variables)
         }
         ProgramExpression::AddressOf(body)
-        | ProgramExpression::CheckedObjectAddress(body)
+        | ProgramExpression::CheckedObjectAddress(_, body)
         | ProgramExpression::Not(body)
         | ProgramExpression::Load(body) => {
             collect_program_expression_bitvector_variables(body, variables);
@@ -2040,7 +2040,7 @@ fn collect_program_expression_bound_identities(
         | ProgramExpression::SliceLength(expression)
         | ProgramExpression::SliceData(expression)
         | ProgramExpression::AddressOf(expression)
-        | ProgramExpression::CheckedObjectAddress(expression)
+        | ProgramExpression::CheckedObjectAddress(_, expression)
         | ProgramExpression::Not(expression)
         | ProgramExpression::Load(expression)
         | ProgramExpression::TypedLoad {

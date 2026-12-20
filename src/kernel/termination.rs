@@ -164,7 +164,7 @@ fn substitute_program_expression_variables(
             .cloned()
             .unwrap_or_else(|| expression.clone()),
         AddressOf(body) => AddressOf(unary(body)),
-        CheckedObjectAddress(body) => CheckedObjectAddress(unary(body)),
+        CheckedObjectAddress(extent, body) => CheckedObjectAddress(*extent, unary(body)),
         PointerOffsetBytes { pointer, bytes } => PointerOffsetBytes {
             pointer: unary(pointer),
             bytes: *bytes,
@@ -1286,7 +1286,7 @@ fn expression_address_taken_locals(
             inner(then_branch);
             inner(else_branch);
         }
-        AddressOf(body) | CheckedObjectAddress(body) => {
+        AddressOf(body) | CheckedObjectAddress(_, body) => {
             if let Variable(target) = body.as_ref() {
                 names.insert(target.clone());
             } else {
@@ -1351,7 +1351,7 @@ pub(in crate::kernel) fn collect_program_expression_variables(
         | SliceLength(expression)
         | SliceData(expression)
         | AddressOf(expression)
-        | CheckedObjectAddress(expression)
+        | CheckedObjectAddress(_, expression)
         | PointerOffsetBytes {
             pointer: expression,
             ..
@@ -2540,7 +2540,7 @@ fn termination_measure_display(measure: &ProgramExpression) -> String {
         BitwiseNot(operand) => unary(operand, "~"),
         Not(operand) => unary(operand, "!"),
         AddressOf(operand) => unary(operand, "&"),
-        CheckedObjectAddress(operand) => format!(
+        CheckedObjectAddress(_, operand) => format!(
             "checked object address of {}",
             termination_measure_display(operand)
         ),
@@ -3304,7 +3304,7 @@ fn ranking_measure_term_unfolded(
         | StringLiteral(_)
         | FunctionAddress(_)
         | AddressOf(_)
-        | CheckedObjectAddress(_)
+        | CheckedObjectAddress(_, _)
         | PointerOffsetBytes { .. }
         | Subobject { .. } => Err(
             "termination measures may only use scalar int32 or unsigned integer expressions".into(),
@@ -4628,7 +4628,7 @@ fn expression_function_addresses(expression: &ProgramExpression, taken: &mut BTr
         | SliceLength(expression)
         | SliceData(expression)
         | AddressOf(expression)
-        | CheckedObjectAddress(expression)
+        | CheckedObjectAddress(_, expression)
         | PointerOffsetBytes {
             pointer: expression,
             ..

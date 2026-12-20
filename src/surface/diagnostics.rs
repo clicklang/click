@@ -7304,7 +7304,7 @@ pub(super) fn describe_program_expression(expression: &ProgramExpression) -> Str
             describe_program_expression(else_branch)
         ),
         ProgramExpression::AddressOf(target) => format!("&{}", describe_program_expression(target)),
-        ProgramExpression::CheckedObjectAddress(target) => {
+        ProgramExpression::CheckedObjectAddress(_, target) => {
             format!(
                 "address of live object `{}`",
                 describe_program_expression(target)
@@ -7403,7 +7403,7 @@ pub(super) fn describe_program_expression(expression: &ProgramExpression) -> Str
             // A read through the checked address of a C++ reference's
             // object is the original lvalue. The read itself requires live
             // storage; diagnostic address prose is not source syntax.
-            if let ProgramExpression::CheckedObjectAddress(object) = base.as_ref()
+            if let ProgramExpression::CheckedObjectAddress(_, object) = base.as_ref()
                 && matches!(
                     index.as_ref(),
                     ProgramExpression::Value(value) if matches!(value.int32_word().and_then(|word| word.written_leaf()), Some(crate::kernel::WrittenMachineLeaf::Literal(MachineIntegerType::Int32, 0)))
@@ -8547,7 +8547,7 @@ fn describe_contract_expression_grouping_casts(
                 CUnaryOp::AddressOf { .. } | CUnaryOp::Subobject { .. } => {
                     format!("&({operand})")
                 }
-                CUnaryOp::CheckedObjectAddress => {
+                CUnaryOp::CheckedObjectAddress(_) => {
                     unreachable!("the parser builds no checked object address over Surface syntax")
                 }
             }
@@ -8686,6 +8686,7 @@ fn describe_contract_expression_grouping_casts(
             let index = describe_contract_expression(index);
             if index == "0"
                 && let SyntaxTerm::ProgramExpression(ProgramExpression::CheckedObjectAddress(
+                    _,
                     object,
                 )) = base.as_ref()
             {

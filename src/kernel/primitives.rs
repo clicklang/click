@@ -3833,6 +3833,25 @@ pub enum IntegerCastMode {
     ResultConversion,
 }
 
+/// Storage that a checked address must cover. A nominal record's size
+/// comes from the declaring compilation unit. Carry it on the check so
+/// the lvalue and its address keep the record type and original bounds.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub enum ObjectExtent {
+    FromType,
+    Record(u32),
+}
+
+impl ObjectExtent {
+    pub(super) fn byte_width(self, ty: ProgramType) -> Option<u32> {
+        match self {
+            Self::FromType => ty.checked_byte_width(),
+            Self::Record(bytes) => ty.record_name().map(|_| bytes),
+        }
+        .filter(|bytes| *bytes > 0)
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum ProgramExpression {
     /// A literal object installed for this function, never a program local.
@@ -3880,7 +3899,7 @@ pub enum ProgramExpression {
     /// Form an address only after checking that the complete lvalue denotes
     /// live storage. Unlike C's &* cancellation, this excludes one-past and
     /// expired addresses. It performs no load and grants no access authority.
-    CheckedObjectAddress(Box<ProgramExpression>),
+    CheckedObjectAddress(ObjectExtent, Box<ProgramExpression>),
     /// The address `bytes` into the object `pointer` designates: a member's
     /// offset, a number or a symbolic layout's `offsetof` term.
     PointerOffsetBytes {
@@ -4308,7 +4327,7 @@ pub struct SpecObjectAddress {
     pub pointee_constant: bool,
     pub access_class: Option<crate::kernel::effective_type::CAccessClass>,
     pub source: ExpressionLoadSource,
-    pub checked: bool,
+    pub checked_extent: Option<ObjectExtent>,
 }
 
 impl SpecObjectAddress {
@@ -4322,7 +4341,7 @@ impl SpecObjectAddress {
             pointee_constant: self.pointee_constant,
             access_class: self.access_class.clone(),
             source: self.source.clone(),
-            checked: self.checked,
+            checked_extent: self.checked_extent,
         }
     }
 
@@ -4351,8 +4370,8 @@ impl SpecObjectAddress {
             access_class: self.access_class.clone(),
             source: self.source.clone(),
         });
-        if self.checked {
-            ProgramExpression::CheckedObjectAddress(target)
+        if let Some(extent) = self.checked_extent {
+            ProgramExpression::CheckedObjectAddress(extent, target)
         } else {
             ProgramExpression::AddressOf(target)
         }
@@ -12703,7 +12722,7 @@ impl ProgramExpression {
             | ProgramExpression::SliceData(expression)
             | ProgramExpression::BitwiseNot(expression)
             | ProgramExpression::AddressOf(expression)
-            | ProgramExpression::CheckedObjectAddress(expression)
+            | ProgramExpression::CheckedObjectAddress(_, expression)
             | ProgramExpression::Not(expression)
             | ProgramExpression::Load(expression)
             | ProgramExpression::PointerOffsetBytes {
@@ -15642,7 +15661,7 @@ impl ResourceSpec {
                 | ProgramExpression::FloatNegate(expression)
                 | ProgramExpression::FloatClassification { expression, .. }
                 | ProgramExpression::AddressOf(expression)
-                | ProgramExpression::CheckedObjectAddress(expression)
+                | ProgramExpression::CheckedObjectAddress(_, expression)
                 | ProgramExpression::PointerOffsetBytes {
                     pointer: expression,
                     ..

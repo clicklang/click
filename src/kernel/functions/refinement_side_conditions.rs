@@ -675,7 +675,7 @@ pub(super) fn program_expression_supports_stateful_memory_refinement(
         | ProgramExpression::SliceLength(expression)
         | ProgramExpression::SliceData(expression)
         | ProgramExpression::AddressOf(expression)
-        | ProgramExpression::CheckedObjectAddress(expression)
+        | ProgramExpression::CheckedObjectAddress(_, expression)
         | ProgramExpression::PointerOffsetBytes {
             pointer: expression,
             ..
@@ -769,7 +769,7 @@ pub(in crate::kernel) fn program_expression_is_state_independent(
                 && program_expression_is_state_independent(right)
         }
         ProgramExpression::AddressOf(_)
-        | ProgramExpression::CheckedObjectAddress(_)
+        | ProgramExpression::CheckedObjectAddress(_, _)
         | ProgramExpression::Load(_)
         | ProgramExpression::TypedLoad { .. }
         | ProgramExpression::Index(_, _) => false,
@@ -833,7 +833,7 @@ pub(super) fn program_expression_mentions_variable(
         | ProgramExpression::SliceLength(expression)
         | ProgramExpression::SliceData(expression)
         | ProgramExpression::AddressOf(expression)
-        | ProgramExpression::CheckedObjectAddress(expression)
+        | ProgramExpression::CheckedObjectAddress(_, expression)
         | ProgramExpression::PointerOffsetBytes {
             pointer: expression,
             ..
@@ -880,7 +880,7 @@ pub(super) fn program_expression_takes_address_of_variable(
 ) -> bool {
     match expression {
         ProgramExpression::AddressOf(expression)
-        | ProgramExpression::CheckedObjectAddress(expression) => {
+        | ProgramExpression::CheckedObjectAddress(_, expression) => {
             program_expression_mentions_variable(expression, name)
         }
         ProgramExpression::StringLiteral(_)
@@ -1055,7 +1055,7 @@ pub(super) fn program_expression_uses_object_address(
         } => program_expression_uses_object_address(pointer, name),
         ProgramExpression::Load(_) | ProgramExpression::TypedLoad { .. } => false,
         ProgramExpression::AddressOf(expression)
-        | ProgramExpression::CheckedObjectAddress(expression) => match expression.as_ref() {
+        | ProgramExpression::CheckedObjectAddress(_, expression) => match expression.as_ref() {
             ProgramExpression::Load(pointer) | ProgramExpression::TypedLoad { pointer, .. } => {
                 program_expression_uses_object_address(pointer, name)
             }

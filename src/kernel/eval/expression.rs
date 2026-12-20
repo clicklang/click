@@ -1716,10 +1716,9 @@ pub(super) fn evaluate_native_expression_paths(
         ProgramExpression::AddressOf(target) => {
             address_of_lvalue_paths(state, target, assumptions, budget)?
         }
-        ProgramExpression::CheckedObjectAddress(target) => {
-            let width = program_expression_lvalue_type(state, target)
-                .map(|ty| ty.byte_width())
-                .filter(|width| *width > 0);
+        ProgramExpression::CheckedObjectAddress(extent, target) => {
+            let width =
+                program_expression_lvalue_type(state, target).and_then(|ty| extent.byte_width(ty));
             let mut paths = address_of_lvalue_paths(state, target, assumptions, budget)?;
             for path in &mut paths {
                 if let ExpressionOutcome::Value(ProgramValue::Pointer(pointer)) = &path.outcome {
@@ -4936,7 +4935,8 @@ pub(in crate::kernel) fn program_expression_pointee_type(
             state.step_result(*step)?.program_type().pointee_type()
         }
         ProgramExpression::Cast { target_type, .. } => target_type.pointee_type(),
-        ProgramExpression::AddressOf(target) | ProgramExpression::CheckedObjectAddress(target) => {
+        ProgramExpression::AddressOf(target)
+        | ProgramExpression::CheckedObjectAddress(_, target) => {
             program_expression_lvalue_type(state, target)
         }
         ProgramExpression::PointerOffsetBytes { pointer, .. }

@@ -7899,7 +7899,7 @@ impl AnnotationLowerer<'_> {
         }
 
         if let ProgramExpression::AddressOf(target)
-        | ProgramExpression::CheckedObjectAddress(target) = expression
+        | ProgramExpression::CheckedObjectAddress(_, target) = expression
             && let ProgramExpression::Variable(crate::kernel::BindingName::Generated(_)) =
                 target.as_ref()
         {
@@ -7907,7 +7907,7 @@ impl AnnotationLowerer<'_> {
         }
 
         if let ProgramExpression::AddressOf(target)
-        | ProgramExpression::CheckedObjectAddress(target) = expression
+        | ProgramExpression::CheckedObjectAddress(_, target) = expression
             && let ProgramExpression::Variable(name) = target.as_ref()
             && let Some(id) = name.static_id()
         {
@@ -7933,7 +7933,7 @@ impl AnnotationLowerer<'_> {
         }
         if !environment.checking_definedness
             && let ProgramExpression::AddressOf(target)
-            | ProgramExpression::CheckedObjectAddress(target) = expression
+            | ProgramExpression::CheckedObjectAddress(_, target) = expression
             && let ProgramExpression::Index(base, index) = target.as_ref()
             && matches!(
                 base.as_ref(),
@@ -7959,7 +7959,7 @@ impl AnnotationLowerer<'_> {
         }
         if !environment.checking_definedness
             && let ProgramExpression::AddressOf(target)
-            | ProgramExpression::CheckedObjectAddress(target) = expression
+            | ProgramExpression::CheckedObjectAddress(_, target) = expression
             && let ProgramExpression::Index(base, index) = target.as_ref()
             && let Some(byte_width) =
                 self.program_expression_array_element_width(base, environment)?
@@ -7973,7 +7973,7 @@ impl AnnotationLowerer<'_> {
             });
         }
         if let ProgramExpression::AddressOf(target)
-        | ProgramExpression::CheckedObjectAddress(target) = expression
+        | ProgramExpression::CheckedObjectAddress(_, target) = expression
             && let ProgramExpression::TypedLoad {
                 pointer,
                 value_type,
@@ -8035,7 +8035,10 @@ impl AnnotationLowerer<'_> {
                     pointee_constant: *pointee_constant,
                     access_class: access_class.clone(),
                     source,
-                    checked: matches!(expression, ProgramExpression::CheckedObjectAddress(_)),
+                    checked_extent: match expression {
+                        ProgramExpression::CheckedObjectAddress(extent, _) => Some(*extent),
+                        _ => None,
+                    },
                 },
             )));
         }

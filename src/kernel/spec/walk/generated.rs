@@ -157,7 +157,7 @@ impl Gen {
                 pointee_constant: false,
                 access_class: None,
                 source: Default::default(),
-                checked: false,
+                checked_extent: None,
             })),
             0 => self.expr_leaf(),
             1 => SpecExpression::ProgramExpression(self.c()),

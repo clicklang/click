@@ -557,7 +557,7 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
                             ProgramExpression::Variable(_)
                                 | ProgramExpression::FunctionAddress(_)
                                 | ProgramExpression::AddressOf(_)
-                                | ProgramExpression::CheckedObjectAddress(_)
+                                | ProgramExpression::CheckedObjectAddress(_, _)
                                 | ProgramExpression::Subobject { .. }
                                 | ProgramExpression::Cast { .. }
                         )
@@ -3784,9 +3784,10 @@ mod tests {
             ProgramExpression::Variable("array".into()),
             ProgramExpression::FunctionAddress("callback".into()),
             ProgramExpression::AddressOf(Box::new(ProgramExpression::Variable("x".into()))),
-            ProgramExpression::CheckedObjectAddress(Box::new(ProgramExpression::Variable(
-                "x".into(),
-            ))),
+            ProgramExpression::CheckedObjectAddress(
+                crate::kernel::ObjectExtent::FromType,
+                Box::new(ProgramExpression::Variable("x".into())),
+            ),
             ProgramExpression::Subobject {
                 pointer: Box::new(source.clone()),
                 width: 4,

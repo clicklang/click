@@ -715,7 +715,7 @@ fn reject_aggregate_parameter_storage_resource(
             ProgramExpression::PointerOffsetBytes { pointer, .. }
             | ProgramExpression::Subobject { pointer, .. }
             | ProgramExpression::AddressOf(pointer)
-            | ProgramExpression::CheckedObjectAddress(pointer) => root(pointer),
+            | ProgramExpression::CheckedObjectAddress(_, pointer) => root(pointer),
             ProgramExpression::Add(pointer, _) | ProgramExpression::Subtract(pointer, _) => {
                 root(pointer)
             }

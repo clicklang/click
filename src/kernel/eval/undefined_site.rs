@@ -219,7 +219,7 @@ fn unconditional_operands<'a>(
         ProgramExpression::Ternary { condition, .. } => operands.push(condition),
         ProgramExpression::EnumConstruct { fields, .. } => operands.extend(fields),
         ProgramExpression::And(left, _) | ProgramExpression::Or(left, _) => operands.push(left),
-        ProgramExpression::AddressOf(place) | ProgramExpression::CheckedObjectAddress(place) => {
+        ProgramExpression::AddressOf(place) | ProgramExpression::CheckedObjectAddress(_, place) => {
             place_address_operands(place, operands);
         }
         ProgramExpression::LessThan(left, right)

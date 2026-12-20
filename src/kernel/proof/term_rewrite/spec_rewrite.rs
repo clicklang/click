@@ -464,7 +464,7 @@ fn collect_spec_program_expression_carriers(
         | ProgramExpression::SliceLength(expression)
         | ProgramExpression::SliceData(expression)
         | ProgramExpression::AddressOf(expression)
-        | ProgramExpression::CheckedObjectAddress(expression)
+        | ProgramExpression::CheckedObjectAddress(_, expression)
         | ProgramExpression::Not(expression)
         | ProgramExpression::Load(expression)
         | ProgramExpression::BitwiseNot(expression) => {
@@ -1931,10 +1931,11 @@ impl<'a> TermRewrite<'a> {
             ProgramExpression::AddressOf(value) => {
                 ProgramExpression::AddressOf(Box::new(self.rewrite_program_expression(value)?))
             }
-            ProgramExpression::CheckedObjectAddress(value) => {
-                ProgramExpression::CheckedObjectAddress(Box::new(
-                    self.rewrite_program_expression(value)?,
-                ))
+            ProgramExpression::CheckedObjectAddress(extent, value) => {
+                ProgramExpression::CheckedObjectAddress(
+                    *extent,
+                    Box::new(self.rewrite_program_expression(value)?),
+                )
             }
             ProgramExpression::PointerOffsetBytes { pointer, bytes } => {
                 ProgramExpression::PointerOffsetBytes {

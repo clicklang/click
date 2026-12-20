@@ -94,7 +94,7 @@ mod tests {
             pointee_constant: false,
             access_class: None,
             source: Default::default(),
-            checked,
+            checked_extent: checked.then_some(crate::kernel::ObjectExtent::FromType),
         }))
     }
 
@@ -140,7 +140,7 @@ mod tests {
                 ProgramType::Int32,
             ));
             let direct = if checked {
-                ProgramExpression::CheckedObjectAddress(target)
+                crate::kernel::program_expression::checked_object_address(*target)
             } else {
                 ProgramExpression::AddressOf(target)
             };

@@ -164,7 +164,20 @@ pub fn addr_of(name: impl Into<BindingName>) -> ProgramExpression {
 
 /// A non-reading check of the storage denoted by an lvalue.
 pub fn checked_object_address(lvalue: ProgramExpression) -> ProgramExpression {
-    ProgramExpression::CheckedObjectAddress(Box::new(lvalue))
+    ProgramExpression::CheckedObjectAddress(ObjectExtent::FromType, Box::new(lvalue))
+}
+
+/// Bind a reference to a whole record without a read or a change to the
+/// source pointer's designation. Its complete extent must be live.
+pub(crate) fn checked_record_address(
+    pointer: ProgramExpression,
+    record_type: ProgramType,
+    bytes: u32,
+) -> ProgramExpression {
+    ProgramExpression::CheckedObjectAddress(
+        ObjectExtent::Record(bytes),
+        Box::new(typed_load(pointer, record_type)),
+    )
 }
 
 pub fn pointer_offset_bytes(

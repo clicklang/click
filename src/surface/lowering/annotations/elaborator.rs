@@ -1577,10 +1577,10 @@ impl Elaborator<'_> {
             }
             // An element's address, `&bytes[1]`, is a pointer to the element.
             SyntaxTerm::ProgramExpression(
-                ProgramExpression::AddressOf(_) | ProgramExpression::CheckedObjectAddress(_),
+                ProgramExpression::AddressOf(_) | ProgramExpression::CheckedObjectAddress(_, _),
             )
             | SyntaxTerm::CUnary {
-                op: CUnaryOp::AddressOf { .. } | CUnaryOp::CheckedObjectAddress,
+                op: CUnaryOp::AddressOf { .. } | CUnaryOp::CheckedObjectAddress(_),
                 ..
             } => Ok(self
                 .contract_expression_click_type(argument, typing)

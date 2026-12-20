@@ -273,14 +273,13 @@ fn parameter_address(expression: &ProgramExpression) -> bool {
         ProgramExpression::PointerOffsetBytes { pointer, .. }
         | ProgramExpression::Subobject { pointer, .. } => parameter_address(pointer),
         ProgramExpression::Cast { expression, .. } => parameter_address(expression),
-        ProgramExpression::AddressOf(lvalue) | ProgramExpression::CheckedObjectAddress(lvalue) => {
-            match lvalue.as_ref() {
-                ProgramExpression::Load(pointer)
-                | ProgramExpression::TypedLoad { pointer, .. }
-                | ProgramExpression::Index(pointer, _) => parameter_address(pointer),
-                _ => false,
-            }
-        }
+        ProgramExpression::AddressOf(lvalue)
+        | ProgramExpression::CheckedObjectAddress(_, lvalue) => match lvalue.as_ref() {
+            ProgramExpression::Load(pointer)
+            | ProgramExpression::TypedLoad { pointer, .. }
+            | ProgramExpression::Index(pointer, _) => parameter_address(pointer),
+            _ => false,
+        },
         _ => false,
     }
 }
@@ -338,18 +337,17 @@ fn immutable_expression(
         } if target_type.is_object_pointer() => {
             **expression = immutable_expression(expression, bindings, aliases)?;
         }
-        ProgramExpression::AddressOf(lvalue) | ProgramExpression::CheckedObjectAddress(lvalue) => {
-            match lvalue.as_mut() {
-                ProgramExpression::Load(pointer) | ProgramExpression::TypedLoad { pointer, .. } => {
-                    **pointer = immutable_expression(pointer, bindings, aliases)?;
-                }
-                ProgramExpression::Index(pointer, index) => {
-                    **pointer = immutable_expression(pointer, bindings, aliases)?;
-                    **index = immutable_expression(index, bindings, aliases)?;
-                }
-                _ => return None,
+        ProgramExpression::AddressOf(lvalue)
+        | ProgramExpression::CheckedObjectAddress(_, lvalue) => match lvalue.as_mut() {
+            ProgramExpression::Load(pointer) | ProgramExpression::TypedLoad { pointer, .. } => {
+                **pointer = immutable_expression(pointer, bindings, aliases)?;
             }
-        }
+            ProgramExpression::Index(pointer, index) => {
+                **pointer = immutable_expression(pointer, bindings, aliases)?;
+                **index = immutable_expression(index, bindings, aliases)?;
+            }
+            _ => return None,
+        },
         _ => return None,
     }
     Some(resolved)
@@ -440,7 +438,7 @@ fn constant_memory_span(key: &ImmutableMemoryKey) -> Option<(ConstantMemoryBase,
                 ..
             } if target_type.is_object_pointer() => address(expression),
             ProgramExpression::AddressOf(lvalue)
-            | ProgramExpression::CheckedObjectAddress(lvalue) => match lvalue.as_ref() {
+            | ProgramExpression::CheckedObjectAddress(_, lvalue) => match lvalue.as_ref() {
                 ProgramExpression::Load(pointer) | ProgramExpression::TypedLoad { pointer, .. } => {
                     address(pointer)
                 }
@@ -612,15 +610,14 @@ fn immutable_type(
         ProgramExpression::Cast { target_type, .. } => Some(*target_type),
         ProgramExpression::PointerOffsetBytes { pointer, .. }
         | ProgramExpression::Subobject { pointer, .. } => immutable_type(pointer, types),
-        ProgramExpression::AddressOf(lvalue) | ProgramExpression::CheckedObjectAddress(lvalue) => {
-            match lvalue.as_ref() {
-                ProgramExpression::Load(pointer) | ProgramExpression::Index(pointer, _) => {
-                    immutable_type(pointer, types)
-                }
-                ProgramExpression::TypedLoad { value_type, .. } => Some(value_type.ptr()),
-                _ => None,
+        ProgramExpression::AddressOf(lvalue)
+        | ProgramExpression::CheckedObjectAddress(_, lvalue) => match lvalue.as_ref() {
+            ProgramExpression::Load(pointer) | ProgramExpression::Index(pointer, _) => {
+                immutable_type(pointer, types)
             }
-        }
+            ProgramExpression::TypedLoad { value_type, .. } => Some(value_type.ptr()),
+            _ => None,
+        },
         _ => None,
     }
 }

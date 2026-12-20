@@ -21208,7 +21208,7 @@ fn resolve_retained_aggregate_fields(
         | ProgramExpression::Variable(_)
         | ProgramExpression::FunctionAddress(_)
         | ProgramExpression::StepResult { .. } => {}
-        ProgramExpression::AddressOf(inner) | ProgramExpression::CheckedObjectAddress(inner) => {
+        ProgramExpression::AddressOf(inner) | ProgramExpression::CheckedObjectAddress(_, inner) => {
             resolve_retained_aggregate_fields(entry, state, inner, false, assumptions, budget)?
         }
         ProgramExpression::Cast {

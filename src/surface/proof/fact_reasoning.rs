@@ -416,7 +416,7 @@ fn collect_program_expression_variables(expression: &ProgramExpression, names: &
             | ProgramExpression::FloatNegate(expression)
             | ProgramExpression::FloatClassification { expression, .. }
             | ProgramExpression::AddressOf(expression)
-            | ProgramExpression::CheckedObjectAddress(expression)
+            | ProgramExpression::CheckedObjectAddress(_, expression)
             | ProgramExpression::PointerOffsetBytes {
                 pointer: expression,
                 ..

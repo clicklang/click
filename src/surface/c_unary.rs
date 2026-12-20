@@ -54,7 +54,7 @@ pub enum CUnaryOp {
     AddressOf {
         member: Option<MemberSelection>,
     },
-    CheckedObjectAddress,
+    CheckedObjectAddress(crate::kernel::ObjectExtent),
     Load,
     /// The address of the function `key` names. The operand is only how the
     /// source spelled the name; the address does not depend on it.
@@ -153,8 +153,8 @@ impl CUnaryOp {
                 };
                 (Self::AddressOf { member }, operand)
             }
-            ProgramExpression::CheckedObjectAddress(operand) => {
-                (Self::CheckedObjectAddress, operand)
+            ProgramExpression::CheckedObjectAddress(extent, operand) => {
+                (Self::CheckedObjectAddress(*extent), operand)
             }
             ProgramExpression::Load(operand) => (Self::Load, operand),
             _ => return None,
@@ -214,7 +214,9 @@ impl CUnaryOp {
                 }
                 ProgramExpression::AddressOf(operand)
             }
-            Self::CheckedObjectAddress => ProgramExpression::CheckedObjectAddress(operand),
+            Self::CheckedObjectAddress(extent) => {
+                ProgramExpression::CheckedObjectAddress(*extent, operand)
+            }
             Self::Load => ProgramExpression::Load(operand),
             Self::FunctionAddress { key, signature } => function_address(key, *signature),
         }

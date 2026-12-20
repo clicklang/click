@@ -4475,7 +4475,7 @@ fn validate_pointer_cast_operands(
             expression: inner, ..
         }
         | ProgramExpression::AddressOf(inner)
-        | ProgramExpression::CheckedObjectAddress(inner)
+        | ProgramExpression::CheckedObjectAddress(_, inner)
         | ProgramExpression::Not(inner)
         | ProgramExpression::BitwiseNot(inner)
         | ProgramExpression::Load(inner)
@@ -4615,7 +4615,7 @@ pub(in crate::surface) fn infer_program_expression_type(
         )
         .then_some(InterfaceType::Int32),
         ProgramExpression::AddressOf(_)
-        | ProgramExpression::CheckedObjectAddress(_)
+        | ProgramExpression::CheckedObjectAddress(_, _)
         | ProgramExpression::StringLiteral(_)
         | ProgramExpression::FunctionAddress(_)
         | ProgramExpression::StepResult { .. } => None,

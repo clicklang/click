@@ -173,7 +173,7 @@ impl<'a> Names<'a> {
             | SliceLength(expression)
             | SliceData(expression)
             | AddressOf(expression)
-            | CheckedObjectAddress(expression)
+            | CheckedObjectAddress(_, expression)
             | Not(expression)
             | BitwiseNot(expression)
             | Load(expression) => self.c(expression),

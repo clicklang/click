@@ -169,7 +169,7 @@ pub(super) fn summarize(function: &ProgramFunction, summary: &mut AddressTakenSu
             | ProgramExpression::FunctionAddress(_)
             | ProgramExpression::StepResult { .. } => {}
             ProgramExpression::AddressOf(value)
-            | ProgramExpression::CheckedObjectAddress(value) => {
+            | ProgramExpression::CheckedObjectAddress(_, value) => {
                 expressions.push((value, true));
             }
             ProgramExpression::Cast {

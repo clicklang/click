@@ -51,7 +51,7 @@ pub(in crate::surface) fn program_expression_uses_variable(
                 || program_expression_uses_variable(else_branch, variable)
         }
         ProgramExpression::AddressOf(expression)
-        | ProgramExpression::CheckedObjectAddress(expression)
+        | ProgramExpression::CheckedObjectAddress(_, expression)
         | ProgramExpression::Not(expression)
         | ProgramExpression::BitwiseNot(expression)
         | ProgramExpression::Load(expression)
