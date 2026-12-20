@@ -50,31 +50,64 @@ pub fn read_verifying_sources_for_target(
 ) -> Result<Vec<(String, String)>, String> {
     let parent = containing_directory(click_path);
     let declared = read_declared_sources(click_path, click_source)?;
-    let mut pending: Vec<String> = declared.iter().map(|(name, _)| name.clone()).collect();
+    // Read all declarations first so a missing source precedes include errors.
+    let roots = declared.iter().map(|(name, _)| name.clone()).collect();
+    // Match the first occurrence if a source is declared twice.
+    let mut declared = declared.into_iter().rev().collect::<BTreeMap<_, _>>();
+    load_c_source_bundle(
+        roots,
+        target,
+        |name| match declared.remove(name) {
+            Some(source) => Ok(source),
+            None => fs::read_to_string(parent.join(name))
+                .map_err(|error| format!("failed to read `{name}`: {error}")),
+        },
+        |error| format!("failed to process C source includes: {error}"),
+    )
+}
+
+/// Load declared sources before their local headers, in discovery order.
+/// The reader determines how to report a missing working tree or Git file.
+pub fn load_c_source_bundle<E>(
+    roots: Vec<String>,
+    target: crate::languages::c::target::CTarget,
+    mut read: impl FnMut(&str) -> Result<String, E>,
+    include_error: impl Fn(c_source::CSourceError) -> E,
+) -> Result<Vec<(String, String)>, E> {
     let mut loaded = Vec::new();
-    let mut seen = std::collections::BTreeSet::new();
-    let mut next = 0;
-    while next < pending.len() {
-        let name = pending[next].clone();
-        next += 1;
-        if !seen.insert(name.clone()) {
-            continue;
-        }
-        let source = if let Some((_, source)) = declared
-            .iter()
-            .find(|(declared_name, _)| declared_name == &name)
-        {
-            source.clone()
-        } else {
-            fs::read_to_string(parent.join(&name))
-                .map_err(|error| format!("failed to read `{name}`: {error}"))?
-        };
+    walk_c_sources(roots, IncludeOrder::BreadthFirst, |name| {
+        let source = read(&name)?;
         let includes = c_source::local_include_paths_for_target(&name, &source, target)
-            .map_err(|error| format!("failed to process C source includes: {error}"))?;
-        pending.extend(includes);
+            .map_err(&include_error)?;
         loaded.push((name, source));
-    }
+        Ok::<_, E>(includes)
+    })?;
     Ok(loaded)
+}
+
+pub(crate) enum IncludeOrder {
+    BreadthFirst,
+    DepthFirst,
+}
+
+/// Both source loading and per-root change tracking visit each path once.
+/// Preserve the order in which each reports errors in nested headers.
+pub(crate) fn walk_c_sources<E>(
+    roots: Vec<String>,
+    order: IncludeOrder,
+    mut visit: impl FnMut(String) -> Result<Vec<String>, E>,
+) -> Result<(), E> {
+    let mut pending = std::collections::VecDeque::from(roots);
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some(name) = match order {
+        IncludeOrder::BreadthFirst => pending.pop_front(),
+        IncludeOrder::DepthFirst => pending.pop_back(),
+    } {
+        if seen.insert(name.clone()) {
+            pending.extend(visit(name)?);
+        }
+    }
+    Ok(())
 }
 
 /// Inputs selected by a sidecar. An explicit import manifest is authoritative;

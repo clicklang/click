@@ -99,7 +99,7 @@ fn context_with_member_view(
             "input".into(),
         )]
     };
-    unit.functions = vec![
+    Arc::make_mut(&mut unit).functions = vec![
         crate::languages::interface::ImportedFunction::external(
             InterfaceType::Int32.ptr(),
             "factory".into(),
@@ -124,7 +124,7 @@ fn context_with_member_view(
     sources
         .parsed_units
         .borrow_mut()
-        .insert("construction.c".into(), Arc::new(unit));
+        .insert("construction.c".into(), unit);
     sources
 }
 

@@ -950,6 +950,14 @@ pub(super) fn append_surface_tactics_by_leaf(
                 .map_err(|error| format!("path contained a non-simple tactic: {error}"))
         })
         .collect::<Result<Vec<_>, _>>()?;
+    append_surface_steps_by_leaf(steps, &path_steps, call_edges)
+}
+
+pub(super) fn append_surface_steps_by_leaf(
+    steps: &mut Vec<ProofStep>,
+    path_steps: &[Vec<ProofStep>],
+    call_edges: Option<&[bool]>,
+) -> Result<(), String> {
     if let Some(common) = path_steps.first()
         && path_steps.iter().all(|path| path == common)
     {
@@ -978,7 +986,7 @@ pub(super) fn append_surface_tactics_by_leaf(
         }
     }
 
-    append_execution_paths(steps, &path_steps, false)
+    append_execution_paths(steps, path_steps, false)
 }
 
 pub(super) fn append_execution_paths(
@@ -1356,32 +1364,17 @@ pub(super) fn append_surface_steps_in_order(steps: &mut Vec<ProofStep>, suffix: 
 /// the branch choice — where cross-context synthesis will place the surface
 /// `if` — not inside the leaves of an earlier execution branch, which would
 /// graft one case's closers onto execution paths the case excluded.
-pub(super) fn append_surface_tactics_flat(
-    steps: &mut Vec<ProofStep>,
-    path_tactics: &[Vec<ProofTactic>],
-) -> Result<(), String> {
-    let Some(common) = path_tactics.first() else {
-        return Ok(());
-    };
-    if !path_tactics.iter().all(|tactics| tactics == common) {
-        return Err(
-            "proof-branch context paths need differing surface tactics after the branch choice"
-                .to_string(),
-        );
-    }
-    let proof = ProofCertificate::from_proof_tactics(common)
-        .map_err(|error| format!("path contained a non-simple tactic: {error}"))?;
+pub(super) fn append_surface_steps_flat(steps: &mut Vec<ProofStep>, suffix: Vec<ProofStep>) {
     // A proof `match` is a branch choice whose arms bind names. The tactics
     // that follow it were written inside an arm and may read those names, so
     // they go back inside the arms the match left open, not after it.
     if ends_in_terminal_match(steps) {
-        for step in proof.into_steps() {
+        for step in suffix {
             append_surface_step_to_leaves(steps, step);
         }
     } else {
-        append_surface_steps_in_order(steps, proof.into_steps());
+        append_surface_steps_in_order(steps, suffix);
     }
-    Ok(())
 }
 
 /// Appends a path-independent suffix at every leaf of a surface tactic tree.
@@ -1560,29 +1553,30 @@ pub(super) fn surface_has_repeated_branch_conditions(steps: &[ProofStep]) -> boo
     false
 }
 
+pub(super) struct SurfaceAlternative<'a> {
+    pub(super) steps: Vec<ProofStep>,
+    pub(super) choices: &'a [SurfacePathChoice],
+    pub(super) terminal_choices: Option<&'a Result<Vec<SurfacePathChoice>, String>>,
+    pub(super) boolean_return: Option<bool>,
+}
+
 pub(super) fn synthesize_surface_alternatives_with_returns(
-    paths: Vec<ProofCertificateBuilder>,
-    boolean_returns: &[Option<bool>],
-    terminal_choices: &[Result<Vec<SurfacePathChoice>, String>],
+    paths: Vec<SurfaceAlternative<'_>>,
 ) -> Result<Vec<ProofStep>, String> {
     if paths.is_empty() {
         return Err("certified alternatives contained no paths".to_string());
     }
-    if let Some(blocker) = paths.iter().find_map(|path| path.blocker.clone()) {
-        return Err(blocker);
-    }
     let steps = synthesize_surface_cursors(
         paths
             .iter()
-            .enumerate()
-            .map(|(index, path)| SurfacePathCursor {
+            .map(|path| SurfacePathCursor {
                 steps: &path.steps,
-                choices: &path.path_choices,
-                terminal_choices: terminal_choices.get(index),
+                choices: path.choices,
+                terminal_choices: path.terminal_choices,
                 step: 0,
                 choice: 0,
                 inside_finishing_arm: false,
-                boolean_return: boolean_returns.get(index).copied().flatten(),
+                boolean_return: path.boolean_return,
             })
             .collect(),
     )?;

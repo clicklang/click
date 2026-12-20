@@ -22,7 +22,6 @@ use click::cli::{
     parse_work_limit, select_sidecars, sidecar_project_root, source_refs, with_run_limits,
 };
 use click::instrumentation::VerificationPhase;
-use click::languages::c::source as c_source;
 use click::languages::c::target::CTarget;
 use click::surface::source_display_name;
 #[cfg(test)]
@@ -1463,27 +1462,24 @@ fn load_baseline_sources(
     click_source: &str,
     mut load: impl FnMut(&Path) -> Result<Option<String>, String>,
 ) -> Result<Option<Vec<(String, String)>>, String> {
-    let mut pending = verifying_source_paths(click_source).map_err(click_message)?;
+    let roots = verifying_source_paths(click_source).map_err(click_message)?;
     let target = selected_c_target(click_source).map_err(click_message)?;
-    let mut sources = Vec::new();
-    let mut seen = std::collections::BTreeSet::new();
-    let mut next = 0;
-    while next < pending.len() {
-        let name = pending[next].clone();
-        next += 1;
-        if !seen.insert(name.clone()) {
-            continue;
-        }
-        let source_path = parent.join(&name);
-        let Some(source) = load(&source_path)? else {
-            return Ok(None);
-        };
-        let includes = c_source::local_include_paths_for_target(&name, &source, target)
-            .map_err(|error| format!("failed to process baseline C source includes: {error}"))?;
-        pending.extend(includes);
-        sources.push((name, source));
+    // A missing file makes the baseline unavailable. A Git or include error
+    // still fails the comparison.
+    match click::cli::load_c_source_bundle(
+        roots,
+        target,
+        |name| load(&parent.join(name)).map_err(Some)?.ok_or(None),
+        |error| {
+            Some(format!(
+                "failed to process baseline C source includes: {error}"
+            ))
+        },
+    ) {
+        Ok(sources) => Ok(Some(sources)),
+        Err(None) => Ok(None),
+        Err(Some(error)) => Err(error),
     }
-    Ok(Some(sources))
 }
 
 /// Shows a discovered sidecar relative to the directory the user named, since
@@ -2859,6 +2855,21 @@ int32 read_first(int32 m) {
                 ("limits.h".to_string(), "#define CAP_LIMIT 4".to_string()),
             ]
         );
+    }
+
+    #[test]
+    fn baseline_missing_header_differs_from_a_git_failure() {
+        for missing in [Ok(None), Err("git failed".to_string())] {
+            let loaded =
+                load_baseline_sources(Path::new("project"), "verifying \"m.c\";", |path| {
+                    if path.ends_with("m.c") {
+                        Ok(Some("#include \"missing.h\"\n".into()))
+                    } else {
+                        missing.clone()
+                    }
+                });
+            assert_eq!(loaded, missing.map(|_| None));
+        }
     }
 
     #[test]

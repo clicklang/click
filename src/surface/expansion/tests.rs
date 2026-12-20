@@ -4439,6 +4439,17 @@ fn trace_source_index_preserves_nested_locations_and_containment() {
 }
 
 #[test]
+fn indexed_claim_owners_reuse_the_parsed_proof_blocks() {
+    let source = "theorem t() { ensures true by close(); }";
+    let inputs = ProgramInputs::Bundle(Vec::new());
+    let index = ProofSourceIndex::for_sidecar(source, &inputs).unwrap();
+    let work = ProofSourceIndex::tokenization_work();
+    let owners = index.claim_owners(source).unwrap();
+    assert!(owners.values().any(|owner| owner == "t"));
+    assert_eq!(ProofSourceIndex::tokenization_work(), work);
+}
+
+#[test]
 fn trace_source_index_preserves_unicode_and_implicit_proof_columns() {
     // `by T();` is read as the block `by { T(); }`: both spellings answer
     // every query alike.

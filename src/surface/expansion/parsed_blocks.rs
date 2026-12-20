@@ -171,8 +171,8 @@ impl ParsedBlocks {
         }
     }
 
-    pub(super) fn iter(&self) -> impl Iterator<Item = (usize, &ParsedBlock)> {
-        self.blocks.iter().map(|(&open, block)| (open, block))
+    pub(super) fn tactics(&self) -> impl Iterator<Item = &Range<usize>> {
+        self.blocks.values().flat_map(|block| &block.tactics)
     }
 
     pub(super) fn block(&self, open: usize) -> Result<&ParsedBlock, ClickError> {
