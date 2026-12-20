@@ -17,7 +17,7 @@ fn selected_context_does_not_withdraw_ambient_pointer_facts() {
                             format!("ambient_{index}").into(),
                             AddressOffset::constant(0),
                         ),
-                        ProgramType::Int32Pointer,
+                        ProgramType::Int32.ptr(),
                     )))
                     .into(),
                 )],

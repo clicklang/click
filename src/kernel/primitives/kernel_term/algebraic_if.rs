@@ -184,7 +184,7 @@ mod tests {
     fn algebraic_conditionals_preserve_opaque_branch_observation_keys() {
         let _session = crate::kernel::VerificationSession::enter();
         let mut source = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         )]);
         let variable = source.clone();
         source.node = AlgebraicTermNode::Constructor {
@@ -192,7 +192,7 @@ mod tests {
             fields: vec![AlgebraicValue::Program(ProgramValue::Pointer(
                 Pointer::new(
                     Address::symbolic(Variable(999728)),
-                    ProgramType::Int32Pointer,
+                    ProgramType::Int32.ptr(),
                 ),
             ))],
         };
@@ -272,7 +272,7 @@ mod tests {
             let sources = [false, true].map(|qualified| {
                 let pointer = Pointer::new(
                     Address::symbolic(Variable(999730)),
-                    ProgramType::Int32Pointer,
+                    ProgramType::Int32.ptr(),
                 );
                 let application = SharedPureApplication::intern_declared(
                     "carrier_pointer".into(),

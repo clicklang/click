@@ -1,8 +1,8 @@
-# Direct pthread typedef parameters remain an explicit surface limitation
+# Empty mutex helpers accept a pointer to a union typedef
 
-This frozen C example exercises empty mutex helpers. The current sidecar
-parser cannot yet name `pthread_mutex_t` as a parameter type. Keep that
-limitation explicit rather than rewriting the C into a containing struct.
+The sidecar names the same `pthread_mutex_t` as the C interface. The modeled
+runtime owns the mutex storage while the lifetime is live. Acquiring an
+empty mutex produces a guard, and releasing it consumes that guard.
 
 ```c filename=mutex_helper_transfers_empty.c
 #include <pthread.h>
@@ -27,7 +27,7 @@ void acquire(pthread_mutex_t *mu) {
     owns access: mutex_use(mu);
     produces guard: mutex_guard(mu);
 } by {
-    let { guard: acquired } = step(pthread_mutex_lock, { access: access });
+    step();
     step();
     close();
 }
@@ -35,7 +35,7 @@ void release(pthread_mutex_t *mu) {
     owns access: mutex_use(mu);
     consumes guard: mutex_guard(mu);
 } by {
-    step(pthread_mutex_unlock, { access: access, guard: guard });
+    step();
     step();
     close();
 }
@@ -48,10 +48,10 @@ void use(pthread_mutex_t *mu) {
     close();
 }
 void run(pthread_mutex_t *mu) {
-    owns mu;
+    owns *mu;
     requires aligned(mu, 8);
 } by {
-    let { lifetime: lifetime } = step(pthread_mutex_init(mu, 0));
+    let { lifetime: lifetime } = step(pthread_mutex_init);
     let { guard: acquired } = step(acquire, { access: lifetime });
     step(release, { access: lifetime, guard: acquired });
     step(use, { permission: lifetime });
@@ -62,5 +62,5 @@ void run(pthread_mutex_t *mu) {
 ```
 
 ```expect
-fail: the typedef `pthread_mutex_t` stands for a union, or volatile or aligned type
+pass
 ```

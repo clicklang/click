@@ -29,7 +29,7 @@ fn hashing_a_pointer_word_does_not_walk_its_type_origins() {
         let word = crate::kernel::eval::cast_program_value_to_type(
             ProgramValue::typed_pointer(
                 Address::symbolic(Variable(930_444)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )
             .with_pointer_object_type_evidence(Some(evidence)),
             ProgramType::UInt64,

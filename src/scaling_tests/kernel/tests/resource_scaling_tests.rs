@@ -135,10 +135,10 @@ fn private_local_copy_ignores_unrelated_resources() {
                 let (interface_type, initial, value, expression) = if pointer_copy {
                     let value = ProgramValue::typed_pointer(
                         heap_base(TARGET_HEAP),
-                        ProgramType::UInt8Pointer,
+                        ProgramType::UInt8.ptr(),
                     );
                     (
-                        ProgramType::UInt8Pointer,
+                        ProgramType::UInt8.ptr(),
                         value.clone(),
                         value.clone(),
                         ProgramExpression::value(value),
@@ -405,7 +405,7 @@ fn field_endpoint_definitions() -> Vec<CompositeResourceDefinition> {
     .unwrap();
     let suffix = CompositeResourceDefinition::new(
         "suffix",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         None,
         false,
         vec![ResourceSpec::owned_memory(MemorySegment {
@@ -422,7 +422,7 @@ fn field_endpoint_definitions() -> Vec<CompositeResourceDefinition> {
     .with_instance_schema(Some(suffix_schema));
     let holder = CompositeResourceDefinition::new(
         "holder",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         None,
         false,
         vec![],
@@ -446,7 +446,7 @@ fn field_endpoint_instance(name: &str, field: &str, identity: u64) -> ResourceIn
     ResourceInstance::new(
         InstanceId::from_variable(Variable(identity)),
         name.into(),
-        vec![ProgramValue::pointer(heap_base(TARGET_HEAP)).into()].into(),
+        vec![crate::kernel::test_terms::int32_pointer(heap_base(TARGET_HEAP)).into()].into(),
         ResourceFieldSchema::new(vec![(
             field.into(),
             ResourceFieldType::Program(ProgramType::Int32),
@@ -543,7 +543,7 @@ fn window_definitions(cells: u32) -> Vec<CompositeResourceDefinition> {
     vec![
         CompositeResourceDefinition::new(
             "window",
-            vec![program_parameter("p", ProgramType::Int32Pointer)],
+            vec![program_parameter("p", ProgramType::Int32.ptr())],
             None,
             false,
             contains,
@@ -558,7 +558,7 @@ fn window_instance(block: u64, identity: u64) -> ResourceFact {
         ResourceInstance::new(
             InstanceId::from_variable(Variable(identity)),
             "window".into(),
-            vec![ProgramValue::pointer(heap_base(block)).into()].into(),
+            vec![crate::kernel::test_terms::int32_pointer(heap_base(block)).into()].into(),
             ResourceFieldSchema::new(vec![(
                 "start".into(),
                 ResourceFieldType::Program(ProgramType::Int32),
@@ -685,7 +685,7 @@ fn holder_definitions(cells: u32) -> Vec<CompositeResourceDefinition> {
     vec![
         CompositeResourceDefinition::new(
             "cells",
-            vec![program_parameter("p", ProgramType::Int32Pointer)],
+            vec![program_parameter("p", ProgramType::Int32.ptr())],
             None,
             false,
             child_contains,
@@ -693,14 +693,14 @@ fn holder_definitions(cells: u32) -> Vec<CompositeResourceDefinition> {
         ),
         CompositeResourceDefinition::new(
             "holder",
-            vec![program_parameter("p", ProgramType::Int32Pointer)],
+            vec![program_parameter("p", ProgramType::Int32.ptr())],
             None,
             false,
             vec![ResourceSpec::composite(
                 ResourceAccessMode::Own,
                 "cells".into(),
                 vec![crate::kernel::program_expression::variable("p")],
-                vec![ProgramType::Int32Pointer],
+                vec![ProgramType::Int32.ptr()],
             )],
             vec![],
         )
@@ -713,7 +713,7 @@ fn holder_instance(block: u64, identity: u64) -> ResourceFact {
         ResourceInstance::new(
             InstanceId::from_variable(Variable(identity)),
             "holder".into(),
-            vec![ProgramValue::pointer(heap_base(block)).into()].into(),
+            vec![crate::kernel::test_terms::int32_pointer(heap_base(block)).into()].into(),
             ResourceFieldSchema::new(vec![(
                 "start".into(),
                 ResourceFieldType::Program(ProgramType::Int32),
@@ -1022,7 +1022,9 @@ fn parameter_frame(count: usize) -> (ResourceContext, PureFactContext) {
         )
         .unchecked_with_fact(ResourceFact::own_composite(
             "holder".into(),
-            vec![ProgramValue::pointer(parameter_base(FIRST_PARAMETER - 1))],
+            vec![crate::kernel::test_terms::int32_pointer(parameter_base(
+                FIRST_PARAMETER - 1,
+            ))],
         ));
     let assumptions =
         PureFactContext::new().assume_proposition(Proposition::ResourceComposition(frame.clone()));
@@ -1434,7 +1436,7 @@ fn layered_definitions(layers: usize) -> Vec<CompositeResourceDefinition> {
             };
             CompositeResourceDefinition::new(
                 layer_name(layer),
-                vec![program_parameter("p", ProgramType::Int32Pointer)],
+                vec![program_parameter("p", ProgramType::Int32.ptr())],
                 None,
                 false,
                 contains,
@@ -1454,7 +1456,7 @@ fn layered_instance(layers: usize) -> ResourceFact {
         ResourceInstance::new(
             InstanceId::from_variable(Variable(2 * TARGET_HEAP)),
             layer_name(layers - 1),
-            vec![ProgramValue::pointer(heap_base(TARGET_HEAP)).into()].into(),
+            vec![crate::kernel::test_terms::int32_pointer(heap_base(TARGET_HEAP)).into()].into(),
             tag_schema(),
             vec![int32(0).into()].into(),
         )
@@ -1521,7 +1523,7 @@ fn a_layered_footprint_is_linear_in_its_definitions() {
 fn a_recursive_footprint_is_constant_in_live_nodes() {
     let mut definitions = vec![CompositeResourceDefinition::new(
         "list",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         None,
         true,
         vec![
@@ -1541,7 +1543,7 @@ fn a_recursive_footprint_is_constant_in_live_nodes() {
                     crate::kernel::program_expression::variable("p"),
                     4,
                 )],
-                vec![ProgramType::Int32Pointer],
+                vec![ProgramType::Int32.ptr()],
             ),
         ],
         vec![],
@@ -1563,7 +1565,10 @@ fn a_recursive_footprint_is_constant_in_live_nodes() {
         let assumptions = PureFactContext::new();
         let fact = ResourceFact::own(Resource::Composite {
             name: "list".into(),
-            arguments: vec![ProgramValue::pointer(heap_base(TARGET_HEAP)).into()].into(),
+            arguments: vec![
+                crate::kernel::test_terms::int32_pointer(heap_base(TARGET_HEAP)).into(),
+            ]
+            .into(),
         });
         let (ranges, work) = crate::instrumentation::measure_deterministic_work(|| {
             crate::kernel::functions::checked_owned_memory_ranges(
@@ -1587,7 +1592,7 @@ fn parameter_window_instance(parameter: u64, identity: u64) -> ResourceFact {
         ResourceInstance::new(
             InstanceId::from_variable(Variable(identity)),
             "window".into(),
-            vec![ProgramValue::pointer(parameter_base(parameter)).into()].into(),
+            vec![crate::kernel::test_terms::int32_pointer(parameter_base(parameter)).into()].into(),
             ResourceFieldSchema::new(vec![(
                 "start".into(),
                 ResourceFieldType::Program(ProgramType::Int32),
@@ -2313,11 +2318,15 @@ fn caller_beside_unrelated_allocations(unrelated: usize) -> ExecutionState {
     let mut state = ExecutionState::new().with_population_creation_tracking();
     for (name, identity) in &locals {
         let slot = SymbolicMemory::local_pointer(name);
-        memory = memory
-            .with_block(slot.base.clone(), 8)
-            .store(slot.clone(), ProgramValue::pointer(heap_base(*identity)));
+        memory = memory.with_block(slot.base.clone(), 8).store(
+            slot.clone(),
+            crate::kernel::test_terms::int32_pointer(heap_base(*identity)),
+        );
         resources = resources.unchecked_with_fact(owned_range(slot, 0, 8));
-        state = state.with_local(name.clone(), ProgramValue::pointer(heap_base(*identity)));
+        state = state.with_local(
+            name.clone(),
+            crate::kernel::test_terms::int32_pointer(heap_base(*identity)),
+        );
     }
     // The call views `p`'s bytes, so they hold values the caller wrote.
     let memory = memory.with_initialized_object(&heap_base(TARGET_HEAP), 16);
@@ -2346,7 +2355,7 @@ fn a_view_lending_call_and_its_observation_ignore_unrelated_allocations() {
     let helper = program_function(
         ProgramType::Int32,
         "peek",
-        vec![program_parameter("data", ProgramType::Int32Pointer)],
+        vec![program_parameter("data", ProgramType::Int32.ptr())],
         program_return(crate::kernel::program_expression::int32_literal(0)),
     )
     .with_resource_summary(
@@ -2498,7 +2507,9 @@ fn matched_input_argument_views_ignore_unrelated_definitions_and_owners() {
             binding_types: vec![],
             binding_variables: vec![],
             contains: vec![ResourceSpec::owned_memory(MemorySegment::new(
-                ProgramExpression::value(ProgramValue::pointer(heap_base(TARGET_HEAP))),
+                ProgramExpression::value(crate::kernel::test_terms::int32_pointer(heap_base(
+                    TARGET_HEAP,
+                ))),
                 crate::kernel::program_expression::int32_literal(0),
                 crate::kernel::program_expression::int32_literal(2),
             ))],

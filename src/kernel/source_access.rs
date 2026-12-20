@@ -316,11 +316,11 @@ mod tests {
         let pointer = Address::new("birth".into(), AddressOffset::constant(0));
         let before = ExecutionState::new().with_local(
             "parent",
-            ProgramValue::typed_pointer(pointer.clone(), ProgramType::Int32Pointer),
+            ProgramValue::typed_pointer(pointer.clone(), ProgramType::Int32.ptr()),
         );
         let after = before.clone().with_local(
             "child",
-            ProgramValue::typed_pointer(pointer, ProgramType::Int32Pointer),
+            ProgramValue::typed_pointer(pointer, ProgramType::Int32.ptr()),
         );
         StatementAssignSource::new(ReferenceBorrowSourceId {
             import_identity: "locked".into(),
@@ -366,7 +366,7 @@ mod tests {
         let pointer = Address::new("birth".into(), AddressOffset::constant(0));
         let before = ExecutionState::new().with_local(
             "parent",
-            ProgramValue::typed_pointer(pointer.clone(), ProgramType::Int32Pointer),
+            ProgramValue::typed_pointer(pointer.clone(), ProgramType::Int32.ptr()),
         );
         let source = StatementAssignSource::new(ReferenceBorrowSourceId {
             import_identity: "locked".into(),
@@ -378,7 +378,7 @@ mod tests {
         });
         let different_pointer = before.clone().with_local(
             "child",
-            ProgramValue::typed_pointer(pointer.offset_by_bytes(4), ProgramType::Int32Pointer),
+            ProgramValue::typed_pointer(pointer.offset_by_bytes(4), ProgramType::Int32.ptr()),
         );
         assert!(
             source
@@ -387,7 +387,7 @@ mod tests {
         );
         let different_type = before.clone().with_local(
             "child",
-            ProgramValue::typed_pointer(pointer.clone(), ProgramType::UInt8Pointer),
+            ProgramValue::typed_pointer(pointer.clone(), ProgramType::UInt8.ptr()),
         );
         assert!(
             source
@@ -396,7 +396,7 @@ mod tests {
         );
         let after = before.clone().with_local(
             "child",
-            ProgramValue::typed_pointer(pointer, ProgramType::Int32Pointer),
+            ProgramValue::typed_pointer(pointer, ProgramType::Int32.ptr()),
         );
         assert!(
             source

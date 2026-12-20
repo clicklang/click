@@ -36,7 +36,7 @@ fn a_symbolic_global_array_entry_costs_the_same_whatever_its_length() {
     for element_type in [
         ProgramType::UInt8,
         ProgramType::Int32,
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     ] {
         let samples = [8u32, 1_000, 1_000_000].map(|length| {
             crate::kernel::eval::clear_load_variable_registry();
@@ -79,7 +79,7 @@ fn a_symbolic_global_array_names_only_the_elements_a_function_reads() {
     for element_type in [
         ProgramType::UInt8,
         ProgramType::Int32,
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     ] {
         let width = i64::from(element_type.byte_width());
         let samples = [8u32, 1_000, 1_000_000].map(|length| {
@@ -279,7 +279,7 @@ fn an_aggregate_array_at_startup_costs_the_same_whatever_its_length() {
                 value(int32(0)),
                 value(ProgramValue::typed_pointer(
                     Address::null(),
-                    ProgramType::Int32Pointer
+                    ProgramType::Int32.ptr()
                 )),
                 value(int32(3)),
                 value(int32(0)),

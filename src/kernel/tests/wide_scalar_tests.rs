@@ -205,8 +205,8 @@ fn wide_scalar_rejects_legacy_carriers_and_unsupported_arithmetic() {
         Some(LoadKind::UInt128)
     );
     assert_eq!(
-        ProgramType::UInt128.pointer_to(),
-        Some(ProgramType::UInt128Pointer)
+        ProgramType::UInt128.ptr().pointee(),
+        Some(ProgramType::UInt128)
     );
 }
 

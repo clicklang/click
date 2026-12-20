@@ -146,41 +146,23 @@ fn scalar_pointer(value: &StoredProgramValue) -> bool {
     let Some(p) = value.pointer() else {
         return false;
     };
-    matches!(
-        p.program_type(),
-        ProgramType::UInt8Pointer
-            | ProgramType::Int8Pointer
-            | ProgramType::UInt16Pointer
-            | ProgramType::Int16Pointer
-            | ProgramType::UInt32Pointer
-            | ProgramType::Int32Pointer
-            | ProgramType::UInt64Pointer
-            | ProgramType::Int64Pointer
-            | ProgramType::Float32Pointer
-            | ProgramType::Float64Pointer
-    ) && p.object_class().is_none_or(|class| {
-        matches!(
-            class,
-            crate::kernel::effective_type::CAccessClass::Scalar(_)
-        )
-    })
+    p.program_type()
+        .pointee()
+        .is_some_and(ProgramType::is_numeric_scalar)
+        && p.object_class().is_none_or(|class| {
+            matches!(
+                class,
+                crate::kernel::effective_type::CAccessClass::Scalar(_)
+            )
+        })
 }
 
 fn pointee_name(value: &StoredProgramValue) -> Option<&'static str> {
     let p = value.pointer()?;
-    Some(match p.program_type() {
-        ProgramType::UInt8Pointer => "uint8",
-        ProgramType::Int8Pointer => "int8",
-        ProgramType::UInt16Pointer => "uint16",
-        ProgramType::Int16Pointer => "int16",
-        ProgramType::UInt32Pointer => "uint32",
-        ProgramType::Int32Pointer => "int32",
-        ProgramType::UInt64Pointer => "uint64",
-        ProgramType::Int64Pointer => "int64",
-        ProgramType::Float32Pointer => "float32",
-        ProgramType::Float64Pointer => "float64",
-        _ => return None,
-    })
+    let target = p.program_type().pointee()?;
+    target
+        .is_numeric_scalar()
+        .then(|| crate::kernel::program_type_spelling(target))
 }
 struct Emitter<'a> {
     proof: Proof<'a>,

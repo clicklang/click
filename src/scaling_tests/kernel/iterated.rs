@@ -39,11 +39,11 @@ fn iterated_projection_does_not_walk_the_range_or_unrelated_resources() {
         let arguments = vec![
             ExecutionValue::from(ProgramValue::typed_pointer(
                 data.clone(),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )),
             ExecutionValue::from(ProgramValue::typed_pointer(
                 guards.clone(),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )),
             ExecutionValue::from(crate::kernel::int32(width)),
         ];

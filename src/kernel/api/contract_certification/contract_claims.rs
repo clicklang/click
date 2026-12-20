@@ -2997,7 +2997,7 @@ mod checked_proposition_index_tests {
         let context = PureFactContext::new().assume_proposition(route.clone());
         let pointer = Address::symbolic(Variable(71_031));
         let equation = ExecutionPureFact::logical_read_equation(
-            Pointer::new(pointer.clone(), ProgramType::Int32Pointer),
+            Pointer::new(pointer.clone(), ProgramType::Int32.ptr()),
             Address::loaded_value(&intern_memory(SymbolicMemory::new()), &pointer),
         );
         let mut paths = vec![
@@ -3702,7 +3702,7 @@ mod retained_contract_input_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = Pointer::new(
             Address::symbolic(Variable(996801)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let roots = vec![
             KernelTerm::variable(KernelType::Program(ProgramType::UInt64), Variable(996802)),

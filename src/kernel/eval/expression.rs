@@ -553,8 +553,10 @@ pub(in crate::kernel) fn coerce_program_value_to_type_as(
         return Some(value);
     }
 
-    if matches!(target_type, ProgramType::FunctionPointer(_))
-        && let ProgramValue::Pointer(pointer) = &value
+    if matches!(
+        target_type,
+        ProgramType::Pointer(interned!(ProgramType::Function(_)))
+    ) && let ProgramValue::Pointer(pointer) = &value
         && pointer.program_type() == target_type
     {
         return Some(value);
@@ -565,14 +567,16 @@ pub(in crate::kernel) fn coerce_program_value_to_type_as(
     // parameter type before binding; typed stores need the same destination
     // context so a callback field can be initialized without weakening
     // already-typed function-pointer compatibility checks.
-    if let (ProgramType::FunctionPointer(signature), ProgramValue::Pointer(pointer)) =
-        (target_type, &value)
+    if let (
+        ProgramType::Pointer(interned!(ProgramType::Function(_))),
+        ProgramValue::Pointer(pointer),
+    ) = (target_type, &value)
         && pointer.base.is_function()
-        && pointer.program_type() == ProgramType::FunctionPointer(CallbackSignature::UNSPECIFIED)
+        && pointer.program_type() == ProgramType::Function(CallbackSignature::UNSPECIFIED).ptr()
     {
         return Some(ProgramValue::typed_pointer(
             pointer.address().clone(),
-            ProgramType::FunctionPointer(signature),
+            target_type,
         ));
     }
 
@@ -1028,12 +1032,12 @@ pub(in crate::kernel) fn cast_program_value_to_type(
 /// view, and every other conversion, including to `void *`, keeps the value
 /// (`design/pointer-model.md`).
 ///
-/// Click's untyped [`ProgramType::Pointer`] is not a C type, so a cast to or
+/// Click's untyped `Pointer(Opaque)` is not a C type, so a cast to or
 /// from it is no C conversion: it keeps the value and forms no byte view.
 pub(in crate::kernel) fn cast_pointer_value(pointer: Pointer, target_type: ProgramType) -> Pointer {
     let forms_byte_view = is_character_pointer(target_type)
         && !is_character_pointer(pointer.program_type())
-        && pointer.program_type() != ProgramType::Pointer;
+        && pointer.program_type() != ProgramType::Opaque.ptr();
     let pointer = pointer.with_type(target_type);
     if forms_byte_view {
         pointer.with_root_bounds()
@@ -1072,7 +1076,8 @@ fn struct_view_of_initial_member(pointer: Pointer, size: u32) -> Pointer {
 fn is_character_pointer(program_type: ProgramType) -> bool {
     matches!(
         program_type,
-        ProgramType::UInt8Pointer | ProgramType::Int8Pointer
+        ProgramType::Pointer(interned!(ProgramType::UInt8))
+            | ProgramType::Pointer(interned!(ProgramType::Int8))
     )
 }
 
@@ -1159,10 +1164,13 @@ fn cast_program_value_to_type_with_integer_origin(
             }),
         };
     }
-    if target_type.is_pointer() {
+    if target_type.is_thin_pointer() {
         match value {
             ProgramValue::PointerInteger(record)
-                if !matches!(target_type, ProgramType::FunctionPointer(_)) =>
+                if !matches!(
+                    target_type,
+                    ProgramType::Pointer(interned!(ProgramType::Function(_)))
+                ) =>
             {
                 // Numeric observations cannot choose the representation carrier.
                 // A checked tagged value must have its tag removed before use.
@@ -1228,7 +1236,10 @@ fn cast_program_value_to_type_with_integer_origin(
             // An address without a complete representation record reconstructs
             // an opaque provenance. Numeric facts cannot supply pointer bounds.
             value @ (ProgramValue::UInt64(_) | ProgramValue::Int64(_))
-                if !matches!(target_type, ProgramType::FunctionPointer(_)) =>
+                if !matches!(
+                    target_type,
+                    ProgramType::Pointer(interned!(ProgramType::Function(_)))
+                ) =>
             {
                 let (_, term) = value.written_integer_operand().expect("plain LP64 operand");
                 return cast_plain_lp64_operand_to_pointer(
@@ -1263,7 +1274,10 @@ fn cast_program_value_to_type_with_integer_origin(
             ));
         }
         if pointer.base.is_function()
-            || matches!(pointer.program_type(), ProgramType::FunctionPointer(_))
+            || matches!(
+                pointer.program_type(),
+                ProgramType::Pointer(interned!(ProgramType::Function(_)))
+            )
         {
             return Err(RuntimeError::PointerConversion(
                 "function addresses do not convert to integers".to_string(),
@@ -1423,7 +1437,7 @@ pub(in crate::kernel) fn coerce_program_null_pointer_constant(
         (target_type, ProgramValue::Int32(literal_word))
             if let Some(0) =
                 MachineOperandView::Shared(literal_word.operand_root()).written_word32_bits()
-                && target_type.is_pointer() =>
+                && target_type.is_thin_pointer() =>
         {
             Some(ProgramValue::typed_pointer(Address::null(), target_type))
         }
@@ -1488,23 +1502,17 @@ pub(super) fn evaluate_native_expression_paths(
                 && name
                     .static_id()
                     .and_then(|id| id.metadata())
-                    .is_some_and(|metadata| {
-                        metadata.aggregate || metadata.array_shape.is_some()
-                    }) =>
+                    .is_some_and(|metadata| metadata.program_type.is_aggregate()) =>
         {
             let metadata = name
                 .static_id()
                 .and_then(|id| id.metadata())
                 .expect("prepared static object");
-            let pointer_type = if metadata.aggregate {
-                ProgramType::UInt8Pointer
-            } else {
-                metadata
-                    .program_type
-                    .array_element_type()
-                    .and_then(ProgramType::pointer_to)
-                    .expect("static scalar array element has a pointer type")
-            };
+            let pointer_type = metadata
+                .program_type
+                .array_element_type()
+                .unwrap_or(metadata.program_type)
+                .ptr();
             vec![ExpressionPath {
                 outcome: ExpressionOutcome::Value(ProgramValue::typed_pointer(
                     SymbolicMemory::global_pointer(name),
@@ -1526,14 +1534,15 @@ pub(super) fn evaluate_native_expression_paths(
                 outcome: if state.memory().has_block(&pointer.base) {
                     ExpressionOutcome::Value(ProgramValue::typed_pointer(
                         pointer,
-                        if state.locals.is_aggregate_object(name) {
-                            ProgramType::UInt8Pointer
-                        } else {
-                            state
-                                .locals
-                                .object_type(name)
-                                .and_then(ProgramType::pointer_to)
-                                .unwrap_or(ProgramType::Int32Pointer)
+                        match state.locals.binding(name) {
+                            Some(LocalBinding::AggregateObject { layout, .. }) => {
+                                layout.address_type()
+                            }
+                            Some(LocalBinding::ArrayObject { program_type, .. }) => program_type
+                                .array_element_type()
+                                .expect("array binding")
+                                .ptr(),
+                            _ => unreachable!("array or aggregate binding"),
                         },
                     ))
                 } else {
@@ -1577,7 +1586,7 @@ pub(super) fn evaluate_native_expression_paths(
         ProgramExpression::FunctionAddress(name) => vec![ExpressionPath {
             outcome: ExpressionOutcome::Value(ProgramValue::typed_pointer(
                 Address::function(name.clone()),
-                ProgramType::FunctionPointer(CallbackSignature::UNSPECIFIED),
+                ProgramType::Function(CallbackSignature::UNSPECIFIED).ptr(),
             )),
             facts: Vec::new().into(),
             obligations: Vec::new(),
@@ -1586,7 +1595,6 @@ pub(super) fn evaluate_native_expression_paths(
             expression,
             target_type,
             integer_mode,
-            pointee_struct: _,
             pointee_struct_size,
             // The pointee's volatility belongs to an access through the
             // result, which carries it from its own lvalue type.
@@ -2283,11 +2291,15 @@ fn thin_pointer_cast(
     ) && !explicit_qualification;
     let cast = if integer_mode == IntegerCastMode::PointerCoercion || implicit {
         if integer_mode != IntegerCastMode::PointerCoercion
-            || !matches!(target_type, ProgramType::VoidPointer | ProgramType::Pointer)
+            || !matches!(
+                target_type,
+                ProgramType::Pointer(interned!(ProgramType::Void))
+                    | ProgramType::Pointer(interned!(ProgramType::Opaque))
+            )
             || pointer.program_type().is_object_pointer()
         {
             Ok(
-                if implicit && pointer.program_type() == ProgramType::VoidPointer {
+                if implicit && pointer.program_type() == ProgramType::Void.ptr() {
                     cast_pointer_value(pointer.clone(), target_type)
                 } else {
                     pointer.clone().with_type(target_type)
@@ -2323,7 +2335,7 @@ pub(super) fn evaluate_cast_value_paths(
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<ExpressionPath<ExecutionValue>>> {
     let _word_representation = target_type
-        .is_pointer()
+        .is_thin_pointer()
         .then(|| WordRepresentationScope::enter(true));
     let mut paths = Vec::new();
     let destination = MachineIntegerType::from_program_type(target_type);
@@ -2338,7 +2350,7 @@ pub(super) fn evaluate_cast_value_paths(
         }
         // A retained thin pointer cast to a thin pointer type reads the
         // handle's written view; the native rules below apply unchanged.
-        if target_type.is_pointer()
+        if target_type.is_thin_pointer()
             && !target_type.is_slice_pointer()
             && let ExpressionOutcome::Value(value) = &path.outcome
             && value.shared().is_some()
@@ -2373,7 +2385,7 @@ pub(super) fn evaluate_cast_value_paths(
         // indeterminate value; a pointer-to-pointer cast only retags it, like
         // a store. See `freed_pointer_use`.
         let outcome = match outcome {
-            ExpressionOutcome::Value(value) if !target_type.is_pointer() => {
+            ExpressionOutcome::Value(value) if !target_type.is_thin_pointer() => {
                 match freed_pointer_use(state, &value, assumptions) {
                     Some(undefined_behavior) => {
                         ExpressionOutcome::UndefinedBehavior(undefined_behavior)
@@ -2414,7 +2426,7 @@ pub(super) fn evaluate_cast_value_paths(
                             | ProgramType::UInt16
                     ))
                 .then(|| value.clone());
-                let needs_integer_origin = target_type.is_pointer()
+                let needs_integer_origin = target_type.is_thin_pointer()
                     && value
                         .written_integer_operand()
                         .is_some_and(|(format, bits)| {
@@ -2432,7 +2444,7 @@ pub(super) fn evaluate_cast_value_paths(
                 };
                 let pointer_word = match &value {
                     ProgramValue::PointerInteger(record)
-                        if target_type.is_pointer()
+                        if target_type.is_thin_pointer()
                             && matches!(record.kind, PointerIntegerKind::Word { .. })
                             && !SPECIFICATION_READS.with(|depth| depth.get() > 0) =>
                     {
@@ -2466,7 +2478,7 @@ pub(super) fn evaluate_cast_value_paths(
                     integer_mode,
                     IntegerCastMode::CConversion | IntegerCastMode::ResultConversion
                 ) && !explicit_qualification
-                    && target_type.is_pointer()
+                    && target_type.is_thin_pointer()
                     && matches!(&value, ProgramValue::Pointer(_));
                 let coerced = if integer_mode == IntegerCastMode::PointerCoercion
                     || implicit_pointer_conversion
@@ -2480,11 +2492,12 @@ pub(super) fn evaluate_cast_value_paths(
                             })
                         }
                         ProgramValue::Pointer(pointer)
-                            if target_type.is_pointer()
+                            if target_type.is_thin_pointer()
                                 && (integer_mode != IntegerCastMode::PointerCoercion
                                     || !matches!(
                                         target_type,
-                                        ProgramType::VoidPointer | ProgramType::Pointer
+                                        ProgramType::Pointer(interned!(ProgramType::Void))
+                                            | ProgramType::Pointer(interned!(ProgramType::Opaque))
                                     )
                                     || pointer.program_type().is_object_pointer()) =>
                         {
@@ -2495,7 +2508,7 @@ pub(super) fn evaluate_cast_value_paths(
                             // keeps the value.
                             Ok(ProgramValue::Pointer(
                                 if implicit_pointer_conversion
-                                    && pointer.program_type() == ProgramType::VoidPointer
+                                    && pointer.program_type() == ProgramType::Void.ptr()
                                 {
                                     cast_pointer_value(pointer, target_type)
                                 } else {
@@ -3457,22 +3470,22 @@ pub(super) fn evaluate_program_lvalue_paths_with_bounds(
                 Some(LocalBinding::ArrayObject { .. }) => {
                     LValueOutcome::RuntimeError(RuntimeError::TypeMismatch)
                 }
-                // A struct object is an lvalue whose address is the object's
-                // slot; its value type is the byte array holding it.
-                Some(LocalBinding::AggregateObject { layout, .. }) => LValueOutcome::LValue(
-                    LValue::local(name.clone(), ProgramType::UInt8Array(layout.size_bytes())),
-                ),
+                Some(LocalBinding::AggregateObject { layout, .. }) => {
+                    LValueOutcome::LValue(LValue::local(name.clone(), layout.program_type()))
+                }
                 None => match name.static_id().and_then(|id| id.metadata()) {
-                    Some(metadata) if metadata.array_shape.is_none() => LValueOutcome::LValue(
-                        LValue::memory_with_qualifiers(
-                            SymbolicMemory::global_pointer(name),
-                            metadata.program_type,
-                            metadata.volatile,
-                            metadata.pointee_volatile,
+                    Some(metadata) if metadata.program_type.array_length().is_none() => {
+                        LValueOutcome::LValue(
+                            LValue::memory_with_qualifiers(
+                                SymbolicMemory::global_pointer(name),
+                                metadata.program_type,
+                                metadata.volatile,
+                                metadata.pointee_volatile,
+                            )
+                            .with_constant(metadata.constant)
+                            .with_pointee_constant(metadata.pointee_constant),
                         )
-                        .with_constant(metadata.constant)
-                        .with_pointee_constant(metadata.pointee_constant),
-                    ),
+                    }
                     Some(_) => LValueOutcome::RuntimeError(RuntimeError::TypeMismatch),
                     None => {
                         LValueOutcome::RuntimeError(RuntimeError::UnboundVariable(name.to_string()))
@@ -3708,7 +3721,7 @@ fn retained_value_accepted(ty: ProgramType, value: &ExecutionValue) -> bool {
     {
         return value.program_type() == ty;
     }
-    if (ty.is_pointer() || ty.is_slice_pointer())
+    if (ty.is_pointer())
         && let Some(pointer) = value.pointer()
     {
         return ty.accepts_pointer(pointer);
@@ -3919,14 +3932,12 @@ fn indexed_access_plan<'a>(
     if !implicit
         && !wide
         && let Some(LocalBinding::ArrayObject {
-            element_type,
-            length,
-            slot,
-            ..
+            program_type, slot, ..
         }) = state.locals.binding(name)
-        && program_expression_lvalue_type(state, target)? == *element_type
+        && let Some((element_type, length)) = program_type.flat_array_parts()
+        && program_expression_lvalue_type(state, target)? == element_type
     {
-        let end = i32::try_from(*length).ok()? as u32;
+        let end = i32::try_from(length).ok()? as u32;
         let bounds = indexed_bound_propositions(
             StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), index.clone()),
             StoredConditionTerm::signed_less_than(index.clone(), OldMachineTerm::constant(end)),
@@ -3936,7 +3947,7 @@ fn indexed_access_plan<'a>(
             bounds,
             storage: IndexedStorage::LocalArray(slot),
             index,
-            element_type: *element_type,
+            element_type,
         });
     }
     let Some(LocalBinding::Object {
@@ -4361,20 +4372,21 @@ fn read_retained_lvalue_paths_without_ranges(
                 }
                 let outcome = match state.locals.get(name) {
                     Some(value) if retained_value_accepted(lvalue.value_type, value) => {
-                        let value =
-                            if value.shared().is_some() && !value.program_type().is_pointer() {
-                                value.clone().into_value()
-                            } else if let Some(pointer) = value.pointer() {
-                                value.retain_checked_pointer(ProgramValue::Pointer(pointer.clone()))
+                        let value = if value.shared().is_some()
+                            && !value.program_type().is_thin_pointer()
+                        {
+                            value.clone().into_value()
+                        } else if let Some(pointer) = value.pointer() {
+                            value.retain_checked_pointer(ProgramValue::Pointer(pointer.clone()))
+                        } else {
+                            let native = value.native();
+                            let native = native.into_owned();
+                            if native.program_type().is_thin_pointer() {
+                                value.retain_checked_pointer(native)
                             } else {
-                                let native = value.native();
-                                let native = native.into_owned();
-                                if native.program_type().is_pointer() {
-                                    value.retain_checked_pointer(native)
-                                } else {
-                                    native.into()
-                                }
-                            };
+                                native.into()
+                            }
+                        };
                         ExpressionOutcome::Value(value)
                     }
                     Some(_) => ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch),
@@ -4525,12 +4537,7 @@ fn read_retained_lvalue_paths_without_ranges(
                                     pointer.clone(),
                                     OldMachineTerm::constant(0),
                                     OldMachineTerm::constant(1),
-                                    // The element the permission check
-                                    // counts: a loaded pointer is one
-                                    // four-byte logical field.
-                                    crate::kernel::assumptions::read_candidate_byte_width(
-                                        lvalue.value_type.byte_width(),
-                                    ),
+                                    lvalue.value_type.byte_width(),
                                 ),
                             )),
                         }),
@@ -4584,7 +4591,7 @@ fn read_retained_lvalue_paths_without_ranges(
                 }
                 let can_name_read = !lvalue.is_volatile() || SpecificationAccessScope::is_active();
                 let uses_entry_version = has_read_resource
-                    && (lvalue.value_type.is_pointer()
+                    && (lvalue.value_type.is_thin_pointer()
                         || matches!(
                             lvalue.value_type,
                             ProgramType::Int8
@@ -4831,57 +4838,23 @@ pub(in crate::kernel) fn address_of_lvalue_paths(
         paths.push(match lvalue_path.outcome {
             LValueOutcome::LValue(lvalue) => match lvalue.pointer(state) {
                 Some(pointer) => {
-                    // A struct object is stored as its byte array; its
-                    // address is a struct pointer, which the C front end
-                    // spells with the int32-pointer placeholder. Alignment
-                    // of any declared object is intrinsic to its block,
-                    // recorded when the block was created.
-                    let is_aggregate = match &lvalue.storage {
-                        LValueStorage::Local { name } => matches!(
-                            state.locals.binding(name),
-                            Some(LocalBinding::AggregateObject { .. })
-                        ),
-                        LValueStorage::Memory { .. } => matches!(target,
-                            ProgramExpression::Variable(name) if name.static_id().and_then(|id| id.metadata())
-                                .is_some_and(|metadata| metadata.aggregate && metadata.array_shape.is_none())),
-                    };
-                    let pointer_type = if is_aggregate {
-                        Some(ProgramType::Int32Pointer)
-                    } else {
-                        // A byte-array lvalue can name a complete record's
-                        // footprint for non-reading checked address formation.
-                        // Its address is carried as a byte pointer; no array
-                        // element or record field is loaded here.
-                        match lvalue.value_type() {
-                            ProgramType::UInt8Array(_) => Some(ProgramType::UInt8Pointer),
-                            value_type => value_type.pointer_to(),
-                        }
-                    };
-                    match pointer_type {
-                        Some(pointer_type) => {
-                            let facts = lvalue_path.facts;
-                            let mut address = Pointer::new(pointer, pointer_type)
-                                .with_bounds(lvalue.bounds().cloned());
-                            if lvalue.bounds_known() && lvalue.bounds().is_none() {
-                                address = address.with_root_bounds();
-                            }
-                            if let Some(provenance) = &lvalue.provenance {
-                                address = address
-                                    .with_provenance(provenance.clone())
-                                    .with_bounds_owner(lvalue.bounds_owner().cloned());
-                            }
-                            let value = ProgramValue::Pointer(address);
-                            ExpressionPath {
-                                outcome: ExpressionOutcome::Value(value),
-                                facts,
-                                obligations: lvalue_path.obligations,
-                            }
-                        }
-                        None => ExpressionPath {
-                            outcome: ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch),
-                            facts: lvalue_path.facts,
-                            obligations: lvalue_path.obligations,
-                        },
+                    let pointer_type = lvalue.value_type().ptr();
+                    let facts = lvalue_path.facts;
+                    let mut address =
+                        Pointer::new(pointer, pointer_type).with_bounds(lvalue.bounds().cloned());
+                    if lvalue.bounds_known() && lvalue.bounds().is_none() {
+                        address = address.with_root_bounds();
+                    }
+                    if let Some(provenance) = &lvalue.provenance {
+                        address = address
+                            .with_provenance(provenance.clone())
+                            .with_bounds_owner(lvalue.bounds_owner().cloned());
+                    }
+                    let value = ProgramValue::Pointer(address);
+                    ExpressionPath {
+                        outcome: ExpressionOutcome::Value(value),
+                        facts,
+                        obligations: lvalue_path.obligations,
                     }
                 }
                 None => ExpressionPath {
@@ -4944,23 +4917,16 @@ pub(in crate::kernel) fn program_expression_pointee_type(
                 program_type.pointee_type()
             }
             Some(LocalBinding::GlobalObject { program_type, .. }) => program_type.pointee_type(),
-            Some(LocalBinding::ArrayObject { element_type, .. }) => Some(*element_type),
-            Some(LocalBinding::AggregateObject { .. }) => Some(ProgramType::UInt8),
-            None => name
-                .static_id()
-                .and_then(|id| id.metadata())
-                .and_then(|metadata| {
-                    if metadata.aggregate {
-                        Some(ProgramType::UInt8)
-                    } else {
-                        metadata
-                            .program_type
-                            .array_element_type()
-                            .or_else(|| metadata.program_type.pointee_type())
-                    }
-                }),
+            Some(LocalBinding::ArrayObject { program_type, .. }) => {
+                program_type.array_element_type()
+            }
+            Some(LocalBinding::AggregateObject { layout, .. }) => layout.address_type().pointee(),
+            None => {
+                let ty = name.static_id()?.metadata()?.program_type;
+                ty.subscript_type()
+                    .or_else(|| ty.is_aggregate().then_some(ty))
+            }
         },
-        // A call's result has the callee's declared type.
         ProgramExpression::StringLiteral(identity) => state
             .literal_values
             .get(identity)?
@@ -4977,16 +4943,14 @@ pub(in crate::kernel) fn program_expression_pointee_type(
         | ProgramExpression::Subobject { pointer, .. } => {
             program_expression_pointee_type(state, pointer)
         }
-        ProgramExpression::TypedLoad { value_type, .. } => value_type
-            .array_element_type()
-            .or_else(|| value_type.pointee_type()),
+        ProgramExpression::TypedLoad { value_type, .. } => value_type.subscript_type(),
         ProgramExpression::Add(left, right) => program_expression_pointee_type(state, left)
             .or_else(|| program_expression_pointee_type(state, right)),
         ProgramExpression::Subtract(left, _) => program_expression_pointee_type(state, left),
         // An indexed pointer expression is itself the value stored in the
         // selected cell. For `slots[0]` where `slots` is `int32**`, the
         // lvalue type is `int32*`, so its pointee type is `int32`.
-        ProgramExpression::Index(base, _) => {
+        ProgramExpression::Load(base) | ProgramExpression::Index(base, _) => {
             program_expression_pointee_type(state, base).and_then(ProgramType::pointee_type)
         }
         // A slice's data pointer points at its elements, so `s.as_ptr() + k`
@@ -4995,9 +4959,7 @@ pub(in crate::kernel) fn program_expression_pointee_type(
             ProgramExpression::SliceFromRawParts { data, .. } => {
                 program_expression_pointee_type(state, data)
             }
-            slice => program_expression_slice_element(state, slice)?
-                .thin_pointer_type()
-                .pointee_type(),
+            slice => program_expression_slice_element(state, slice)?.slice_element(),
         },
         _ => None,
     }
@@ -5009,7 +4971,7 @@ pub(in crate::kernel) fn program_expression_pointee_type(
 fn program_expression_slice_element(
     state: &ExecutionState,
     expression: &ProgramExpression,
-) -> Option<crate::kernel::SliceElement> {
+) -> Option<crate::kernel::ProgramType> {
     let slice_type = match expression {
         ProgramExpression::Value(value) => value.program_type(),
         ProgramExpression::StepResult { step, .. } => state.step_result(*step)?.program_type(),
@@ -5022,7 +4984,9 @@ fn program_expression_slice_element(
         expression => program_expression_lvalue_type(state, expression)?,
     };
     match slice_type {
-        ProgramType::SlicePointer(element) => Some(element),
+        element @ ProgramType::Pointer(interned!(ProgramType::Slice(_) | ProgramType::Str)) => {
+            Some(element)
+        }
         _ => None,
     }
 }
@@ -5064,19 +5028,10 @@ pub(in crate::kernel) fn program_expression_lvalue_type(
     expression: &ProgramExpression,
 ) -> Option<ProgramType> {
     match expression {
-        ProgramExpression::Variable(name) => state.locals.object_type(name).or_else(|| {
-            let metadata = name.static_id()?.metadata()?;
-            if metadata.aggregate && metadata.array_shape.is_none() {
-                None
-            } else {
-                Some(
-                    metadata
-                        .program_type
-                        .array_element_type()
-                        .unwrap_or(metadata.program_type),
-                )
-            }
-        }),
+        ProgramExpression::Variable(name) => state
+            .locals
+            .object_type(name)
+            .or_else(|| Some(name.static_id()?.metadata()?.program_type)),
         ProgramExpression::Load(pointer) => program_expression_pointee_type(state, pointer),
         ProgramExpression::TypedLoad { value_type, .. } => Some(*value_type),
         ProgramExpression::Index(base, _) => program_expression_pointee_type(state, base),
@@ -5088,7 +5043,9 @@ pub(in crate::kernel) fn program_expression_pointer_step_width(
     state: &ExecutionState,
     expression: &ProgramExpression,
 ) -> Option<u32> {
-    program_expression_pointee_type(state, expression).map(ProgramType::byte_width)
+    program_expression_pointee_type(state, expression)?
+        .checked_byte_width()
+        .filter(|width| *width != 0)
 }
 
 /// The C `int` a condition evaluates to: `1` when it holds, `0` when it does
@@ -5735,7 +5692,7 @@ mod pointer_integer_tests {
         use crate::kernel::effective_type::{CAccessClass, CScalarClass};
         let class = CAccessClass::Scalar(CScalarClass::Int);
         let root = Address::symbolic(Variable(991_085));
-        let source = Pointer::new(root.clone(), ProgramType::Int32Pointer)
+        let source = Pointer::new(root.clone(), ProgramType::Int32.ptr())
             .with_object_class(Some(class.clone()))
             .with_bounds(Some(SubobjectBounds::new(root, 4u32.into())));
         let context = PureFactContext::new();
@@ -5747,7 +5704,7 @@ mod pointer_integer_tests {
         .unwrap();
         let ProgramValue::Pointer(decoded) = cast(
             encoded.numeric_value().clone(),
-            ProgramType::Float64Pointer,
+            ProgramType::Float64.ptr(),
             &context,
         )
         .unwrap() else {
@@ -5763,7 +5720,7 @@ mod pointer_integer_tests {
     fn pointer_integer_round_trip_retains_the_complete_pointer() {
         let root = Pointer::new(
             Address::symbolic(Variable(991_001)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let member = root.clone().with_bounds(Some(SubobjectBounds::new(
             root.address().clone(),
@@ -5779,12 +5736,12 @@ mod pointer_integer_tests {
             ] {
                 let word = cast(ProgramValue::Pointer(pointer.clone()), ty, &context).unwrap();
                 assert_eq!(
-                    cast(word.clone(), ProgramType::Int32Pointer, &context).unwrap(),
+                    cast(word.clone(), ProgramType::Int32.ptr(), &context).unwrap(),
                     ProgramValue::Pointer(pointer)
                 );
                 let ProgramValue::Pointer(opaque) = cast(
                     word.numeric_value().clone(),
-                    ProgramType::Int32Pointer,
+                    ProgramType::Int32.ptr(),
                     &context,
                 )
                 .unwrap() else {
@@ -5800,7 +5757,7 @@ mod pointer_integer_tests {
     fn equal_integer_bits_do_not_exchange_pointer_bounds() {
         let root = Pointer::new(
             Address::symbolic(Variable(991_002)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let member = root.clone().with_bounds(Some(SubobjectBounds::new(
             root.address().clone(),
@@ -5822,12 +5779,12 @@ mod pointer_integer_tests {
         assert_eq!(root_word.numeric_value(), member_word.numeric_value());
         assert_ne!(root_word, member_word);
         assert_eq!(
-            cast(root_word, ProgramType::Int32Pointer, &context).unwrap(),
+            cast(root_word, ProgramType::Int32.ptr(), &context).unwrap(),
             ProgramValue::Pointer(root.clone())
         );
         assert_eq!(
-            cast(member_word.clone(), ProgramType::VoidPointer, &context).unwrap(),
-            ProgramValue::Pointer(member.with_type(ProgramType::VoidPointer))
+            cast(member_word.clone(), ProgramType::Void.ptr(), &context).unwrap(),
+            ProgramValue::Pointer(member.with_type(ProgramType::Void.ptr()))
         );
         let variable = OldMachineTerm::var(Variable(991_003));
         let context = context.assume_condition_field(
@@ -5839,7 +5796,7 @@ mod pointer_integer_tests {
         );
         let ProgramValue::Pointer(opaque) = cast(
             ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(variable)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
             &context,
         )
         .unwrap() else {
@@ -5860,7 +5817,7 @@ mod pointer_integer_partial_write_tests {
         let word = cast_program_value_to_type(
             ProgramValue::Pointer(Pointer::new(
                 Address::symbolic(Variable(995_001)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )),
             ProgramType::UInt64,
             IntegerConversion::Modular,
@@ -5897,7 +5854,7 @@ mod pointer_integer_cast_identity_tests {
         let bits = RetainedUInt64::from_read(read.clone()).unwrap();
         let source = Pointer::new(
             Address::symbolic(Variable(997_011)),
-            ProgramType::UInt64Pointer,
+            ProgramType::UInt64.ptr(),
         );
         let null_check = StoredConditionTerm::pointer_word_is_zero(MachineOperandView::Shared(
             bits.operand_root(),
@@ -5914,7 +5871,7 @@ mod pointer_integer_cast_identity_tests {
             let paths = evaluate_cast_value_paths(
                 &state,
                 &expression,
-                ProgramType::UInt64Pointer,
+                ProgramType::UInt64.ptr(),
                 IntegerCastMode::CConversion,
                 None,
                 false,
@@ -5949,14 +5906,14 @@ mod pointer_integer_cast_identity_tests {
     fn identical_numeric_bits_cannot_copy_a_casts_established_bounds() {
         let source = Pointer::new(
             Address::symbolic(Variable(997_001)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let bits = OldMachineTerm::integer_address(source.address().clone());
         let context = PureFactContext::new();
         let cast = |origin| {
             cast_program_value_to_type_with_integer_origin(
                 ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(bits.clone())),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
                 IntegerConversion::Modular,
                 &mut Vec::new(),
                 &context,
@@ -5994,7 +5951,7 @@ mod packed_word_contract_tests {
     fn cast(value: ProgramValue, assumptions: &PureFactContext) -> Pointer {
         let result = cast_program_value_to_type(
             value,
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
             IntegerConversion::Modular,
             &mut Vec::new(),
             assumptions,
@@ -6068,7 +6025,7 @@ mod packed_word_contract_tests {
         assert!(!empty.pointer_provenance_match(&reconstructed, &unrelated));
         let target = Pointer::new(
             Address::symbolic(Variable(997_004)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         )
         .with_bounds(Some(SubobjectBounds::new(
             Address::symbolic(Variable(997_004)),
@@ -6120,7 +6077,7 @@ mod packed_word_contract_tests {
         assert!(
             cast_program_value_to_type(
                 tagged.clone(),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
                 IntegerConversion::Modular,
                 &mut Vec::new(),
                 &context
@@ -6208,7 +6165,7 @@ mod checked_uint64_owning_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let assumptions = PureFactContext::new();
         let addr = Address::symbolic(Variable(1_033_964));
-        let pointer = Pointer::new(addr.clone(), ProgramType::Int32Pointer);
+        let pointer = Pointer::new(addr.clone(), ProgramType::Int32.ptr());
         let exports = KernelTermExport::machine_export_count();
         let mut obligations = Vec::new();
         let integer = cast_program_value_to_type(
@@ -6234,7 +6191,7 @@ mod checked_uint64_owning_tests {
         );
         let back = cast_program_value_to_type(
             integer,
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
             IntegerConversion::Modular,
             &mut obligations,
             &assumptions,

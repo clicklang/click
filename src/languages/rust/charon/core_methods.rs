@@ -461,14 +461,7 @@ impl Adapter<'_> {
             return Err(unsupported("core method `<[T]>::swap` arity"));
         };
         let slice = self.ty(slice.ty())?;
-        let mutable_slice = match &slice {
-            Type::ScalarSlice {
-                element: e,
-                mutable: true,
-            } => **e == element,
-            Type::ByteSlice { mutable: true } => element == Type::U8,
-            _ => false,
-        };
+        let mutable_slice = slice.as_slice_ref() == Some((&element, true));
         if !element.is_integer()
             || !mutable_slice
             || callee.signature.is_unsafe

@@ -493,7 +493,7 @@ fn one_heap_store_is_logarithmic_in_unrelated_allocations() {
             access_class: None,
             pointer: ProgramExpression::value(ProgramValue::typed_pointer(
                 heap_cell(TARGET_HEAP, 4),
-                ProgramType::UInt32Pointer,
+                ProgramType::UInt32.ptr(),
             )),
             value: ProgramExpression::value(ProgramValue::UInt32(
                 crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::constant(9)),
@@ -605,7 +605,7 @@ fn one_store_into_a_64_bit_heap_block_is_logarithmic_in_unrelated_64_bit_allocat
             pointer: ProgramExpression::Add(
                 Box::new(ProgramExpression::value(ProgramValue::typed_pointer(
                     heap_cell(TARGET_HEAP, 0),
-                    ProgramType::UInt32Pointer,
+                    ProgramType::UInt32.ptr(),
                 ))),
                 Box::new(ProgramExpression::value(ProgramValue::UInt64(
                     crate::kernel::RetainedUInt64::from_test_word(index.clone()),
@@ -701,7 +701,7 @@ fn one_field_store_into_a_64_bit_struct_array_block_is_logarithmic_in_unrelated_
         let element = ProgramExpression::Add(
             Box::new(ProgramExpression::value(ProgramValue::typed_pointer(
                 heap_cell(TARGET_HEAP, 0),
-                ProgramType::UInt8Pointer,
+                ProgramType::UInt8.ptr(),
             ))),
             Box::new(ProgramExpression::value(ProgramValue::Int64(
                 crate::kernel::RetainedInt64::from_test_word(OldMachineTerm::int64_multiply(
@@ -774,7 +774,7 @@ fn one_classed_heap_store_and_read_are_logarithmic_in_recorded_effective_types()
             .with_resource_context(resources);
         let pointer = ProgramExpression::value(ProgramValue::typed_pointer(
             heap_cell(TARGET_HEAP, 4),
-            ProgramType::UInt32Pointer,
+            ProgramType::UInt32.ptr(),
         ));
         let store = ProgramStatement::TypedStore {
             access_class: Some(INT),
@@ -2800,9 +2800,10 @@ fn store_ownership_selection_bounds_same_base_candidates() {
                             crate::instrumentation::measure_deterministic_work(|| {
                                 memory.without_possible_aliasing_cells(&write, 4, &facts)
                             });
-                        assert!(
-                            !after.has_known_cell_at(&read),
-                            "crowded ownership declines implicit preservation"
+                        assert_eq!(
+                            after.has_known_cell_at(&read),
+                            !miss,
+                            "a constant access selects only its containing member"
                         );
                         work.push(units);
                     }
@@ -2930,7 +2931,7 @@ fn pointer_frame_through_seeded_cells_ignores_run_length() {
             stored.memory().clone().with_seeded_cells(
                 field.clone(),
                 8,
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
                 0,
                 count,
                 source.clone(),
@@ -2995,7 +2996,7 @@ fn pointer_frame_through_seeded_cells_ignores_run_length() {
                 &read_after(
                     ProgramValue::typed_pointer(
                         Address::symbolic(Variable(998_902)),
-                        ProgramType::Int32Pointer,
+                        ProgramType::Int32.ptr(),
                     ),
                     field.clone(),
                 ),
@@ -3028,7 +3029,7 @@ fn cold_pointer_frame_refusals_do_not_scan_history() {
                 field.clone(),
                 ProgramValue::typed_pointer(
                     Address::symbolic(Variable(998_922)),
-                    ProgramType::Int32Pointer,
+                    ProgramType::Int32.ptr(),
                 ),
             ));
             let mut memory = initial.memory().clone();
@@ -3210,7 +3211,7 @@ fn pointer_read_naming_samples(with_history: bool, same_cell: bool) -> Vec<(u32,
                 .map(|(address, read)| {
                     crate::kernel::Pointer::from_read(
                         read.clone(),
-                        ProgramType::Int32Pointer,
+                        ProgramType::Int32.ptr(),
                         &current,
                         address,
                     )
@@ -3473,10 +3474,19 @@ fn compact_run_store_bounds_ownership_member_selection() {
                 let (after, units) = crate::instrumentation::measure_deterministic_work(|| {
                     memory.without_possible_aliasing_cells(&write, 4, &facts)
                 });
-                assert!(!after.has_known_cell_at(&base));
+                assert!(
+                    after.has_known_cell_at(&base),
+                    "the selected member covers the entire four-cell run"
+                );
                 work.push(units);
             }
             samples.push((size, work));
+            assert!(
+                !memory
+                    .without_possible_aliasing_cells(&write, 8, &facts)
+                    .has_known_cell_at(&base),
+                "a four-byte owner cannot justify a wider store"
+            );
             let singleton = ResourceContext::new()
                 .unchecked_with_fact(own(base.clone(), 0, 4))
                 .unchecked_with_fact(own(write.clone(), 0, 1));

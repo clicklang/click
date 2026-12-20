@@ -191,7 +191,7 @@ mod tests {
             }),
             ProgramValue::typed_pointer(
                 Address::symbolic(Variable(996937)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             ),
             ProgramValue::Parameter(Box::new(AlgebraicTerm {
                 algebraic_type: TypeParameterName::intern("RetainedArgumentT").algebraic_type(),

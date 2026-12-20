@@ -77,7 +77,10 @@ impl ResourceCellLayout {
                             .expect("validated array field stride"),
                     );
                     if !memory.cells.contains_key(&pointer) {
-                        let storage_type = if matches!(ty, ProgramType::FunctionPointer(_)) {
+                        let storage_type = if matches!(
+                            ty,
+                            ProgramType::Pointer(interned!(ProgramType::Function(_)))
+                        ) {
                             ProgramType::Int32
                         } else {
                             ty
@@ -86,6 +89,11 @@ impl ResourceCellLayout {
                     }
                 }
             }
+            return memory;
+        }
+        // A range of records describes ownership of storage. Only a
+        // declaration with a layout above can name its individual cells.
+        if self.element_type.is_aggregate() {
             return memory;
         }
         let element_width = range.element_width();
@@ -117,7 +125,7 @@ impl ResourceCellLayout {
         };
         // Keep typed reads at their physical stride. A narrower byte/word view
         // does not authorize overlapping whole-pointer observations.
-        let run_type = if !segment_type.is_pointer()
+        let run_type = if !segment_type.is_thin_pointer()
             || (segment_type.is_object_pointer() && segment_type.byte_width() <= element_width)
         {
             segment_type

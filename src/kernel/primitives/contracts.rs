@@ -112,30 +112,7 @@ impl Global {
                 | ProgramType::UInt64
                 | ProgramType::Float32
                 | ProgramType::Float64
-                | ProgramType::Int8Pointer
-                | ProgramType::Int16Pointer
-                | ProgramType::UInt16Pointer
-                | ProgramType::Int32Pointer
-                | ProgramType::UInt8Pointer
-                | ProgramType::UInt32Pointer
-                | ProgramType::Int128Pointer
-                | ProgramType::Int64Pointer
-                | ProgramType::UInt128Pointer
-                | ProgramType::UInt64Pointer
-                | ProgramType::Float32Pointer
-                | ProgramType::Float64Pointer
-                | ProgramType::Int8PointerPointer
-                | ProgramType::Int16PointerPointer
-                | ProgramType::UInt16PointerPointer
-                | ProgramType::Int32PointerPointer
-                | ProgramType::UInt8PointerPointer
-                | ProgramType::UInt32PointerPointer
-                | ProgramType::Int128PointerPointer
-                | ProgramType::Int64PointerPointer
-                | ProgramType::UInt128PointerPointer
-                | ProgramType::UInt64PointerPointer
-                | ProgramType::Float32PointerPointer
-                | ProgramType::Float64PointerPointer
+                | ProgramType::Pointer(_)
         )
     }
 
@@ -271,6 +248,26 @@ impl Global {
     }
 }
 
+fn check_array_initializer(program_type: ProgramType, values: &ArrayContents) {
+    let (element, count) = program_type
+        .flat_array_parts()
+        .expect("valid fixed array bounds");
+    assert!(
+        MachineIntegerType::from_program_type(element).is_some() || element.is_thin_pointer(),
+        "C arrays require supported scalar or pointer elements"
+    );
+    assert!(count > 0, "C arrays must have positive length");
+    assert_eq!(
+        values.length(),
+        count,
+        "array initializer must cover its declared length"
+    );
+    assert!(
+        values.values().all(|value| value.program_type() == element),
+        "array initializers must match their declared element type"
+    );
+}
+
 impl GlobalArray {
     pub fn new_with_kernel_name(
         source_name: impl Into<String>,
@@ -279,40 +276,13 @@ impl GlobalArray {
         length: u32,
         initial_values: impl Into<ArrayContents>,
     ) -> Self {
-        assert!(
-            matches!(
-                element_type,
-                ProgramType::Int8
-                    | ProgramType::Int16
-                    | ProgramType::Int32
-                    | ProgramType::UInt8
-                    | ProgramType::UInt16
-                    | ProgramType::UInt32
-                    | ProgramType::Int64
-                    | ProgramType::UInt64
-                    | ProgramType::Int128
-                    | ProgramType::UInt128
-            ) || element_type.is_pointer(),
-            "C global arrays require supported scalar or pointer elements"
-        );
-        assert!(length > 0, "C global arrays must have positive length");
+        let program_type = element_type.array(length);
         let initial_values = initial_values.into();
-        assert_eq!(
-            initial_values.length(),
-            length,
-            "C global array initializer must cover its declared length"
-        );
-        assert!(
-            initial_values
-                .values()
-                .all(|value| value.program_type() == element_type),
-            "C global array initializers must match their declared element type"
-        );
+        check_array_initializer(program_type, &initial_values);
         Self {
             source_name: source_name.into(),
             kernel_name: BindingDeclaration::from(kernel_name.into()),
-            element_type,
-            length,
+            program_type,
             initial_values,
             constant: false,
             declared_class: None,
@@ -328,7 +298,7 @@ impl GlobalArray {
         // declaration lowered with and without the frontend's knowledge
         // stays one declaration.
         let derived =
-            crate::kernel::effective_type::CAccessClass::of_kernel_type(self.element_type);
+            crate::kernel::effective_type::CAccessClass::of_kernel_type(self.element_type());
         self.declared_class = class.filter(|class| derived.as_ref() != Some(class));
         self
     }
@@ -337,7 +307,7 @@ impl GlobalArray {
     /// kernel type gives.
     pub fn declared_class(&self) -> Option<crate::kernel::effective_type::CAccessClass> {
         self.declared_class.clone().or_else(|| {
-            crate::kernel::effective_type::CAccessClass::of_kernel_type(self.element_type)
+            crate::kernel::effective_type::CAccessClass::of_kernel_type(self.element_type())
         })
     }
 
@@ -349,12 +319,19 @@ impl GlobalArray {
         &self.kernel_name
     }
 
+    pub fn program_type(&self) -> ProgramType {
+        self.program_type
+    }
+
+    /// The element and count of the linearized initializer.
     pub fn element_type(&self) -> ProgramType {
-        self.element_type
+        self.program_type
+            .array_leaf_type()
+            .expect("array declaration")
     }
 
     pub fn length(&self) -> u32 {
-        self.length
+        self.initial_values.length()
     }
 
     pub fn initial_values(&self) -> &ArrayContents {
@@ -529,30 +506,7 @@ impl StaticLocal {
                     | ProgramType::UInt32
                     | ProgramType::Float32
                     | ProgramType::Float64
-                    | ProgramType::Int8Pointer
-                    | ProgramType::Int16Pointer
-                    | ProgramType::UInt16Pointer
-                    | ProgramType::Int32Pointer
-                    | ProgramType::UInt8Pointer
-                    | ProgramType::UInt32Pointer
-                    | ProgramType::Int128Pointer
-                    | ProgramType::Int64Pointer
-                    | ProgramType::UInt128Pointer
-                    | ProgramType::UInt64Pointer
-                    | ProgramType::Float32Pointer
-                    | ProgramType::Float64Pointer
-                    | ProgramType::Int8PointerPointer
-                    | ProgramType::Int16PointerPointer
-                    | ProgramType::UInt16PointerPointer
-                    | ProgramType::Int32PointerPointer
-                    | ProgramType::UInt8PointerPointer
-                    | ProgramType::UInt32PointerPointer
-                    | ProgramType::Int128PointerPointer
-                    | ProgramType::Int64PointerPointer
-                    | ProgramType::UInt128PointerPointer
-                    | ProgramType::UInt64PointerPointer
-                    | ProgramType::Float32PointerPointer
-                    | ProgramType::Float64PointerPointer
+                    | ProgramType::Pointer(_)
             ),
             "C static locals currently support scalar integer, floating-point, and pointer types"
         );
@@ -638,43 +592,13 @@ impl StaticArray {
         length: u32,
         initial_values: impl Into<ArrayContents>,
     ) -> Self {
-        assert!(
-            matches!(
-                element_type,
-                ProgramType::Int8
-                    | ProgramType::Int16
-                    | ProgramType::Int32
-                    | ProgramType::UInt8
-                    | ProgramType::UInt16
-                    | ProgramType::UInt32
-                    | ProgramType::Int64
-                    | ProgramType::UInt64
-                    | ProgramType::Int128
-                    | ProgramType::UInt128
-            ) || element_type.is_pointer(),
-            "C static local arrays require supported scalar or pointer elements"
-        );
-        assert!(
-            length > 0,
-            "C static local arrays must have positive length"
-        );
+        let program_type = element_type.array(length);
         let initial_values = initial_values.into();
-        assert_eq!(
-            initial_values.length(),
-            length,
-            "C static local array initializer must cover its declared length"
-        );
-        assert!(
-            initial_values
-                .values()
-                .all(|value| value.program_type() == element_type),
-            "C static local array initializers must match their declared element type"
-        );
+        check_array_initializer(program_type, &initial_values);
         Self {
             source_name: source_name.into(),
             kernel_name: BindingDeclaration::from(kernel_name.into()),
-            element_type,
-            length,
+            program_type,
             initial_values,
             constant: false,
         }
@@ -688,12 +612,19 @@ impl StaticArray {
         &self.kernel_name
     }
 
+    pub fn program_type(&self) -> ProgramType {
+        self.program_type
+    }
+
+    /// The element and count of the linearized initializer.
     pub fn element_type(&self) -> ProgramType {
-        self.element_type
+        self.program_type
+            .array_leaf_type()
+            .expect("array declaration")
     }
 
     pub fn length(&self) -> u32 {
-        self.length
+        self.initial_values.length()
     }
 
     pub fn initial_values(&self) -> &ArrayContents {
@@ -1333,7 +1264,7 @@ impl FunctionContractInterface {
     /// a call through a pointer may throw exactly when the contract it is
     /// called under, or its known target's own interface, says so.
     pub(crate) fn function_pointer_type(&self) -> ProgramType {
-        ProgramType::FunctionPointer(ProgramType::qualified_function_pointer_signature(
+        ProgramType::Function(ProgramType::qualified_function_pointer_signature(
             self.return_type(),
             self.return_pointee_is_constant(),
             &self
@@ -1342,6 +1273,7 @@ impl FunctionContractInterface {
                 .map(|parameter| (parameter.program_type(), parameter.pointee_is_constant()))
                 .collect::<Vec<_>>(),
         ))
+        .ptr()
     }
 
     /// Compare exactly the semantic interface, including normalized resource
@@ -2909,7 +2841,7 @@ impl MemoryRange {
     /// Physical identity for separation only. This does not carry permission
     /// to access the bytes and must not be used for ownership or containment.
     pub(crate) fn spatial_key(&self) -> Self {
-        let carrier = Pointer::new(self.base.clone(), ProgramType::VoidPointer);
+        let carrier = Pointer::new(self.base.clone(), ProgramType::Void.ptr());
         Self {
             carrier: carrier.array_object().clone(),
             provenance: self.base.object_identity(),
@@ -2940,6 +2872,9 @@ impl MemoryRange {
         end: crate::kernel::ExecutionValue,
         element_width: u32,
     ) -> Option<Self> {
+        if element_width == 0 {
+            return None;
+        }
         let (start, end, kind) = if start.program_type() == ProgramType::Int32
             && end.program_type() == ProgramType::Int32
             && start.written_machine().is_some()
@@ -3039,7 +2974,7 @@ impl MemoryRange {
         kind: RangeIndexKind,
     ) -> Self {
         assert!(element_width > 0, "memory element width must be positive");
-        let carrier = Pointer::new(base.clone(), ProgramType::VoidPointer);
+        let carrier = Pointer::new(base.clone(), ProgramType::Void.ptr());
         Self {
             carrier: carrier.array_object().clone(),
             provenance: base.object_identity(),
@@ -3159,7 +3094,7 @@ impl MemoryRange {
             self.base.clone(),
             self.provenance.clone(),
             self.carrier.clone(),
-            ProgramType::VoidPointer,
+            ProgramType::Void.ptr(),
         )
     }
 
@@ -3196,7 +3131,7 @@ impl MemoryRange {
     /// A parameter's pointee has an extent the pointer alone does not know, so
     /// only a byte view of it (C11 6.3.2.3p7) carries the allocation.
     pub(crate) fn base_pointer_carries_allocation(&self) -> bool {
-        Pointer::new(self.base.clone(), ProgramType::VoidPointer)
+        Pointer::new(self.base.clone(), ProgramType::Void.ptr())
             .array_object()
             .is_allocation()
     }
@@ -3258,6 +3193,58 @@ impl MemoryRange {
         (self.kind == RangeIndexKind::Int32)
             .then(|| self.end_bound.as_const())
             .flatten()
+    }
+
+    /// A field may start inside one element of a record range. An element
+    /// index alone would drop its displacement.
+    pub(in crate::kernel) fn constant_interior_access(
+        &self,
+        pointer: &Address,
+        bytes: u32,
+    ) -> Option<bool> {
+        if self.element_width() <= 1 || pointer == self.base() {
+            return None;
+        }
+        let offset = self.constant_byte_offset(pointer)?;
+        (offset % i128::from(self.element_width()) != 0)
+            .then(|| self.covers_bytes(offset, bytes))?
+    }
+
+    /// Check both endpoints of a constant access even when a read spans
+    /// multiple cells or starts partway through a field.
+    pub(crate) fn constant_byte_access(&self, pointer: &Address, bytes: u32) -> Option<bool> {
+        self.covers_bytes(self.constant_byte_offset(pointer)?, bytes)
+    }
+
+    fn constant_byte_offset(&self, pointer: &Address) -> Option<i128> {
+        if pointer == self.base() {
+            return Some(0);
+        }
+        let (at, origin) =
+            crate::kernel::reasoning::common_base_index_offsets(pointer, self.base())?;
+        let (OffsetView::Constant(at), OffsetView::Constant(origin)) = (at.view(), origin.view())
+        else {
+            return None;
+        };
+        Some(i128::from(at) - i128::from(origin))
+    }
+
+    fn covers_bytes(&self, offset: i128, bytes: u32) -> Option<bool> {
+        if bytes == 0 {
+            return None;
+        }
+        let (start, end) = self.constant_byte_bounds()?;
+        Some(start <= offset && offset + i128::from(bytes) <= end)
+    }
+
+    /// Byte offsets from the range base. Keep multiplication and rebasing
+    /// outside machine arithmetic so a wrapped endpoint cannot prove coverage.
+    pub(in crate::kernel) fn constant_byte_bounds(&self) -> Option<(i128, i128)> {
+        if self.has_holes() {
+            return None;
+        }
+        let (start, end) = super::resource_algebra::constant_relative_byte_endpoints(self);
+        Some((start?, end?))
     }
 
     /// A bound as the signed number it is, when it is a 32-bit constant.

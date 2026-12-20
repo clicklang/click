@@ -1,48 +1,19 @@
 use super::*;
 use crate::kernel::AlgebraicValueType;
 
-/// A struct element is nominal even though it has no scalar Click value type.
-/// Keep it in substitution until a surrounding pointer supplies its representation.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) enum TypeArgument {
-    Value(ClickType),
-    Struct(String),
-}
-
-impl TypeArgument {
-    pub(super) fn value(&self) -> Option<&ClickType> {
-        match self {
-            Self::Value(value) => Some(value),
-            Self::Struct(_) => None,
-        }
-    }
-    fn describe(&self) -> String {
-        match self {
-            Self::Value(value) => validation::describe_click_type(value),
-            Self::Struct(name) => format!("struct {name}"),
-        }
-    }
-}
-
-impl From<ClickType> for TypeArgument {
-    fn from(value: ClickType) -> Self {
-        Self::Value(value)
-    }
-}
-
-pub(super) type TypeSubstitution = BTreeMap<String, TypeArgument>;
+pub(super) type TypeSubstitution = BTreeMap<String, ClickType>;
 
 fn bind_type_argument(
     name: &str,
-    actual: TypeArgument,
+    actual: ClickType,
     substitution: &mut TypeSubstitution,
 ) -> Result<(), String> {
     if let Some(previous) = substitution.get(name) {
         if previous != &actual {
             return Err(format!(
                 "type parameter `{name}` is both {} and {}",
-                previous.describe(),
-                actual.describe()
+                validation::describe_click_type(previous),
+                validation::describe_click_type(&actual)
             ));
         }
     } else {
@@ -109,6 +80,55 @@ pub(super) fn infer_type_substitution(
     Ok(substitution)
 }
 
+/// Peel constructors in lockstep. Only the outermost argument may
+/// undergo array-to-pointer decay. An unsized slice target is matched
+/// explicitly, so a string is never inferred as a slice of bytes.
+fn infer_element(mut pattern: InterfaceType, mut actual: InterfaceType) -> Option<InterfaceType> {
+    let mut outer = true;
+    loop {
+        match pattern {
+            InterfaceType::Parameter(_) => return Some(actual),
+            InterfaceType::Pointer(child) => {
+                pattern = child.get();
+                actual = if outer && let Some(element) = actual.array_element_type() {
+                    element
+                } else {
+                    actual.pointee()?
+                };
+                if matches!(pattern, InterfaceType::Parameter(_))
+                    && matches!(
+                        actual,
+                        InterfaceType::Void
+                            | InterfaceType::Opaque
+                            | InterfaceType::Slice(_)
+                            | InterfaceType::Str
+                            | InterfaceType::Function(_)
+                    )
+                {
+                    return None;
+                }
+            }
+            InterfaceType::Array(child, n) => {
+                let (element, length) = actual.array_parts()?;
+                if n != length {
+                    return None;
+                }
+                pattern = child.get();
+                actual = element;
+            }
+            InterfaceType::Slice(child) => {
+                let InterfaceType::Slice(element) = actual else {
+                    return None;
+                };
+                pattern = child.get();
+                actual = element.get();
+            }
+            _ => return None,
+        }
+        outer = false;
+    }
+}
+
 pub(super) fn unify_click_type(
     pattern: &ClickType,
     actual: &ClickType,
@@ -152,72 +172,31 @@ pub(super) fn unify_click_type(
             unify_click_type(result, actual_result, allowed, substitution)
         }
         ClickType::Parameter(name) if allowed.contains(name.as_str()) => {
-            bind_type_argument(name, actual.clone().into(), substitution)
+            bind_type_argument(name, actual.clone(), substitution)
         }
         ClickType::Parameter(name) => Err(format!("unknown type parameter `{name}`")),
-        ClickType::CObjectPointer { .. } if pattern == actual => Ok(()),
-        ClickType::CObjectPointer { .. } => Err(format!(
-            "expected {}, got {}",
-            validation::describe_click_type(pattern),
-            validation::describe_click_type(actual)
-        )),
-        ClickType::Program(InterfaceType::ParameterPointer(name))
-            if allowed.contains(name.name()) =>
+        ClickType::Program(expected)
+            if expected
+                .element_parameter()
+                .is_some_and(|name| allowed.contains(name.name())) =>
         {
-            let pointee = actual
+            let name = expected.element_parameter().expect("matched parameter");
+            let element = actual
                 .interface_type()
-                .and_then(|ty| ty.pointee_type())
+                .and_then(|ty| infer_element(*expected, ty))
                 .ok_or_else(|| {
+                    let expected =
+                        if matches!(expected.pointee(), Some(InterfaceType::Parameter(_))) {
+                            "a typed pointer argument".into()
+                        } else {
+                            validation::describe_click_type(pattern)
+                        };
                     format!(
-                        "expected a typed pointer argument, got {}",
+                        "expected {expected}, got {}",
                         validation::describe_click_type(actual)
                     )
                 })?;
-            let element = match actual {
-                ClickType::CObjectPointer { struct_name, .. } if pointee.is_pointer() => {
-                    ClickType::CObjectPointer {
-                        interface_type: pointee,
-                        struct_name: struct_name.clone(),
-                    }
-                }
-                ClickType::CObjectPointer { struct_name, .. } => {
-                    return bind_type_argument(
-                        name.name(),
-                        TypeArgument::Struct(struct_name.clone()),
-                        substitution,
-                    );
-                }
-                _ => ClickType::Program(pointee),
-            };
-            unify_click_type(
-                &ClickType::Parameter(name.name().to_owned()),
-                &element,
-                allowed,
-                substitution,
-            )
-        }
-        // `Slice<T>` fixes `T` from the slice's element type. A string
-        // slice, `Str`, is no `Slice<T>`, as `&str` is no `&[T]` in Rust:
-        // `str::as_bytes` gives its bytes as one.
-        ClickType::Program(InterfaceType::Slice(crate::kernel::SliceElement::Parameter(name)))
-            if allowed.contains(name.name()) =>
-        {
-            let Some(InterfaceType::Slice(element)) = actual
-                .interface_type()
-                .filter(|actual| *actual != InterfaceType::Slice(crate::kernel::SliceElement::Str))
-            else {
-                return Err(format!(
-                    "expected {}, got {}",
-                    validation::describe_click_type(pattern),
-                    validation::describe_click_type(actual)
-                ));
-            };
-            unify_click_type(
-                &ClickType::Parameter(name.name().to_owned()),
-                &slice_element_click_type(element),
-                allowed,
-                substitution,
-            )
+            bind_type_argument(name.name(), slice_element_click_type(element), substitution)
         }
         ClickType::Program(expected) => match actual {
             ClickType::Program(actual)
@@ -295,75 +274,32 @@ pub(super) fn instantiate_click_type(
             .get(name)
             .ok_or_else(|| format!("unresolved type parameter `{name}`"))
             .and_then(|argument| {
-                argument.value().cloned().ok_or_else(|| {
-                    format!(
+                if matches!(
+                    argument,
+                    ClickType::Program(InterfaceType::Struct(_) | InterfaceType::Union(_))
+                ) {
+                    return Err(format!(
                         "struct type `{}` requires a pointer; struct values are not supported",
-                        argument.describe()
-                    )
-                })
+                        validation::describe_click_type(argument)
+                    ));
+                }
+                Ok(argument.clone())
             }),
-        ClickType::Program(InterfaceType::ParameterPointer(name))
-            if substitution.contains_key(name.name()) =>
-        {
-            let element = substitution
-                .get(name.name())
-                .ok_or_else(|| format!("unresolved pointer element type `{}`", name.name()))?;
-            let element = match element {
-                TypeArgument::Struct(struct_name) => {
-                    return Ok(ClickType::CObjectPointer {
-                        interface_type: InterfaceType::Int32Pointer,
-                        struct_name: struct_name.clone(),
-                    });
-                }
-                // The enclosing declaration's own type parameter: `T*`
-                // stays a pointer to it, as a generic declaration that
-                // calls another at its own `T` writes.
-                TypeArgument::Value(ClickType::Parameter(parameter)) => {
-                    return Ok(ClickType::Program(InterfaceType::ParameterPointer(
-                        crate::kernel::TypeParameterName::intern(parameter),
-                    )));
-                }
-                TypeArgument::Value(element) => element,
+        ClickType::Program(ty) => {
+            let Some(element) = ty
+                .element_parameter()
+                .and_then(|name| substitution.get(name.name()))
+            else {
+                return Ok(click_type.clone());
             };
-            let pointer = element
-                .interface_type()
-                .and_then(|ty| ty.pointer_type())
-                .ok_or_else(|| {
-                    format!(
-                        "pointer element type `{}` must have a C representation",
-                        validation::describe_click_type(element)
-                    )
-                })?;
-            Ok(match element {
-                ClickType::CObjectPointer { struct_name, .. } => ClickType::CObjectPointer {
-                    interface_type: pointer,
-                    struct_name: struct_name.clone(),
-                },
-                _ => ClickType::Program(pointer),
-            })
+            let element = program_element_type(element).ok_or_else(|| {
+                format!(
+                    "pointer element type `{}` must have a C representation",
+                    validation::describe_click_type(element)
+                )
+            })?;
+            Ok(ClickType::Program(ty.map_leaf(|_| element)))
         }
-        ClickType::Program(InterfaceType::Slice(crate::kernel::SliceElement::Parameter(name)))
-            if substitution.contains_key(name.name()) =>
-        {
-            let element = substitution
-                .get(name.name())
-                .ok_or_else(|| format!("unresolved slice element type `{}`", name.name()))?;
-            let TypeArgument::Value(element) = element else {
-                return Err(format!(
-                    "a slice's element type must be a scalar, not {}",
-                    element.describe()
-                ));
-            };
-            slice_of_element(element)
-                .map(ClickType::Program)
-                .ok_or_else(|| {
-                    format!(
-                        "a slice's element type must be a scalar, not `{}`",
-                        validation::describe_click_type(element)
-                    )
-                })
-        }
-        ClickType::Program(_) | ClickType::CObjectPointer { .. } => Ok(click_type.clone()),
         ClickType::Integer => Ok(ClickType::Integer),
         ClickType::Algebraic(application) => Ok(ClickType::Algebraic(instantiate_algebraic_type(
             application,
@@ -372,40 +308,26 @@ pub(super) fn instantiate_click_type(
     }
 }
 
-/// The Click type of the elements of a slice of `element`: its scalar, or
-/// the enclosing declaration's type parameter. Never a string slice's, which
-/// unification refuses first.
-pub(in crate::surface) fn slice_element_click_type(
-    element: crate::kernel::SliceElement,
-) -> ClickType {
+/// The type inferred for `T` in `Slice<T>`.
+pub(in crate::surface) fn slice_element_click_type(element: InterfaceType) -> ClickType {
     match element {
-        crate::kernel::SliceElement::Parameter(parameter) => {
-            ClickType::Parameter(parameter.name().to_owned())
-        }
-        element => ClickType::Program(
-            interface_type_from_program_type(element.thin_pointer_type())
-                .pointee_type()
-                .expect("a slice's thin part points at its element"),
-        ),
+        InterfaceType::Parameter(parameter) => ClickType::Parameter(parameter.name().to_owned()),
+        element => ClickType::Program(element),
     }
 }
 
-/// The slice type `Slice<T>` of elements of `element`, a scalar or a type
-/// parameter; `None` for anything else.
-pub(in crate::surface) fn slice_of_element(element: &ClickType) -> Option<InterfaceType> {
-    let thin = match element {
+pub(in crate::surface) fn program_element_type(element: &ClickType) -> Option<InterfaceType> {
+    Some(match element {
         ClickType::Parameter(parameter) => {
-            return Some(InterfaceType::Slice(
-                crate::kernel::SliceElement::Parameter(crate::kernel::TypeParameterName::intern(
-                    parameter,
-                )),
-            ));
+            InterfaceType::Parameter(crate::kernel::TypeParameterName::intern(parameter))
         }
-        ClickType::Program(element) => element.pointer_type()?,
+        ClickType::Program(element) => *element,
         _ => return None,
-    };
-    crate::kernel::SliceElement::of_thin_pointer_type(thin.to_kernel_type())
-        .map(InterfaceType::Slice)
+    })
+}
+
+pub(in crate::surface) fn slice_of_element(element: &ClickType) -> Option<InterfaceType> {
+    program_element_type(element)?.ptr().widened()
 }
 
 pub(super) fn instantiate_algebraic_type(
@@ -468,7 +390,7 @@ fn primitive_kernel_type_name(name: &str, arguments: &[AlgebraicValueType]) -> S
             AlgebraicValueType::Parameter(name) => format!("[rigid {name}]"),
             AlgebraicValueType::Integer => "Integer".to_string(),
             AlgebraicValueType::Program(interface_type) => validation::describe_click_type(
-                &ClickType::Program(interface_type_from_program_type(*interface_type)),
+                &ClickType::Program(InterfaceType::from(*interface_type)),
             ),
             AlgebraicValueType::ObjectPointer(interface_type, class) => {
                 format!("{interface_type:?} [{class:?}]")
@@ -550,13 +472,10 @@ pub(super) fn click_type_from_algebraic_value_type(value_type: &AlgebraicValueTy
             arguments: Vec::new(),
         }),
         AlgebraicValueType::Program(interface_type) => {
-            ClickType::Program(interface_type_from_program_type(*interface_type))
+            ClickType::Program(InterfaceType::from(*interface_type))
         }
-        AlgebraicValueType::ObjectPointer(interface_type, class) => {
-            ClickType::from_object_pointer_class(
-                interface_type_from_program_type(*interface_type),
-                class,
-            )
+        AlgebraicValueType::ObjectPointer(interface_type, _) => {
+            ClickType::Program(InterfaceType::from(*interface_type))
         }
         AlgebraicValueType::Integer => ClickType::Integer,
         AlgebraicValueType::Algebraic { name, arguments } => {
@@ -569,71 +488,6 @@ pub(super) fn click_type_from_algebraic_value_type(value_type: &AlgebraicValueTy
                     .collect(),
             })
         }
-    }
-}
-
-pub(crate) fn interface_type_from_program_type(interface_type: ProgramType) -> InterfaceType {
-    match interface_type {
-        ProgramType::Parameter(name) => InterfaceType::Parameter(name),
-        ProgramType::ParameterPointer(name) => InterfaceType::ParameterPointer(name),
-        ProgramType::Void => InterfaceType::Void,
-        ProgramType::Bool => InterfaceType::Bool,
-        ProgramType::VoidPointer => InterfaceType::VoidPointer,
-        ProgramType::VoidPointerPointer => InterfaceType::VoidPointerPointer,
-        ProgramType::Pointer => InterfaceType::Pointer,
-        ProgramType::Int8 => InterfaceType::Int8,
-        ProgramType::Int16 => InterfaceType::Int16,
-        ProgramType::Int32 => InterfaceType::Int32,
-        ProgramType::UInt8 => InterfaceType::UInt8,
-        ProgramType::UInt16 => InterfaceType::UInt16,
-        ProgramType::UInt32 => InterfaceType::UInt32,
-        ProgramType::Int64 => InterfaceType::Int64(LongRank::Long),
-        ProgramType::UInt64 => InterfaceType::UInt64(LongRank::Long),
-        ProgramType::Int128 => InterfaceType::Int128,
-        ProgramType::UInt128 => InterfaceType::UInt128,
-        ProgramType::Float32 => InterfaceType::Float32,
-        ProgramType::Float64 => InterfaceType::Float64,
-        ProgramType::Int8Pointer => InterfaceType::Int8Pointer,
-        ProgramType::Int16Pointer => InterfaceType::Int16Pointer,
-        ProgramType::UInt16Pointer => InterfaceType::UInt16Pointer,
-        ProgramType::Int32Pointer => InterfaceType::Int32Pointer,
-        ProgramType::UInt8Pointer => InterfaceType::UInt8Pointer,
-        ProgramType::UInt32Pointer => InterfaceType::UInt32Pointer,
-        ProgramType::Int64Pointer => InterfaceType::Int64Pointer(LongRank::Long),
-        ProgramType::Int128Pointer => InterfaceType::Int128Pointer,
-        ProgramType::UInt64Pointer => InterfaceType::UInt64Pointer(LongRank::Long),
-        ProgramType::UInt128Pointer => InterfaceType::UInt128Pointer,
-        ProgramType::Float32Pointer => InterfaceType::Float32Pointer,
-        ProgramType::Float64Pointer => InterfaceType::Float64Pointer,
-        ProgramType::Int8PointerPointer => InterfaceType::Int8PointerPointer,
-        ProgramType::Int16PointerPointer => InterfaceType::Int16PointerPointer,
-        ProgramType::UInt16PointerPointer => InterfaceType::UInt16PointerPointer,
-        ProgramType::Int32PointerPointer => InterfaceType::Int32PointerPointer,
-        ProgramType::UInt8PointerPointer => InterfaceType::UInt8PointerPointer,
-        ProgramType::UInt32PointerPointer => InterfaceType::UInt32PointerPointer,
-        ProgramType::Int64PointerPointer => InterfaceType::Int64PointerPointer(LongRank::Long),
-        ProgramType::Int128PointerPointer => InterfaceType::Int128PointerPointer,
-        ProgramType::UInt64PointerPointer => InterfaceType::UInt64PointerPointer(LongRank::Long),
-        ProgramType::UInt128PointerPointer => InterfaceType::UInt128PointerPointer,
-        ProgramType::Float32PointerPointer => InterfaceType::Float32PointerPointer,
-        ProgramType::Float64PointerPointer => InterfaceType::Float64PointerPointer,
-        ProgramType::FunctionPointer(signature) => InterfaceType::FunctionPointer(signature),
-        ProgramType::Int8Array(length) => InterfaceType::Int8Array(length),
-        ProgramType::Int16Array(length) => InterfaceType::Int16Array(length),
-        ProgramType::UInt16Array(length) => InterfaceType::UInt16Array(length),
-        ProgramType::Int32Array(length) => InterfaceType::Int32Array(length),
-        ProgramType::UInt8Array(length) => InterfaceType::UInt8Array(length),
-        ProgramType::UInt32Array(length) => InterfaceType::UInt32Array(length),
-        ProgramType::Int64Array(length) => InterfaceType::Int64Array(LongRank::Long, length),
-        ProgramType::Int128Array(length) => InterfaceType::Int128Array(length),
-        ProgramType::UInt64Array(length) => InterfaceType::UInt64Array(LongRank::Long, length),
-        ProgramType::UInt128Array(length) => InterfaceType::UInt128Array(length),
-        ProgramType::Float32Array(length) => InterfaceType::Float32Array(length),
-        ProgramType::Float64Array(length) => InterfaceType::Float64Array(length),
-        ProgramType::PointerArray(element, length) => {
-            InterfaceType::PointerArray(element, LongRank::Long, length)
-        }
-        ProgramType::SlicePointer(element) => InterfaceType::Slice(element),
     }
 }
 
@@ -668,10 +522,7 @@ pub(super) fn instance_name(
         .map(|parameter| {
             substitution
                 .get(parameter)
-                .map(|argument| match argument {
-                    TypeArgument::Value(value) => type_identity(value),
-                    TypeArgument::Struct(_) => argument.describe(),
-                })
+                .map(type_identity)
                 .ok_or_else(|| format!("unresolved type parameter `{parameter}`"))
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -724,19 +575,10 @@ pub(super) fn instantiate_function_for_surface_call_with_variables(
         .iter()
         .zip(arguments)
         .map(|(parameter, argument)| match parameter.click_type() {
-            ClickType::Resource
-            | ClickType::Program(
-                InterfaceType::ParameterPointer(_)
-                | InterfaceType::Slice(crate::kernel::SliceElement::Parameter(_)),
-            ) => syntactic_expression_type(argument, variables),
-            ClickType::Program(_) | ClickType::CObjectPointer { .. } => {
+            ClickType::Program(ty) if ty.element_parameter().is_none() => {
                 Some(parameter.click_type().clone())
             }
-            ClickType::Algebraic(_)
-            | ClickType::Parameter(_)
-            | ClickType::Proposition
-            | ClickType::Function { .. }
-            | ClickType::Integer => syntactic_expression_type(argument, variables),
+            _ => syntactic_expression_type(argument, variables),
         })
         .collect::<Vec<_>>();
     let substitution = infer_type_substitution(
@@ -756,52 +598,25 @@ pub(super) fn instantiate_function_for_surface_call_with_variables(
 /// spelling is not evidence that the original object has that class; the
 /// existing kernel argument/constructor check still consumes the value.
 pub(super) fn explicit_cast_click_type(expression: &SyntaxTerm) -> Option<ClickType> {
-    let (target_type, pointee_struct) = match expression {
-        SyntaxTerm::ProgramExpression(ProgramExpression::Cast {
-            target_type,
-            pointee_struct,
-            ..
-        })
+    let target_type = match expression {
+        SyntaxTerm::ProgramExpression(ProgramExpression::Cast { target_type, .. })
         | SyntaxTerm::CUnary {
-            op:
-                CUnaryOp::Cast(CastShape {
-                    target_type,
-                    pointee_struct,
-                    ..
-                }),
+            op: CUnaryOp::Cast(CastShape { target_type, .. }),
             ..
-        } => (target_type, pointee_struct),
+        } => target_type,
         _ => return None,
     };
-    let interface_type = interface_type_from_program_type(*target_type);
-    Some(match pointee_struct {
-        Some(struct_name) if interface_type.is_pointer() => ClickType::CObjectPointer {
-            interface_type,
-            struct_name: struct_name.clone(),
-        },
-        _ => ClickType::Program(interface_type),
-    })
+    Some(ClickType::Program(InterfaceType::from(*target_type)))
 }
 
 pub(super) fn click_type_from_retained_value(value: &crate::kernel::ExecutionValue) -> ClickType {
-    fixed_program_click_type(value.program_type(), value.pointer_object_class())
+    ClickType::Program(InterfaceType::from(value.program_type()))
 }
 
 pub(super) fn click_type_from_stored_value(
     value: &crate::kernel::RetainedProgramValue,
 ) -> ClickType {
-    fixed_program_click_type(value.program_type(), value.pointer_object_class())
-}
-
-fn fixed_program_click_type(
-    ty: ProgramType,
-    object_class: Option<crate::kernel::effective_type::CAccessClass>,
-) -> ClickType {
-    let interface_type = interface_type_from_program_type(ty);
-    if let Some(class) = object_class {
-        return ClickType::from_object_pointer_class(interface_type, &class);
-    }
-    ClickType::Program(interface_type)
+    ClickType::Program(InterfaceType::from(value.program_type()))
 }
 
 pub(super) fn default_numeral_click_type(expression: &SyntaxTerm) -> Option<ClickType> {
@@ -917,19 +732,10 @@ pub(super) fn instantiate_predicate_for_surface_call(
         .iter()
         .zip(arguments)
         .map(|(parameter, argument)| match parameter.click_type() {
-            ClickType::Resource
-            | ClickType::Program(
-                InterfaceType::ParameterPointer(_)
-                | InterfaceType::Slice(crate::kernel::SliceElement::Parameter(_)),
-            ) => syntactic_expression_type(argument, variables),
-            ClickType::Program(_) | ClickType::CObjectPointer { .. } => {
+            ClickType::Program(ty) if ty.element_parameter().is_none() => {
                 Some(parameter.click_type().clone())
             }
-            ClickType::Algebraic(_)
-            | ClickType::Parameter(_)
-            | ClickType::Proposition
-            | ClickType::Function { .. }
-            | ClickType::Integer => syntactic_expression_type(argument, variables),
+            _ => syntactic_expression_type(argument, variables),
         })
         .collect::<Vec<_>>();
     let substitution = infer_type_substitution(
@@ -1373,15 +1179,9 @@ fn instantiate_parameter(
     substitution: &TypeSubstitution,
 ) -> Result<FunctionParameter, String> {
     let click_type = instantiate_click_type(parameter.click_type(), substitution)?;
-    let struct_name = match &click_type {
-        ClickType::CObjectPointer { struct_name, .. } => Some(struct_name.clone()),
-        _ => parameter.struct_name.clone(),
-    };
     Ok(FunctionParameter {
         click_type,
         name: parameter.name.clone(),
-        struct_name,
-        function_pointer_signature: parameter.function_pointer_signature.clone(),
         constant: parameter.constant,
         pointee_constant: parameter.pointee_constant,
         reference: false,
@@ -1674,8 +1474,7 @@ mod theorem_statement_tests {
     fn application_instantiates_clauses_but_omits_proof_and_proof_locations() {
         let file = crate::surface::parse("theorem identity<T>(x: T) { requires x == x; ensures x == x by { have x == x by close(); close(); } }").unwrap();
         let definition = &file.theorem_definitions()[0];
-        let substitution =
-            BTreeMap::from([("T".into(), ClickType::Program(InterfaceType::Int32).into())]);
+        let substitution = BTreeMap::from([("T".into(), ClickType::Program(InterfaceType::Int32))]);
         let declaration = instantiate_theorem(definition, &substitution).unwrap();
         let statement = instantiate_theorem_statement(definition, &substitution).unwrap();
         assert_eq!(declaration.parameters(), statement.parameters());

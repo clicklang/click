@@ -175,7 +175,6 @@ pub(crate) use memory_reasoning::entry_loadability_read_range;
 pub(in crate::kernel) use memory_reasoning::parameter_alias_bucket;
 pub(in crate::kernel) use memory_reasoning::parameter_partition_root;
 pub(in crate::kernel) use memory_reasoning::parameter_partition_variable;
-pub(in crate::kernel) use memory_reasoning::read_candidate_byte_width;
 pub(in crate::kernel) use memory_reasoning::signed_byte_sum_is_nonwrapping_views;
 pub(in crate::kernel) use memory_reasoning::{
     AccessExtent, access_extent_of_type, access_extent_of_value,
@@ -5222,7 +5221,7 @@ impl PureFactContext {
             return self;
         };
         let (memory, _, kind) = load.written_read_parts();
-        if Some(kind) != LoadKind::of_type(ProgramType::Int32Pointer)
+        if Some(kind) != LoadKind::of_type(ProgramType::Opaque.ptr())
             || crate::kernel::registered_load_bytes_for_variable(variable)
                 != Some(C_POINTER_BYTE_WIDTH)
             || !generated_load_binding_matches_proposition(binding, fact.proposition())
@@ -10696,15 +10695,12 @@ fn signed_int_max_term() -> OldMachineTerm {
     OldMachineTerm::constant(i32::MAX as u32)
 }
 
-fn range_intervals_cover_target(target: &MemoryRange, mut intervals: Vec<(i64, i64)>) -> bool {
-    let Some(target_start) = target.signed_constant_start() else {
-        return false;
-    };
-    let Some(target_end) = target.signed_constant_end() else {
+fn range_intervals_cover_target(target: &MemoryRange, mut intervals: Vec<(i128, i128)>) -> bool {
+    let Some((target_start, target_end)) = target.constant_byte_bounds() else {
         return false;
     };
     if target_end <= target_start {
-        return true;
+        return target_end == target_start;
     }
 
     intervals.sort_unstable();
@@ -10824,19 +10820,13 @@ fn memory_range_contained_by_exact_arithmetic(
         if !delta.is_constant() {
             return false;
         }
-        let byte_endpoint = |endpoint: &OldMachineTerm, width: u32, offset: i64| {
-            signed_bitvector_constant(endpoint)?
-                .checked_mul(i64::from(width))?
-                .checked_add(offset)
-        };
-        let (Some(start), Some(end), Some(parent_start), Some(parent_end)) = (
-            byte_endpoint(range.start(), range.element_width(), delta.constant),
-            byte_endpoint(range.end(), range.element_width(), delta.constant),
-            byte_endpoint(parent.start(), parent.element_width(), 0),
-            byte_endpoint(parent.end(), parent.element_width(), 0),
-        ) else {
+        let (Some((start, end)), Some((parent_start, parent_end))) =
+            (range.constant_byte_bounds(), parent.constant_byte_bounds())
+        else {
             return false;
         };
+        let offset = i128::from(delta.constant);
+        let (start, end) = (offset + start, offset + end);
         return parent_start <= start && start <= end && end <= parent_end;
     }
     let Some(base_delta) = range.base().exact_element_delta_from_base(
@@ -10948,7 +10938,9 @@ pub(super) fn memory_range_contained_for_memory_resolution(
     }
 
     if affine_bitvector_difference_constant(range.end(), range.start()) == Some(1) {
-        let pointer = range.base().offset_by_int32_elements(range.start().clone());
+        let pointer = range
+            .base()
+            .offset_by_elements(range.start().clone(), range.element_width());
         if pointer_in_memory_range_for_memory_resolution(&pointer, parent, assumptions) {
             return true;
         }
@@ -15220,8 +15212,8 @@ mod annotated_numeric_pointer_condition_tests {
             let context = PureFactContext::new().assume_condition_field(source.clone(), value);
             assert_eq!(context.stored_difference_decision(&target), Some(value));
             assert!(!context.pointer_provenance_match(
-                &Pointer::new(p.clone(), ProgramType::Int32Pointer),
-                &Pointer::new(q.clone(), ProgramType::Int32Pointer)
+                &Pointer::new(p.clone(), ProgramType::Int32.ptr()),
+                &Pointer::new(q.clone(), ProgramType::Int32.ptr())
             ));
             assert_eq!(
                 PureFactContext::new().stored_difference_decision(&target),

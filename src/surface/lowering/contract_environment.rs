@@ -238,11 +238,12 @@ fn fixed_value_type_matches(ty: ProgramType, pointer: bool, interface_type: Inte
         // A slice is a wide pointer of exactly its slice type.
         return if matches!(
             interface_type,
-            InterfaceType::ParameterPointer(_) | InterfaceType::Slice(_)
+            InterfaceType::Pointer(interned!(InterfaceType::Parameter(_)))
+                | InterfaceType::Pointer(interned!(InterfaceType::Slice(_) | InterfaceType::Str))
         ) {
             ty == target
         } else {
-            interface_type.is_pointer() && ty.pointer_types_compatible(target)
+            interface_type.is_thin_pointer() && ty.pointer_types_compatible(target)
         };
     }
     ty == target
@@ -266,7 +267,7 @@ pub(in crate::surface) fn resource_value_matches_allocation_pointer(
 ) -> bool {
     value.pointer().is_some_and(|pointer| {
         let ty = pointer.program_type();
-        ty == ProgramType::VoidPointer || ty.pointee_type().is_some()
+        ty == ProgramType::Void.ptr() || ty.pointee_type().is_some()
     })
 }
 
@@ -379,12 +380,11 @@ mod tests {
         let state = globals(0);
         let value = ProgramValue::typed_pointer(
             Address::new("parameter-bytes".into(), AddressOffset::constant(0)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let parameters = [crate::languages::interface::ImportedParameter::new(
-            InterfaceType::Int32Pointer,
+            InterfaceType::Int32.ptr(),
             "bytes".into(),
-            None,
         )];
         let arguments = [ProgramExpression::value(value.clone())];
         let binding = ParameterBinding::new(&parameters, &arguments);
@@ -393,7 +393,7 @@ mod tests {
         let names = BTreeSet::from(["bytes".to_string()]);
         let reassigned = ProgramValue::typed_pointer(
             Address::new("reassigned-bytes".into(), AddressOffset::constant(0)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         for (state, expected) in [
             (state.clone(), value),
@@ -411,7 +411,7 @@ mod tests {
         // Without a shadowing parameter, the same name still denotes the global.
         let expected = ProgramValue::typed_pointer(
             SymbolicMemory::global_pointer("bytes"),
-            ProgramType::UInt8Pointer,
+            ProgramType::UInt8.ptr(),
         );
         let (values, arrays) =
             contract_environment_at_state(&ProgramValueBindings::new(), &BTreeMap::new(), &state);

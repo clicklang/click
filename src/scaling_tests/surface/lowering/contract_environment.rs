@@ -7,12 +7,11 @@ fn named_parameter_shadowing_ignores_unrelated_globals() {
         let state = globals(size);
         let value = ProgramValue::typed_pointer(
             Address::new("parameter-bytes".into(), AddressOffset::constant(0)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let parameters = [crate::languages::interface::ImportedParameter::new(
-            InterfaceType::Int32Pointer,
+            InterfaceType::Int32.ptr(),
             "bytes".into(),
-            None,
         )];
         let arguments = [ProgramExpression::value(value.clone())];
         let binding = ParameterBinding::new(&parameters, &arguments);

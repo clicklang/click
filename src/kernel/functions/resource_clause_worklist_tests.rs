@@ -244,7 +244,7 @@ fn retrying_a_composite_clause_keeps_the_point_of_its_nested_bound_read() {
     let _session = crate::kernel::VerificationSession::enter();
     let slot = SymbolicMemory::global_pointer("retry_bound");
     let target = Address::symbolic(Variable(8_991_709));
-    let ty = ProgramType::Int32Pointer;
+    let ty = ProgramType::Int32.ptr();
     let definitions = [
         CompositeResourceDefinition::new(
             "retry_packet",

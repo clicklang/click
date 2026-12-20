@@ -62,7 +62,6 @@ pub(super) fn describe_derivation_failure(
     available: &(impl PropositionSource + ?Sized),
     state: &ExecutionState,
     environment: &ExecutionEnvironment,
-    predicate_environment: Option<&PredicateEnvironment>,
 ) -> String {
     let (parameters, arguments) = crate::surface::diagnostics::local_naming_tables(state);
     if let Proposition::ConditionIs(condition, value) = proposition {
@@ -95,7 +94,6 @@ pub(super) fn describe_derivation_failure(
             proposition,
             ParameterBinding::new(&parameters, &arguments),
             environment,
-            predicate_environment,
         )
     } else {
         // Every other shape goes through the same bounded sentence the rest
@@ -123,16 +121,9 @@ pub(super) fn describe_statement_prerequisite_failure(
     state: &ExecutionState,
     statement: &ProgramStatement,
     environment: &ExecutionEnvironment,
-    predicate_environment: Option<&PredicateEnvironment>,
 ) -> String {
     if matches!(proposition, Proposition::ResourceSeparate { .. }) {
-        let refusal = describe_derivation_failure(
-            proposition,
-            available,
-            state,
-            environment,
-            predicate_environment,
-        );
+        let refusal = describe_derivation_failure(proposition, available, state, environment);
         return format!(
             "{refusal}{}",
             crate::surface::diagnostics::describe_execution_statement_site()
@@ -154,15 +145,7 @@ pub(super) fn describe_statement_prerequisite_failure(
         .collect::<Vec<_>>();
     let refusal = describe_access_bound_prerequisite(proposition, &consulted, state, statement)
         .or_else(|| describe_assertion_prerequisite(proposition, &consulted, state, statement))
-        .unwrap_or_else(|| {
-            describe_derivation_failure(
-                proposition,
-                available,
-                state,
-                environment,
-                predicate_environment,
-            )
-        });
+        .unwrap_or_else(|| describe_derivation_failure(proposition, available, state, environment));
     format!(
         "{refusal}{}",
         crate::surface::diagnostics::describe_execution_statement_site()

@@ -39,7 +39,7 @@ fn participants() -> (BorrowLedger, BorrowParticipantId, BorrowParticipantId) {
 fn opaque_memory_borrow_fixture() -> (ResourceFact, CheckedResourceFact) {
     let pointer = crate::kernel::Pointer::new(
         Address::symbolic(Variable(9_819_001)),
-        crate::kernel::ProgramType::Int32Pointer,
+        crate::kernel::ProgramType::Int32.ptr(),
     );
     let owner =
         crate::kernel::MemoryRange::from_pointer_value(&pointer, 0u32.into(), 4u32.into(), 4);

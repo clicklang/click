@@ -91,7 +91,10 @@ fn rename_unreduced(
     };
     match sort {
         Sort::ProgramPointer(program_type) | Sort::ProgramObjectPointer(program_type, _) => {
-            let pointer = if matches!(program_type, ProgramType::FunctionPointer(_)) {
+            let pointer = if matches!(
+                program_type,
+                ProgramType::Pointer(interned!(ProgramType::Function(_)))
+            ) {
                 Address::symbolic_function(to)
             } else {
                 Address::symbolic(to)

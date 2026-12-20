@@ -8,19 +8,9 @@ fn row_pointer_access_uses_one_binding_and_a_fixed_width_calculation() {
             let row: BindingName = "row".into();
             for index in 0..unrelated {
                 let name: BindingName = format!("other_row_{index}").into();
-                parser.local_row_pointers.insert(
-                    name,
-                    LocalRowPointer {
-                        element_type: InterfaceType::Int32,
-                        columns: 2,
-                    },
-                );
+                parser.variable_types.insert(name, InterfaceType::Int32.array(2).ptr());
             }
-            parser.variable_types.insert(row.clone(), InterfaceType::Int32Pointer);
-            parser.local_row_pointers.insert(
-                row.clone(),
-                LocalRowPointer { element_type: InterfaceType::Int32, columns },
-            );
+            parser.variable_types.insert(row.clone(), InterfaceType::Int32.array(columns).ptr());
             let (expression, work) = crate::instrumentation::measure_deterministic_work(|| {
                 parser.parse_postfix_tail(CExpression::Variable(row), true)
             });

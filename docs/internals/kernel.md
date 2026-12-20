@@ -1355,12 +1355,55 @@ rounding, exceptional values, and conversion rules. Symbolic float-to-integer
 conversions retain the ordered bounds on the truncation range at function,
 assignment, and return boundaries. These comparisons exclude NaN and infinities.
 
+## Declared types and storage
+
+`ProgramType` and the frontends' `InterfaceType` share the constructors
+in `src/types.rs`. Both enums are `Copy`. A
+`Pointer`, `Array` or `Slice` holds an interned child. The array also holds its
+bound. Construct a type with `ty.ptr()`, `ty.array(n)` or `ty.slice()`.
+Use `pointee()` for the exact target, including void, functions and unsized
+types. For an ordinary object access, `pointee_type()` excludes those targets
+and opaque pointers. Both operations return `None` for an array. Use
+`array_parts()` for its element and bound, or `subscript_type()` to follow
+one index on an array or a data pointer.
+For example, `node.ptr().array(4)` is an array of four pointers and
+`node.array(4).ptr()` points to an entire array. C expression decay is
+a separate step. A declaration such as `int a[2][3]` has type
+`Int32.array(3).array(2)`. Its first element is a three-integer row.
+A pointer to that row advances twelve bytes. Use `array_parts()` to take
+one dimension, `array_shape()` to recover a source index path, and
+`flat_array_parts()` only for linear storage or a subscript already
+converted to a row-major offset. The subscript retains the declared
+array type. `index_strides()` computes its strides from the inside out,
+and `array_data` projects the address to a pointer to the cell at the
+flattening boundary. For `int a[2][3]`, the expressions `&a`, `a` and
+`&a[0][0]` step by 24, 12 and 4 bytes respectively. An external array
+declaration can lack the outer bound while still supplying the row type.
+
+Each distinct node lives for the process lifetime. Equality compares canonical
+handles and hashing uses a cached structural fingerprint. Interning compares
+the complete node on a collision. Interface nodes retain their kernel
+projection, so erasing C integer rank and plain char under a constructor
+takes one child lookup. Callback signatures carry their result, arguments,
+qualifications and exceptional outcome in the function type. The pointer
+to that function uses the same pointer constructor as a data pointer.
+
+`Struct(tag)` and `Union(tag)` name distinct declarations even with identical
+fields. A recursive field ends at its tag. Layouts stay with declarations
+in their program, so a pointer to an incomplete record has a known width
+before any fields have been laid out. To access a record or step by one,
+obtain the size and alignment from the declared layout. An unavailable
+pointee width authorizes no arithmetic. A whole record resource covers one
+element at the layout's stride. Member accesses use their full byte extent,
+including all eight bytes of an LP64 pointer.
+
 Named unions are represented on the C side as address-backed layouts. Every
 modeled member has offset zero, and a member read lowers to a kernel typed load
-using that member's scalar or pointer type. The kernel still has no runtime
-union value or active-member tag; Click therefore rejects union writes and
-whole-union operations, while the tag/member relationship remains an explicit
-source-level precondition or branch.
+using that member's scalar or pointer type. A resource can own the
+whole union at its layout's stride. That ownership carries no active-member
+tag. Click rejects writes to union members and whole-union value operations.
+The source establishes the tag/member relationship through a precondition
+or branch.
 
 This is not a target-independent C model. Packed structs,
 non-LP64 targets, and field types outside documented supported C are not
@@ -1374,10 +1417,11 @@ produces `RuntimeError::IndeterminatePointeeType`. Importers should normally
 emit typed loads/stores and preserve enough pointer-type information to avoid
 that model error.
 
-A wide pointer (`design/rust-slice-values.md`) has type
-`ProgramType::SlicePointer(element)` and carries its element count; no thin
-pointer has that type, and retyping never adds or drops a count
-(`with_element_count` builds one, `as_ptr` takes its thin part). Arithmetic,
+A Rust wide pointer (`design/rust-slice-values.md`) has type
+`Pointer(Slice(T))` or `Pointer(Str)` and carries its element count. The slice
+itself is unsized. A pointer to the wide value is thin and steps by the
+16-byte size of that value. Retyping preserves the count.
+`with_element_count` builds a wide value and `as_ptr` takes its thin part. Arithmetic,
 ordering, equality, bitwise operations, member offsets and selections,
 dereferences, coercions, truth tests and casts that would add or drop a count
 refuse a wide operand with `RuntimeError::ThinPointerRequired`, naming the
@@ -1410,8 +1454,8 @@ or produced variable, orders after every variable that is not a count, and
 hashes as `v` plus one word. It raises as `s.len()` of the value that
 names `v` (`surface_synthesis/slices.rs`).
 
-A binder of slice sort (`Sort::ProgramPointer(SlicePointer(_))`: a
-quantifier's, a choice witness's, a `match` payload's) is such a variable, and
+A slice binder uses `Sort::ProgramPointer` with that wide pointer type.
+A quantifier, a choice witness or a `match` payload binds such a variable, and
 every pass over it carries the count with it (step 2b-iii-b-i).
 `quantifiers::rename_slice_count` renames `v.element_count()` beside each
 rename of `v` (`rename_quantified_variable`, so closing, opening and

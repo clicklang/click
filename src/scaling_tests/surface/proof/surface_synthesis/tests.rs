@@ -221,7 +221,7 @@ fn pointer_spelling_probes_its_derivation_without_trying_other_locals() {
                 for index in 0..size {
                     state = state.with_local(
                         format!("a_{index:04}"),
-                        ProgramValue::typed_pointer(cyclic.clone(), ProgramType::Int32Pointer),
+                        ProgramValue::typed_pointer(cyclic.clone(), ProgramType::Int32.ptr()),
                     );
                 }
                 let synthesize = |state: &ExecutionState| {
@@ -238,7 +238,7 @@ fn pointer_spelling_probes_its_derivation_without_trying_other_locals() {
                 assert!(work <= 64, "{size}: {work}");
                 state = state.with_local(
                     "z_pointer",
-                    ProgramValue::typed_pointer(pointer.clone(), ProgramType::Int32Pointer),
+                    ProgramValue::typed_pointer(pointer.clone(), ProgramType::Int32.ptr()),
                 );
                 let (found, work) =
                     crate::instrumentation::measure_deterministic_work(|| synthesize(&state));
@@ -267,11 +267,11 @@ fn pointer_spelling_names_the_local_it_was_derived_from() {
             .with_local("i", crate::kernel::int32(index))
             .with_local(
                 "a",
-                ProgramValue::typed_pointer(block.clone(), ProgramType::Int32Pointer),
+                ProgramValue::typed_pointer(block.clone(), ProgramType::Int32.ptr()),
             )
             .with_local(
                 "z",
-                ProgramValue::typed_pointer(derived.clone(), ProgramType::Int32Pointer),
+                ProgramValue::typed_pointer(derived.clone(), ProgramType::Int32.ptr()),
             );
         // Other locals into the block, all before `z` in name order.
         for other in 0..size {
@@ -279,7 +279,7 @@ fn pointer_spelling_names_the_local_it_was_derived_from() {
                 format!("a_{other:04}"),
                 ProgramValue::typed_pointer(
                     block.offset_by_bytes(4 * (other as u32 + 1)),
-                    ProgramType::Int32Pointer,
+                    ProgramType::Int32.ptr(),
                 ),
             );
         }
@@ -314,11 +314,16 @@ fn pointer_local_synthesis_skips_unrelated_address_bases() {
         for i in 0..size {
             state = state.with_local(
                 format!("a_{i:04}"),
-                ProgramValue::pointer(Address::symbolic(Variable(982_000 + i as u64))),
+                crate::kernel::test_terms::int32_pointer(Address::symbolic(Variable(
+                    982_000 + i as u64,
+                ))),
             );
         }
         let base = Address::symbolic(Variable(984_000));
-        state = state.with_local("z_base", ProgramValue::pointer(base.clone()));
+        state = state.with_local(
+            "z_base",
+            crate::kernel::test_terms::int32_pointer(base.clone()),
+        );
         let selected = base.offset_by_bytes(8);
         let (expression, work) = crate::instrumentation::measure_deterministic_work(|| {
             synthesize_surface_pointer(
@@ -470,7 +475,7 @@ fn allocation_result_names_use_one_index_as_recorded_history_grows() {
                             0,
                             Some("p".into()),
                         )),
-                        ProgramValue::typed_pointer(last.clone(), ProgramType::Int32Pointer),
+                        ProgramValue::typed_pointer(last.clone(), ProgramType::Int32.ptr()),
                     ),
                 )
             });
@@ -985,12 +990,11 @@ fn pointer_comparison_spelling_does_not_export_bounds_payloads() {
                 OldMachineTerm::constant(1),
             );
         }
-        let value = Pointer::new(pointer.clone(), ProgramType::Int32Pointer)
+        let value = Pointer::new(pointer.clone(), ProgramType::Int32.ptr())
             .with_bounds(Some(SubobjectBounds::new(pointer, width)));
         let parameters = [crate::languages::interface::ImportedParameter::new(
-            InterfaceType::Int32Pointer,
+            InterfaceType::Int32.ptr(),
             "p".into(),
-            None,
         )];
         let arguments = [ProgramExpression::value(ProgramValue::Pointer(
             value.clone(),
@@ -1446,14 +1450,13 @@ fn a_loop_head_value_is_spelled_at_its_introduction_not_by_a_holding_field() {
                     AddressBase::Concrete(name.clone()),
                     AddressOffset::constant(0),
                 );
-                let pointer = ProgramValue::typed_pointer(block, ProgramType::UInt8Pointer);
+                let pointer = ProgramValue::typed_pointer(block, ProgramType::UInt8.ptr());
                 parameters.push(
                     crate::languages::interface::ImportedParameter::new(
-                        InterfaceType::UInt8Pointer,
+                        InterfaceType::struct_type("span").ptr(),
                         name.clone(),
-                        None,
                     )
-                    .with_pointee_struct_layout("span".into(), layout.clone()),
+                    .with_pointee_struct_layout(layout.clone()),
                 );
                 arguments.push(ProgramExpression::value(pointer.clone()));
                 current = current.with_local(name.as_str(), pointer);

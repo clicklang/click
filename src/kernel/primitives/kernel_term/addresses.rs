@@ -771,8 +771,8 @@ mod tests {
             assert_eq!(binding.program_type(), Some(ProgramType::Int64));
             assert_eq!(binding.to_string(), "y");
         }
-        let first = crate::kernel::Pointer::new(retained, ProgramType::UInt8Pointer);
-        let second = crate::kernel::Pointer::new(produced, ProgramType::UInt8Pointer);
+        let first = crate::kernel::Pointer::new(retained, ProgramType::UInt8.ptr());
+        let second = crate::kernel::Pointer::new(produced, ProgramType::UInt8.ptr());
         let forward = StoredConditionTerm::logical_pointer_equal(&first, &second);
         let reverse = StoredConditionTerm::logical_pointer_equal(&second, &first);
         let x = ("x", ProgramType::Int32);

@@ -12,11 +12,7 @@ fn pointer_type(element: &Type) -> Result<ProgramType, String> {
     if !element.is_integer() {
         return Err("shared array iterator requires an integer element".into());
     }
-    Ok(scalar_type(&Type::Reference {
-        mutable: false,
-        pointee: Box::new(element.clone()),
-    })?
-    .to_kernel_type())
+    Ok(scalar_type(element)?.to_kernel_type().ptr())
 }
 
 /// The data pointer of the slice the iterator `fields` still covers.
@@ -113,10 +109,7 @@ impl Context<'_> {
             return Err("shared iterator state identity collision".into());
         }
         if !option {
-            let slice_type = ProgramType::SlicePointer(
-                crate::kernel::SliceElement::of_thin_pointer_type(pointer_type)
-                    .ok_or("shared array iterator requires a scalar element")?,
-            );
+            let slice_type = element.slice().ptr();
             let slice = BindingName::from(LocalBindingId::slice_iterator_slice(
                 owner.clone(),
                 ordinal,

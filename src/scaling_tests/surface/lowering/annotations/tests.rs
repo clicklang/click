@@ -87,7 +87,6 @@ fn proposition_state_selection_matches_full_context_without_unrelated_bindings()
             &retained_states,
             SpecDefinitions::new(&predicates, &functions),
             BTreeSet::new(),
-            BTreeMap::new(),
         );
         lowerer.local_type_state = Some(&current_type_state);
         let reference = lowerer
@@ -221,7 +220,6 @@ fn mathematical_lowering_keeps_repeated_squares_shared_without_evaluation() {
         &retained_states,
         SpecDefinitions::new(&predicates, &functions),
         BTreeSet::new(),
-        BTreeMap::new(),
     );
     for ordinary in [false, true] {
         let mut costs = Vec::new();
@@ -346,7 +344,6 @@ fn a_bare_read_of_a_retired_instance_ignores_other_held_and_retired_instances() 
             &retained_states,
             SpecDefinitions::new(&predicates, &functions),
             BTreeSet::new(),
-            BTreeMap::new(),
         );
         lowerer.local_type_state = Some(&state);
         let held = access(10_000 + size);

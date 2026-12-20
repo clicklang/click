@@ -148,7 +148,7 @@ fn pointer_read_rewrite_preserves_value_state_and_scales() {
             let paths = crate::kernel::eval::evaluate_logical_memory_load_paths(
                 memory,
                 address.clone(),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
                 Default::default(),
                 Vec::new(),
                 &context,
@@ -191,7 +191,7 @@ fn pointer_read_rewrite_preserves_value_state_and_scales() {
         let replacement = Address::symbolic(Variable(211_004));
         let later = memory.clone().store(
             alias_address.clone(),
-            ProgramValue::typed_pointer(replacement.clone(), ProgramType::Int32Pointer),
+            ProgramValue::typed_pointer(replacement.clone(), ProgramType::Int32.ptr()),
         );
         // A logical read can keep its recorded state even when its cell
         // names a known stored pointer.
@@ -655,8 +655,8 @@ fn pointer_rewrite_enters_scalar_calls_and_preserves_scope_and_states() {
     let target = Address::symbolic(Variable(921));
     let cited = Proposition::condition_is(
         StoredConditionTerm::written_pointer_equal(
-            &Pointer::new(source.clone(), ProgramType::Int32Pointer),
-            &Pointer::new(target.clone(), ProgramType::Int32Pointer),
+            &Pointer::new(source.clone(), ProgramType::Int32.ptr()),
+            &Pointer::new(target.clone(), ProgramType::Int32.ptr()),
         ),
         true,
     );
@@ -668,7 +668,7 @@ fn pointer_rewrite_enters_scalar_calls_and_preserves_scope_and_states() {
                 arguments: vec![
                     PureFunctionArgument::ArrayRef {
                         point: Some(crate::kernel::ProgramPoint::of_memory(&memory)),
-                        pointer: ProgramValue::typed_pointer(pointer, ProgramType::Int32Pointer),
+                        pointer: ProgramValue::typed_pointer(pointer, ProgramType::Int32.ptr()),
                         element_type: ProgramType::Int32,
                     };
                     count
@@ -699,7 +699,7 @@ fn pointer_rewrite_enters_scalar_calls_and_preserves_scope_and_states() {
         let quantified = crate::kernel::quantifiers::test_forall(
             Default::default(),
             bound,
-            Sort::ProgramPointer(ProgramType::Int32Pointer),
+            Sort::ProgramPointer(ProgramType::Int32.ptr()),
             goal.clone(),
         );
         assert_eq!(
@@ -823,7 +823,7 @@ fn rewrite_integer_application_endpoint_keeps_byte_state_and_ignores_its_content
             point: Some(crate::kernel::ProgramPoint::of_memory(&memory)),
             pointer: ProgramValue::typed_pointer(
                 Address::symbolic(Variable(48)),
-                ProgramType::UInt8Pointer,
+                ProgramType::UInt8.ptr(),
             ),
             element_type: ProgramType::UInt8,
         };

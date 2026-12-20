@@ -7,18 +7,18 @@ fn implicit_void_pointer_coercions_preserve_complete_views_in_both_evaluators() 
     let class = crate::kernel::effective_type::CAccessClass::Struct(
         crate::kernel::effective_type::CStructClass::opaque("pair"),
     );
-    let opaque = Pointer::new(base.clone(), ProgramType::Int32Pointer)
-        .with_object_class(Some(class.clone()));
+    let opaque =
+        Pointer::new(base.clone(), ProgramType::Int32.ptr()).with_object_class(Some(class.clone()));
     let member = opaque
         .clone()
         .with_bounds(Some(SubobjectBounds::constant(base, 4)));
     for source in [opaque, member] {
-        let expected = source.clone().with_type(ProgramType::VoidPointer);
+        let expected = source.clone().with_type(ProgramType::Void.ptr());
         let state = ExecutionState::new();
         let context = PureFactContext::new();
         let spec = SpecExpression::PointerCoercion(
             Box::new(SpecExpression::value(ProgramValue::Pointer(source.clone()))),
-            ProgramType::VoidPointer,
+            ProgramType::Void.ptr(),
         );
         let paths = evaluate_spec_expression_paths_with_bindings(
             &state,
@@ -43,9 +43,8 @@ fn implicit_void_pointer_coercions_preserve_complete_views_in_both_evaluators() 
             expression: Box::new(ProgramExpression::value(ProgramValue::Pointer(
                 source.clone(),
             ))),
-            target_type: ProgramType::VoidPointer,
+            target_type: ProgramType::Void.ptr(),
             integer_mode: IntegerCastMode::PointerCoercion,
-            pointee_struct: None,
             pointee_struct_size: None,
             pointee_volatile: false,
             pointee_constant: false,
@@ -67,7 +66,7 @@ fn implicit_void_pointer_coercions_preserve_complete_views_in_both_evaluators() 
         );
         let explicit = SpecExpression::Cast(
             Box::new(SpecExpression::value(ProgramValue::Pointer(source))),
-            ProgramType::VoidPointer,
+            ProgramType::Void.ptr(),
         );
         let paths = evaluate_spec_expression_paths_with_bindings(
             &state,
@@ -94,11 +93,11 @@ fn implicit_void_pointer_coercion_rejects_function_pointers() {
     let _session = crate::kernel::VerificationSession::enter();
     let source = ProgramValue::typed_pointer(
         Address::symbolic(Variable(998_804)),
-        ProgramType::FunctionPointer(CallbackSignature::UNSPECIFIED),
+        ProgramType::Function(CallbackSignature::UNSPECIFIED).ptr(),
     );
     let spec = SpecExpression::PointerCoercion(
         Box::new(SpecExpression::value(source.clone())),
-        ProgramType::VoidPointer,
+        ProgramType::Void.ptr(),
     );
     let state = ExecutionState::new();
     let context = PureFactContext::new();
@@ -115,9 +114,8 @@ fn implicit_void_pointer_coercion_rejects_function_pointers() {
     );
     let native = ProgramExpression::Cast {
         expression: Box::new(ProgramExpression::value(source)),
-        target_type: ProgramType::VoidPointer,
+        target_type: ProgramType::Void.ptr(),
         integer_mode: IntegerCastMode::PointerCoercion,
-        pointee_struct: None,
         pointee_struct_size: None,
         pointee_volatile: false,
         pointee_constant: false,
@@ -147,7 +145,7 @@ fn native_pointer_word_round_trip_does_not_promote_declared_class_to_evidence() 
     );
     let source = Pointer::new(
         Address::symbolic(Variable(998_805)),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     )
     .with_declared_object_class(Some(class.clone()));
     for checked in [false, true] {
@@ -167,9 +165,8 @@ fn native_pointer_word_round_trip_does_not_promote_declared_class_to_evidence() 
         .unwrap();
         let expression = ProgramExpression::Cast {
             expression: Box::new(ProgramExpression::value(word)),
-            target_type: ProgramType::Int32Pointer,
+            target_type: ProgramType::Int32.ptr(),
             integer_mode: IntegerCastMode::Standard,
-            pointee_struct: None,
             pointee_struct_size: None,
             pointee_volatile: false,
             pointee_constant: false,

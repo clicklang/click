@@ -175,25 +175,22 @@ impl Parser {
         }
         self.expect(Token::LParen)?;
         let mut parameters = Vec::new();
-        let mut struct_params = BTreeMap::new();
         // The importer encodes a method's receiver type and declaration path
         // in its identity. Its receiver is the first parameter, named `self`.
         let name = match self.rust_impl_type.clone() {
             // A trait interface does not know the receiver's concrete fields.
             // Declared object state is handled by `rewrite_trait_objects`.
             None if let Some(interface) = self.rust_trait_interface.clone() => {
-                let Some(mut receiver) = self.parse_rust_receiver("")? else {
+                let Some(receiver) = self.parse_rust_receiver(None)? else {
                     return Err(
                         self.error("a trait method's interface takes `&self` or `&mut self`")
                     );
                 };
-                if !receiver.struct_pointer {
+                if !receiver.interface_type.is_pointer() {
                     return Err(
                         self.error("a trait method's interface takes `&self` or `&mut self`")
                     );
                 }
-                receiver.struct_name = None;
-                receiver.struct_pointer = false;
                 parameters.push(
                     self.parse_parameter_array_suffix("self".into(), receiver)?
                         .parameter,
@@ -206,11 +203,8 @@ impl Parser {
                 encoded
             }
             Some(impl_type) => {
-                if let Some(receiver) = self.parse_rust_receiver(&impl_type)? {
+                if let Some(receiver) = self.parse_rust_receiver(Some(&impl_type))? {
                     let parsed = self.parse_parameter_array_suffix("self".into(), receiver)?;
-                    if let Some(struct_name) = parsed.struct_name {
-                        struct_params.insert(parsed.parameter.name.clone(), struct_name);
-                    }
                     parameters.push(parsed.parameter);
                     if self.peek() == Some(&Token::Comma) {
                         self.position += 1;
@@ -239,7 +233,6 @@ impl Parser {
             }
             None => name,
         };
-        let mut rust_slice_parameters = Vec::new();
         while self.peek() != Some(&Token::RParen) {
             let parameter_name = self.expect_ident("parameter name")?;
             self.expect(Token::Colon)?;
@@ -252,11 +245,6 @@ impl Parser {
                 // pointer and its length (`design/rust-slice-values.md`,
                 // step 3b). The sidecar reads `bytes.len()`, `bytes[i]` and
                 // `bytes.as_ptr()`.
-                self.rust_slice_params.insert(
-                    parameter_name.clone(),
-                    slice_type == InterfaceType::Slice(crate::kernel::SliceElement::Str),
-                );
-                rust_slice_parameters.push(parameter_name.clone());
                 parameters.push(FunctionParameter::rust_slice(
                     parameter_name,
                     slice_type,
@@ -273,15 +261,13 @@ impl Parser {
                 && matches!(self.tokens.get(self.position + 2), Some(Token::Ident(word)) if word == "Fn");
             // `f: F` of a `<F: Fn(i32) -> i32>` parameter.
             if let Some(word) = self.peek_ident()
-                && let Some((interface_type, signature)) = callable_parameters.get(word).cloned()
+                && let Some(interface_type) = callable_parameters.get(word).cloned()
                 && matches!(self.peek_next(), Some(Token::Comma | Token::RParen))
             {
                 self.position += 1;
                 parameters.push(FunctionParameter {
                     click_type: ClickType::Program(interface_type),
                     name: parameter_name,
-                    struct_name: None,
-                    function_pointer_signature: Some(signature),
                     constant: false,
                     pointee_constant: false,
                     reference: false,
@@ -297,7 +283,7 @@ impl Parser {
                 || impl_fn
                 || (self.peek_ident() == Some("fn") && self.peek_next() == Some(&Token::LParen))
             {
-                let (interface_type, signature) = if dyn_fn {
+                let interface_type = if dyn_fn {
                     self.parse_rust_dyn_fn_type()?
                 } else if impl_fn {
                     self.parse_rust_impl_fn_type()?
@@ -307,8 +293,6 @@ impl Parser {
                 parameters.push(FunctionParameter {
                     click_type: ClickType::Program(interface_type),
                     name: parameter_name,
-                    struct_name: None,
-                    function_pointer_signature: Some(signature),
                     constant: false,
                     pointee_constant: false,
                     reference: false,
@@ -324,18 +308,6 @@ impl Parser {
             self.record_rust_declared_value(&parameter_name, type_start);
             self.record_rust_vec_param(&parameter_name, parsed_type.interface_type);
             let parsed = self.parse_parameter_array_suffix(parameter_name, parsed_type)?;
-            if let Some(struct_name) = parsed.struct_name {
-                // A reference to a box, a `struct S**`, points at the box's
-                // address: `*b` is that address, and `b.value` reads through it.
-                let name = if parsed.parameter.click_type
-                    == ClickType::Program(InterfaceType::Int32PointerPointer)
-                {
-                    super::struct_pointer_pointer_key(&parsed.parameter.name)
-                } else {
-                    parsed.parameter.name.clone()
-                };
-                struct_params.insert(name, struct_name);
-            }
             parameters.push(parsed.parameter);
             if self.peek() != Some(&Token::Comma) {
                 break;
@@ -349,14 +321,8 @@ impl Parser {
             // (`design/rust-slice-values.md`, step 3c): the contract reads
             // `result.len()`, `result[i]` and `result.as_ptr()`.
             if let Some(slice_type) = self.take_rust_slice_value_type()? {
-                self.rust_slice_params.insert(
-                    "result".into(),
-                    slice_type == InterfaceType::Slice(crate::kernel::SliceElement::Str),
-                );
                 ParsedType {
                     interface_type: slice_type,
-                    struct_name: None,
-                    struct_pointer: false,
                     constant: false,
                     pointee_constant: false,
                     reference: false,
@@ -371,18 +337,14 @@ impl Parser {
         } else {
             ParsedType {
                 interface_type: InterfaceType::Void,
-                struct_name: None,
-                struct_pointer: false,
                 constant: false,
                 pointee_constant: false,
                 reference: false,
             }
         };
         // A box result, `-> Box<crate::S>`, is the struct's address.
-        let return_type = match parsed_return_type.struct_name.as_deref() {
-            Some(struct_name) if !parsed_return_type.struct_pointer => {
-                self.scalar_struct_value_type(struct_name)?
-            }
+        let return_type = match parsed_return_type.interface_type.struct_name() {
+            Some(struct_name) => self.scalar_struct_value_type(struct_name)?,
             _ => parsed_return_type.interface_type,
         };
         let diverges = if self.peek_ident() == Some("diverges") {
@@ -396,7 +358,6 @@ impl Parser {
             signature: FunctionSignature {
                 c_source: None,
                 return_type,
-                return_struct_name: parsed_return_type.struct_name.clone(),
                 return_pointee_constant: false,
                 return_reference: false,
                 name,
@@ -405,14 +366,11 @@ impl Parser {
                 diverges,
                 declared_loadable_bytes: Vec::new(),
                 rust_spelling: super::RustSignatureSpelling::rust(
-                    rust_slice_parameters,
                     self.rust_declared_values.clone(),
                 ),
             },
-            struct_params,
             struct_array_params: BTreeSet::new(),
             reference_params: BTreeSet::new(),
-            return_struct_name: parsed_return_type.struct_name,
             aggregate_result: false,
         })
     }
@@ -860,7 +818,7 @@ impl Parser {
             crate::languages::rust::names::inherent_method_name(Some(""), impl_type, method);
         let methods = self.rust_inherent_methods.get_or_init(|| {
             let mut methods = BTreeMap::new();
-            for name in self.local_struct_pointers_by_function.keys() {
+            for name in self.locals_by_function.keys() {
                 if let Some(suffix) = crate::languages::rust::names::impl_item_suffix(name) {
                     methods
                         .entry(suffix.to_owned())
@@ -1112,19 +1070,9 @@ impl Parser {
     /// 'a>`, which a contract does not use, and callable type parameters,
     /// `<F: Fn(i32) -> i32>`, by name. The importer refuses other generic
     /// functions, so other type parameters are refused here too.
-    #[allow(clippy::type_complexity)]
     pub(super) fn parse_rust_generic_parameters(
         &mut self,
-    ) -> Result<
-        BTreeMap<
-            String,
-            (
-                InterfaceType,
-                crate::languages::interface::CallbackInterface,
-            ),
-        >,
-        ClickError,
-    > {
+    ) -> Result<BTreeMap<String, InterfaceType>, ClickError> {
         let mut callable = BTreeMap::new();
         if self.peek() != Some(&Token::LessThan) {
             return Ok(callable);
@@ -1279,7 +1227,7 @@ impl Parser {
     /// function that takes no receiver.
     pub(super) fn parse_rust_receiver(
         &mut self,
-        impl_type: &str,
+        impl_type: Option<&str>,
     ) -> Result<Option<ParsedType>, ClickError> {
         let start = self.position;
         let reference = self.peek() == Some(&Token::Amp);
@@ -1296,77 +1244,51 @@ impl Parser {
             return Ok(None);
         }
         self.position += 1;
+        let receiver = impl_type.map_or(InterfaceType::Opaque, InterfaceType::struct_type);
         Ok(Some(ParsedType {
-            interface_type: InterfaceType::Int32Pointer,
-            struct_name: Some(impl_type.to_string()),
-            struct_pointer: reference,
+            interface_type: if reference { receiver.ptr() } else { receiver },
             constant: false,
             pointee_constant: reference && !mutable,
             reference: false,
         }))
     }
 
-    /// `&[T]` or `&mut [T]` with a scalar element, as the pointer to its
-    /// first element; `None`, with nothing consumed, for any other type.
+    /// Read a single wide reference in a signature, binder or type argument.
+    /// Leave a reference to a fixed array for the ordinary reference parser.
     #[inline(never)]
-    pub(super) fn parse_rust_slice_type(&mut self) -> Result<Option<ParsedType>, ClickError> {
-        if self.peek() != Some(&Token::Amp) {
+    pub(super) fn take_rust_slice_value_type(
+        &mut self,
+    ) -> Result<Option<InterfaceType>, ClickError> {
+        if !self.verifies_rust() || self.peek() != Some(&Token::Amp) {
             return Ok(None);
         }
         let lifetime = usize::from(matches!(self.peek_next(), Some(Token::Lifetime(_))));
         let mutable =
             self.tokens.get(self.position + 1 + lifetime) == Some(&Token::Ident("mut".into()));
         let bracket = self.position + 1 + lifetime + usize::from(mutable);
-        // `&str` is a shared slice of the UTF-8 bytes it refers to, as the
-        // importer reads it.
         if !mutable && self.tokens.get(bracket) == Some(&Token::Ident("str".into())) {
             self.position = bracket + 1;
-            return Ok(Some(ParsedType {
-                interface_type: rust_scalar_type("u8")
-                    .and_then(InterfaceType::pointer_type)
-                    .expect("a byte pointer"),
-                struct_name: None,
-                struct_pointer: false,
-                constant: false,
-                pointee_constant: true,
-                reference: false,
-            }));
+            self.implied_library_modules.insert(super::SLICE_MODULE);
+            self.implied_library_modules.insert(super::STR_MODULE);
+            return Ok(Some(InterfaceType::Str.ptr()));
         }
-        if self.tokens.get(bracket) != Some(&Token::LBracket) {
-            return Ok(None);
-        }
-        // `&[T; N]` is a reference to an array, not a slice.
-        if self.tokens.get(bracket + 2) == Some(&Token::Semicolon) {
+        if self.tokens.get(bracket) != Some(&Token::LBracket)
+            || self.tokens.get(bracket + 2) == Some(&Token::Semicolon)
+        {
             return Ok(None);
         }
         self.position = bracket + 1;
         let spelling = self.expect_ident("slice element type")?;
-        let Some(interface_type) =
-            rust_scalar_type(&spelling).and_then(InterfaceType::pointer_type)
-        else {
+        let Some(element) = rust_scalar_type(&spelling) else {
             return Err(self.error(format!(
                 "a slice of `{spelling}` in a `fn` signature is not supported; the Rust importer reads slices of scalars only"
             )));
         };
         self.expect(Token::RBracket)?;
-        Ok(Some(ParsedType {
-            interface_type,
-            struct_name: None,
-            struct_pointer: false,
-            constant: false,
-            pointee_constant: !mutable,
-            reference: false,
-        }))
+        self.implied_library_modules.insert(super::SLICE_MODULE);
+        Ok(Some(element.slice().ptr()))
     }
 
-    /// `name.len()` where `name` is a slice parameter: consumes `.len()` and
-    /// answers the length's own name.
-    /// Records `name` as a `Vec` parameter, or `result` as a `Vec` result,
-    /// when `interface_type` is the library's `Vec<T>` or a reference to it, and
-    /// brings in the library module that specifies it.
-    /// `*term`, read in `term`'s own state: `old(*e)` for `old(e)`,
-    /// `at(p, *e)` for `at(p, e)`, and `old(*x)` for a parameter `x`,
-    /// whose value is the one it held at entry.
     fn rust_owned_cell_of(&mut self, term: &SyntaxTerm) -> Result<SyntaxTerm, ClickError> {
         match term {
             SyntaxTerm::Old(inner) => Ok(SyntaxTerm::Old(Box::new(self.rust_load_of(inner)?))),
@@ -1389,7 +1311,6 @@ impl Parser {
     fn rust_load_of(&mut self, term: &SyntaxTerm) -> Result<SyntaxTerm, ClickError> {
         if let Some(struct_name) = self.contract_expression_struct_name(term)
             && self.struct_layouts.contains_key(&struct_name)
-            && !self.contract_expression_designates_struct_pointer_slot(term)
         {
             return self.struct_value_expression(term.clone(), &struct_name);
         }
@@ -1453,8 +1374,9 @@ impl Parser {
     }
 
     fn record_rust_vec_param(&mut self, name: &str, interface_type: InterfaceType) {
-        let (InterfaceType::Parameter(value_type) | InterfaceType::ParameterPointer(value_type)) =
-            interface_type
+        let (InterfaceType::Parameter(value_type)
+        | InterfaceType::Pointer(interned!(InterfaceType::Parameter(value_type)))) =
+            &interface_type
         else {
             return;
         };
@@ -1464,7 +1386,10 @@ impl Parser {
         }
         self.rust_vec_params.insert(
             name.to_string(),
-            matches!(interface_type, InterfaceType::ParameterPointer(_)),
+            matches!(
+                interface_type,
+                InterfaceType::Pointer(interned!(InterfaceType::Parameter(_)))
+            ),
         );
         self.implied_library_modules.insert(VEC_MODULE);
     }
@@ -1640,10 +1565,12 @@ impl Parser {
         // where it is read, its innermost live declaration (`program::name`).
         // Any other slice name is its current C value.
         if (qualified || self.proof_nesting > 0)
-            && self.rust_slice_locals.contains(name)
-            && self.rust_slice_params.contains_key(name)
+            && self
+                .local_operand_type(name)
+                .is_some_and(InterfaceType::is_slice_pointer)
+            && self.rust_slice_parameter(name).is_some()
         {
-            let string = self.rust_slice_params.get(name) == Some(&true);
+            let string = self.rust_slice_parameter(name) == Some(InterfaceType::Str.ptr());
             let method = match (length, string) {
                 (true, false) => crate::surface::RUST_SLICE_LEN,
                 (false, false) => crate::surface::RUST_SLICE_AS_PTR,
@@ -1663,10 +1590,26 @@ impl Parser {
         }))
     }
 
+    fn rust_slice_parameter(&self, name: &str) -> Option<InterfaceType> {
+        self.names
+            .program_parameter_types
+            .get(name)
+            .copied()
+            .or_else(|| {
+                (name == "result")
+                    .then_some(self.current_result_interface_type)
+                    .flatten()
+            })
+            .filter(|ty| ty.is_slice_pointer())
+    }
+
     /// Whether `name` names a Rust `fn`'s slice parameter, or, in its proof,
     /// one of its slice locals.
     pub(super) fn is_rust_slice_name(&self, name: &str) -> bool {
-        self.rust_slice_params.contains_key(name) || self.rust_slice_locals.contains(name)
+        self.rust_slice_parameter(name).is_some()
+            || self
+                .local_operand_type(name)
+                .is_some_and(InterfaceType::is_slice_pointer)
     }
 
     /// Refuses `+` or `-` on a Rust slice read, `bytes + k`: the slice is
@@ -1693,22 +1636,83 @@ impl Parser {
     /// `old(bytes)` or `at(point, bytes)`: `bytes.as_ptr()` read where the
     /// slice is. `None` for any other expression.
     pub(super) fn rust_slice_data(&self, expression: &SyntaxTerm) -> Option<SyntaxTerm> {
+        self.rust_element_pointer(expression, false)
+    }
+
+    /// Select the thin pointer at the point of indexing. A fixed array
+    /// reference is already thin, with its stride set to the whole array.
+    pub(super) fn rust_element_pointer(
+        &self,
+        expression: &SyntaxTerm,
+        arrays: bool,
+    ) -> Option<SyntaxTerm> {
         match expression {
             SyntaxTerm::ProgramExpression(
-                slice @ ProgramExpression::Variable(crate::kernel::BindingName::Named(name)),
-            ) if self.is_rust_slice_name(name) => Some(SyntaxTerm::ProgramExpression(
-                ProgramExpression::SliceData(Box::new(slice.clone())),
-            )),
-            SyntaxTerm::Old(inner) => Some(SyntaxTerm::Old(Box::new(self.rust_slice_data(inner)?))),
+                value @ ProgramExpression::Variable(crate::kernel::BindingName::Named(name)),
+            ) => {
+                let data = if self.is_rust_slice_name(name) {
+                    ProgramExpression::SliceData(Box::new(value.clone()))
+                } else if arrays && self.verifies_rust() {
+                    let element = self
+                        .named_operand_type(name)?
+                        .pointee()?
+                        .array_element_type()?;
+                    crate::kernel::program_expression::array_data(
+                        value.clone(),
+                        element.to_kernel_type(),
+                    )
+                } else {
+                    return None;
+                };
+                Some(SyntaxTerm::ProgramExpression(data))
+            }
+            SyntaxTerm::Old(inner) => Some(SyntaxTerm::Old(Box::new(
+                self.rust_element_pointer(inner, arrays)?,
+            ))),
             SyntaxTerm::At {
                 selector,
                 expression,
             } => Some(SyntaxTerm::At {
                 selector: selector.clone(),
-                expression: Box::new(self.rust_slice_data(expression)?),
+                expression: Box::new(self.rust_element_pointer(expression, arrays)?),
             }),
             _ => None,
         }
+    }
+
+    /// Parse a fixed array's length as checked `usize` arithmetic. It is
+    /// part of the signature even when the sidecar supplies its own views.
+    fn rust_array_bound(&mut self, minimum: u8, depth: usize) -> Result<u64, ClickError> {
+        if depth >= UNARY_NESTING_LIMIT {
+            return Err(self.error("Rust array length expression is nested too deeply"));
+        }
+        let mut length = if self.peek() == Some(&Token::LParen) {
+            self.position += 1;
+            let length = self.rust_array_bound(0, depth + 1)?;
+            self.expect(Token::RParen)?;
+            length
+        } else {
+            self.expect_u64("a constant Rust array length")?
+        };
+        loop {
+            let (precedence, operation): (u8, fn(u64, u64) -> Option<u64>) = match self.peek() {
+                Some(Token::Plus) => (1, u64::checked_add),
+                Some(Token::Minus) => (1, u64::checked_sub),
+                Some(Token::Star) => (2, u64::checked_mul),
+                Some(Token::Slash) => (2, u64::checked_div),
+                Some(Token::Percent) => (2, u64::checked_rem),
+                _ => break,
+            };
+            if precedence < minimum {
+                break;
+            }
+            self.position += 1;
+            let right = self.rust_array_bound(precedence + 1, depth + 1)?;
+            length = operation(length, right).ok_or_else(|| {
+                self.error("Rust array length overflows usize or divides by zero")
+            })?;
+        }
+        Ok(length)
     }
 
     /// `&T` and `&mut T` in a signature. The parameter is the pointer that
@@ -1739,9 +1743,7 @@ impl Parser {
             let parameter = crate::kernel::TypeParameterName::intern(name);
             self.position += 1;
             return Ok(ParsedType {
-                interface_type: InterfaceType::ParameterPointer(parameter),
-                struct_name: None,
-                struct_pointer: false,
+                interface_type: InterfaceType::Parameter(parameter).ptr(),
                 constant: false,
                 pointee_constant: !mutable,
                 reference: false,
@@ -1764,9 +1766,7 @@ impl Parser {
                 self.position += 1;
             }
             return Ok(ParsedType {
-                interface_type: InterfaceType::Int32Pointer,
-                struct_name: None,
-                struct_pointer: false,
+                interface_type: InterfaceType::Opaque.ptr(),
                 constant: false,
                 pointee_constant: !mutable,
                 reference: false,
@@ -1781,49 +1781,40 @@ impl Parser {
         {
             let boxed = self.parse_rust_type()?;
             // A reference to a box of a scalar, `&Box<u32>`, is a `uint32**`.
-            let interface_type = match boxed.struct_name {
-                Some(_) => InterfaceType::Int32PointerPointer,
-                None => boxed
-                    .interface_type
-                    .pointer_type()
-                    .ok_or_else(|| self.error("a reference to this box is not supported"))?,
-            };
+            let interface_type = boxed.interface_type.ptr();
             return Ok(ParsedType {
                 interface_type,
-                struct_pointer: boxed.struct_name.is_some(),
-                struct_name: boxed.struct_name,
                 constant: false,
                 pointee_constant: !mutable,
                 reference: false,
             });
         }
-        // `&[T; N]` is the pointer to the array's first element. The length
-        // is the type's, so the contract writes it: `views words[0..N]`.
-        let array = self.peek() == Some(&Token::LBracket);
-        if array {
+        // The reference designates the whole array. Indexing separately
+        // projects its element pointer, so different bounds stay distinct.
+        if self.peek() == Some(&Token::LBracket) {
             self.position += 1;
-        }
-        let spelling = self.expect_rust_type_name("type")?;
-        if array {
-            self.expect(Token::Semicolon)?;
-            // The length is a constant expression; the importer checks it.
-            while !matches!(self.peek(), Some(Token::RBracket) | None) {
-                self.position += 1;
-            }
-            self.expect(Token::RBracket)?;
-            if rust_scalar_type(&spelling).is_none() {
+            let spelling = self.expect_rust_type_name("array element type")?;
+            let Some(element) = rust_scalar_type(&spelling) else {
                 return Err(self.error(format!(
                     "an array of `{spelling}` in a `fn` signature is not supported; the Rust importer reads arrays of scalars only"
                 )));
-            }
-        }
-        // A reference to an enum, `&mut Option<u32>`, is a pointer to one
-        // spec value, as a reference to a type parameter's value is.
-        if !array && let Some(enum_type) = self.rust_enum_types.get(&spelling).copied() {
+            };
+            self.expect(Token::Semicolon)?;
+            let length = self.rust_array_bound(0, 0)?;
+            self.expect(Token::RBracket)?;
+            let length = u32::try_from(length)
+                .map_err(|_| self.error("Rust array length exceeds modeled storage"))?;
             return Ok(ParsedType {
-                interface_type: InterfaceType::ParameterPointer(enum_type),
-                struct_name: None,
-                struct_pointer: false,
+                interface_type: element.array(length).ptr(),
+                constant: false,
+                pointee_constant: !mutable,
+                reference: false,
+            });
+        }
+        let spelling = self.expect_rust_type_name("type")?;
+        if let Some(enum_type) = self.rust_enum_types.get(&spelling).copied() {
+            return Ok(ParsedType {
+                interface_type: InterfaceType::Parameter(enum_type).ptr(),
                 constant: false,
                 pointee_constant: !mutable,
                 reference: false,
@@ -1831,24 +1822,16 @@ impl Parser {
         }
         Ok(match rust_scalar_type(&spelling) {
             Some(scalar) => {
-                let Some(interface_type) = scalar.pointer_type() else {
-                    return Err(self.error(format!(
-                        "a reference to `{spelling}` is not supported in a `fn` signature"
-                    )));
-                };
+                let interface_type = scalar.ptr();
                 ParsedType {
                     interface_type,
-                    struct_name: None,
-                    struct_pointer: false,
                     constant: false,
                     pointee_constant: !mutable,
                     reference: false,
                 }
             }
             None => ParsedType {
-                interface_type: InterfaceType::Int32Pointer,
-                struct_name: Some(spelling),
-                struct_pointer: true,
+                interface_type: InterfaceType::struct_type(&spelling).ptr(),
                 constant: false,
                 pointee_constant: !mutable,
                 reference: false,
@@ -1862,15 +1845,7 @@ impl Parser {
     /// and a scalar or unit result.
     /// A `&dyn Fn(i32) -> i32`, a callable value of the same type as the
     /// `fn` pointer of its parameters and result.
-    fn parse_rust_dyn_fn_type(
-        &mut self,
-    ) -> Result<
-        (
-            InterfaceType,
-            crate::languages::interface::CallbackInterface,
-        ),
-        ClickError,
-    > {
+    fn parse_rust_dyn_fn_type(&mut self) -> Result<InterfaceType, ClickError> {
         self.expect(Token::Amp)?;
         self.skip_rust_lifetime();
         self.expect_ident_spelling("dyn")?;
@@ -1882,15 +1857,7 @@ impl Parser {
     }
 
     /// An `impl Fn(i32) -> i32`, a callable value as `&dyn Fn` is.
-    fn parse_rust_impl_fn_type(
-        &mut self,
-    ) -> Result<
-        (
-            InterfaceType,
-            crate::languages::interface::CallbackInterface,
-        ),
-        ClickError,
-    > {
+    fn parse_rust_impl_fn_type(&mut self) -> Result<InterfaceType, ClickError> {
         self.expect_ident_spelling("impl")?;
         if self.peek_ident() != Some("Fn") {
             return Err(self.error("an `impl` parameter is supported only for `Fn(...) -> ...`"));
@@ -1899,42 +1866,25 @@ impl Parser {
         self.parse_rust_callable_signature()
     }
 
-    fn parse_rust_fn_pointer_type(
-        &mut self,
-    ) -> Result<
-        (
-            InterfaceType,
-            crate::languages::interface::CallbackInterface,
-        ),
-        ClickError,
-    > {
+    fn parse_rust_fn_pointer_type(&mut self) -> Result<InterfaceType, ClickError> {
         self.expect_ident_spelling("fn")?;
         self.parse_rust_callable_signature()
     }
 
     /// The parameter list and result of a callable type, after `fn` or `Fn`.
-    fn parse_rust_callable_signature(
-        &mut self,
-    ) -> Result<
-        (
-            InterfaceType,
-            crate::languages::interface::CallbackInterface,
-        ),
-        ClickError,
-    > {
+    fn parse_rust_callable_signature(&mut self) -> Result<InterfaceType, ClickError> {
         self.expect(Token::LParen)?;
         let mut parameters = Vec::new();
         while self.peek() != Some(&Token::RParen) {
             let parsed = self.parse_rust_type()?;
             if parsed.interface_type == InterfaceType::Void
-                || parsed.interface_type.is_pointer()
+                || parsed.interface_type.is_thin_pointer()
                 || parsed.reference
             {
                 return Err(self.error("a `fn` pointer type takes scalar parameters"));
             }
             parameters.push(crate::languages::interface::CallbackParameter::new(
                 parsed.interface_type,
-                None,
                 false,
             ));
             if self.peek() != Some(&Token::Comma) {
@@ -1946,7 +1896,7 @@ impl Parser {
         let result = if self.peek() == Some(&Token::Arrow) {
             self.position += 1;
             let parsed = self.parse_rust_type()?;
-            if parsed.interface_type.is_pointer() || parsed.reference {
+            if parsed.interface_type.is_thin_pointer() || parsed.reference {
                 return Err(self.error("a `fn` pointer type returns a scalar or `()`"));
             }
             parsed.interface_type
@@ -1954,15 +1904,13 @@ impl Parser {
             InterfaceType::Void
         };
         let signature =
-            crate::languages::interface::CallbackInterface::new(result, None, parameters, false);
-        Ok((signature.pointer_type(), signature))
+            crate::languages::interface::CallbackInterface::new(result, parameters, false);
+        Ok(signature.pointer_type())
     }
 
     pub(super) fn parse_rust_type(&mut self) -> Result<ParsedType, ClickError> {
         let scalar = |interface_type| ParsedType {
             interface_type,
-            struct_name: None,
-            struct_pointer: false,
             constant: false,
             pointee_constant: false,
             reference: false,
@@ -2003,10 +1951,10 @@ impl Parser {
                         | InterfaceType::UInt64(_)
                         | InterfaceType::Bool
                 );
-                Ok(
-                    (!component.reference && component.struct_name.is_none() && scalar_component)
-                        .then(|| interface_type.to_kernel_type()),
-                )
+                Ok((!component.reference
+                    && component.interface_type.base_type().struct_name().is_none()
+                    && scalar_component)
+                    .then(|| interface_type.to_kernel_type()))
             })?;
             let Some(kernel_components) = components.into_iter().collect::<Option<Vec<_>>>() else {
                 return Err(self.error_at(
@@ -2071,18 +2019,9 @@ impl Parser {
                 } else {
                     self.expect(Token::GreaterThan)?;
                 }
-                let interface_type = if inner.struct_name.is_some() {
-                    InterfaceType::Int32PointerPointer
-                } else {
-                    inner
-                        .interface_type
-                        .pointer_type()
-                        .ok_or_else(|| self.error("a box of this box is not supported"))?
-                };
+                let interface_type = inner.interface_type.ptr();
                 return Ok(ParsedType {
                     interface_type,
-                    struct_pointer: inner.struct_name.is_some(),
-                    struct_name: inner.struct_name,
                     constant: false,
                     pointee_constant: false,
                     reference: false,
@@ -2097,20 +2036,18 @@ impl Parser {
                 }
             }
             // A box of a scalar, `Box<u32>`, is the address of its value.
-            if let Some(pointer) = rust_scalar_type(&spelling).and_then(InterfaceType::pointer_type)
-            {
+            if let Some(pointer) = rust_scalar_type(&spelling).map(InterfaceType::ptr) {
                 return Ok(scalar(pointer));
             }
             // So is a box of a value of a type parameter, `Box<T>`, as `&T` is.
             if self.rust_abstract_type_parameters.contains(&spelling) {
-                return Ok(scalar(InterfaceType::ParameterPointer(
-                    crate::kernel::TypeParameterName::intern(&spelling),
-                )));
+                return Ok(scalar(
+                    InterfaceType::Parameter(crate::kernel::TypeParameterName::intern(&spelling))
+                        .ptr(),
+                ));
             }
             return Ok(ParsedType {
-                interface_type: InterfaceType::Int32Pointer,
-                struct_name: Some(spelling),
-                struct_pointer: true,
+                interface_type: InterfaceType::struct_type(&spelling).ptr(),
                 constant: false,
                 pointee_constant: false,
                 reference: false,
@@ -2124,9 +2061,7 @@ impl Parser {
         Ok(match rust_scalar_type(&spelling) {
             Some(interface_type) => scalar(interface_type),
             None => ParsedType {
-                interface_type: InterfaceType::Int32Pointer,
-                struct_name: Some(spelling),
-                struct_pointer: false,
+                interface_type: InterfaceType::struct_type(&spelling),
                 constant: false,
                 pointee_constant: false,
                 reference: false,
@@ -2134,43 +2069,8 @@ impl Parser {
         })
     }
 
-    /// `&[T]`, `&mut [T]` or `&str` of a scalar `T` where a Rust sidecar
-    /// writes a value's type: a pure function's parameter or result, a
-    /// theorem binder, an enum field or a type argument such as
-    /// `Option<&[u8]>`. It is the built-in slice type, `Slice<T>` or `Str`,
-    /// one value (`design/rust-slice-values.md`), which is returned.
-    pub(super) fn take_rust_slice_value_type(
-        &mut self,
-    ) -> Result<Option<InterfaceType>, ClickError> {
-        if !self.verifies_rust() || self.peek() != Some(&Token::Amp) {
-            return Ok(None);
-        }
-        let start = self.position;
-        let lifetime = usize::from(matches!(self.peek_next(), Some(Token::Lifetime(_))));
-        let string = self.tokens.get(start + 1 + lifetime) == Some(&Token::Ident("str".into()));
-        let Some(parsed) = self.parse_rust_slice_type()? else {
-            self.position = start;
-            return Ok(None);
-        };
-        self.implied_library_modules.insert(super::SLICE_MODULE);
-        if string {
-            self.implied_library_modules.insert(super::STR_MODULE);
-            return Ok(Some(InterfaceType::Slice(crate::kernel::SliceElement::Str)));
-        }
-        let slice = crate::kernel::SliceElement::of_thin_pointer_type(
-            parsed.interface_type.to_kernel_type(),
-        )
-        .ok_or_else(|| self.error("a slice's element type must be a scalar"))?;
-        Ok(Some(InterfaceType::Slice(slice)))
-    }
-
-    /// The type of a Click binder in a Rust sidecar, spelled as Rust does:
-    /// a scalar (`u8`, `i32`, `usize`, `bool`, ...) or a raw pointer to one
-    /// or to a crate struct, `*const T` or `*mut T`. A pure function, predicate or theorem takes
-    /// values: a fn's slice `bytes` passes the pointer to its first element,
-    /// so a function over its bytes takes `bytes: *const u8` and a `usize`
-    /// length. `None`, with nothing consumed, for anything else, which the
-    /// shared spellings read.
+    /// Read a scalar or raw pointer binder in Rust syntax. Slice binders
+    /// have already been handled by `take_rust_slice_value_type`.
     #[inline(never)]
     pub(super) fn parse_rust_click_type(&mut self) -> Result<Option<ParsedType>, ClickError> {
         if !self.verifies_rust() {
@@ -2183,8 +2083,6 @@ impl Parser {
         }
         let scalar = |interface_type, pointee_constant| ParsedType {
             interface_type,
-            struct_name: None,
-            struct_pointer: false,
             constant: false,
             pointee_constant,
             reference: false,
@@ -2205,9 +2103,7 @@ impl Parser {
                 let parameter = crate::kernel::TypeParameterName::intern(name);
                 self.position += 1;
                 return Ok(Some(ParsedType {
-                    interface_type: InterfaceType::ParameterPointer(parameter),
-                    struct_name: None,
-                    struct_pointer: false,
+                    interface_type: InterfaceType::Parameter(parameter).ptr(),
                     constant: false,
                     pointee_constant: !mutable,
                     reference: false,
@@ -2217,18 +2113,9 @@ impl Parser {
             // a box's type resource: the address of the box's address.
             if self.peek_ident() == Some("Box") && self.peek_next() == Some(&Token::LessThan) {
                 let boxed = self.parse_rust_type()?;
-                let interface_type = if boxed.struct_name.is_some() {
-                    InterfaceType::Int32PointerPointer
-                } else {
-                    boxed
-                        .interface_type
-                        .pointer_type()
-                        .ok_or_else(|| self.error("a pointer to this box is not supported"))?
-                };
+                let interface_type = boxed.interface_type.ptr();
                 return Ok(Some(ParsedType {
                     interface_type,
-                    struct_pointer: boxed.struct_name.is_some(),
-                    struct_name: boxed.struct_name,
                     constant: false,
                     pointee_constant: !mutable,
                     reference: false,
@@ -2242,9 +2129,7 @@ impl Parser {
             {
                 let spelling = self.expect_rust_type_name("pointee type")?;
                 return Ok(Some(ParsedType {
-                    interface_type: InterfaceType::Int32Pointer,
-                    struct_name: Some(spelling),
-                    struct_pointer: true,
+                    interface_type: InterfaceType::struct_type(&spelling).ptr(),
                     constant: false,
                     pointee_constant: !mutable,
                     reference: false,
@@ -2253,7 +2138,7 @@ impl Parser {
             let spelling = self.expect_ident("pointee type")?;
             let Some(interface_type) = rust_scalar_type(&spelling)
                 .filter(|pointee| *pointee != InterfaceType::Bool)
-                .and_then(InterfaceType::pointer_type)
+                .map(InterfaceType::ptr)
             else {
                 return Err(self.error(format!(
                     "a pointer to `{spelling}` is not a Click binder type; a Rust sidecar's binder may point at an integer or float scalar"
@@ -2308,7 +2193,7 @@ impl Parser {
                 // bare, `p as Pointer`, as a numeric one is.
                 Some(Token::Ident(name)) if name == UNTYPED_POINTER_TYPE => {
                     self.position += 2;
-                    operand = self.lower_click_cast(ProgramType::Pointer, operand)?;
+                    operand = self.lower_click_cast(ProgramType::Opaque.ptr(), operand)?;
                     continue;
                 }
                 Some(Token::LParen) => {
@@ -2321,7 +2206,7 @@ impl Parser {
                     if self.starts_contract_scalar_cast() {
                         self.position += 1;
                         let (target_type, constant, volatile) = self.parse_click_cast_type()?;
-                        if !target_type.is_pointer() {
+                        if !target_type.is_thin_pointer() {
                             return Err(self.error(
                                 "a numeric cast target is written without parentheses: `e as uint32`; only a pointer target is parenthesized, `e as (uint8 *)`",
                             ));
@@ -2402,7 +2287,7 @@ impl Parser {
     }
 }
 
-/// The name of Click's untyped pointer type, [`ProgramType::Pointer`].
+/// The name of Click's untyped pointer type, `Pointer(Opaque)`.
 pub(super) const UNTYPED_POINTER_TYPE: &str = "Pointer";
 
 /// The numeric type a bare Click cast target names, `x as uint32` or `x as float`.
@@ -2446,9 +2331,16 @@ pub(super) fn rust_scalar_type(name: &str) -> Option<InterfaceType> {
     })
 }
 
+/// Migration hint for a rejected C-style contract. The old pointer and
+/// length convention is recognized only to suggest a Rust spelling.
 pub(super) fn rust_signature_hint(parsed: &ParsedFunctionSignature) -> Option<String> {
     let signature = &parsed.signature;
-    if !parsed.struct_params.is_empty() || parsed.return_struct_name.is_some() {
+    if signature
+        .parameters()
+        .iter()
+        .any(|p| p.struct_name().is_some())
+        || signature.return_type.base_type().struct_name().is_some()
+    {
         return None;
     }
     let scalar_name = |interface_type| {

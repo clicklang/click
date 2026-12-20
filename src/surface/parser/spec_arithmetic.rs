@@ -180,7 +180,7 @@ impl Parser {
         let (operand, machine_type) = match click_type {
             Some(ClickType::Integer) => (LocalOperand::Integer, None),
             Some(ClickType::Program(interface_type))
-                if interface_type.is_pointer()
+                if interface_type.is_thin_pointer()
                     || matches!(
                         interface_type,
                         InterfaceType::Float32 | InterfaceType::Float64
@@ -222,11 +222,6 @@ impl Parser {
         // A declared pointer alias keeps its pointee layout. Otherwise field
         // places fall through to the width-unknown legacy field path.
         // Declaration parsing restores the enclosing struct-name scope.
-        if let Some(ClickType::CObjectPointer { struct_name, .. }) = &binding.click_type {
-            self.names
-                .struct_params
-                .insert(binding.name.clone(), struct_name.clone());
-        }
         let value = match &binding.kind {
             ContractLetBindingKind::Value(value) => Some(value),
             _ => None,
@@ -295,7 +290,7 @@ impl Parser {
                     || self
                         .machine_operand_type(value)
                         .is_some_and(|interface_type| {
-                            interface_type.is_pointer()
+                            interface_type.is_thin_pointer()
                                 || matches!(
                                     interface_type,
                                     InterfaceType::Float32 | InterfaceType::Float64
@@ -627,7 +622,7 @@ impl Parser {
                 let operand = match fields.map(|fields| &fields[index]) {
                     Some(AlgebraicFieldType::Integer) => LocalOperand::Integer,
                     Some(AlgebraicFieldType::C { interface_type, .. })
-                        if interface_type.is_pointer()
+                        if interface_type.is_thin_pointer()
                             || matches!(
                                 interface_type,
                                 InterfaceType::Float32 | InterfaceType::Float64
@@ -693,7 +688,7 @@ impl Parser {
                 crate::kernel::BindingName::Named(name),
             )) if matches!(
                 self.names.arm_binding_types.get(name),
-                Some(AlgebraicFieldType::C { interface_type, .. }) if interface_type.is_pointer()
+                Some(AlgebraicFieldType::C { interface_type, .. }) if interface_type.is_thin_pointer()
             ) =>
             {
                 true
@@ -727,7 +722,7 @@ impl Parser {
             | SyntaxTerm::CUnary {
                 op: CUnaryOp::Cast(CastShape { target_type, .. }),
                 ..
-            } if target_type.is_pointer()
+            } if target_type.is_thin_pointer()
                 || matches!(target_type, ProgramType::Float32 | ProgramType::Float64) =>
             {
                 true
@@ -744,7 +739,7 @@ impl Parser {
                 .machine_operand_type(base)
                 .and_then(|base| base.to_kernel_type().pointee_type())
                 .is_some_and(|element| {
-                    element.is_pointer()
+                    element.is_thin_pointer()
                         || matches!(element, ProgramType::Float32 | ProgramType::Float64)
                 }),
             SyntaxTerm::Binding(name)
@@ -753,26 +748,13 @@ impl Parser {
                 crate::kernel::BindingName::Named(name),
             )) => {
                 let c_only = |interface_type: &InterfaceType| {
-                    interface_type.is_pointer()
+                    interface_type.is_thin_pointer()
                         || matches!(
                             interface_type,
                             InterfaceType::Float32 | InterfaceType::Float64
                         )
                 };
-                self.theorem_pointer_params.contains(name)
-                    || self.current_local_pointers.contains(name)
-                    || self
-                        .names
-                        .program_parameter_types
-                        .get(name)
-                        .or_else(|| self.spec_parameter_types.get(name))
-                        .is_some_and(c_only)
-                    || (name == "result"
-                        && !self.names.program_parameter_types.contains_key(name)
-                        && self
-                            .current_result_interface_type
-                            .as_ref()
-                            .is_some_and(c_only))
+                self.named_operand_type(name).as_ref().is_some_and(c_only)
             }
             SyntaxTerm::ProgramExpression(ProgramExpression::TypedLoad { value_type, .. })
             | SyntaxTerm::MemoryLoad { value_type, .. }
@@ -784,7 +766,7 @@ impl Parser {
                 lowered: ProgramExpression::TypedLoad { value_type, .. },
                 ..
             } => {
-                value_type.is_pointer()
+                value_type.is_thin_pointer()
                     || matches!(value_type, ProgramType::Float32 | ProgramType::Float64)
             }
             SyntaxTerm::ProgramExpression(cast @ ProgramExpression::Cast { .. }) => {
@@ -941,9 +923,38 @@ impl Parser {
         }
     }
 
+    pub(super) fn local_operand_type(&self, name: &str) -> Option<InterfaceType> {
+        self.locals_by_function
+            .get(self.reference_binding_function.as_ref()?)?
+            .types
+            .get(name)
+            .copied()
+    }
+
+    pub(super) fn named_operand_type(&self, name: &str) -> Option<InterfaceType> {
+        if let Some(field) = self.names.arm_binding_types.get(name) {
+            return match field {
+                AlgebraicFieldType::C { interface_type, .. } => Some(*interface_type),
+                _ => None,
+            };
+        }
+        self.let_operands
+            .machine_types
+            .get(name)
+            .or_else(|| self.names.program_parameter_types.get(name))
+            .or_else(|| self.names.spec_types.get(name))
+            .copied()
+            .or_else(|| {
+                (name == "result")
+                    .then_some(self.current_result_interface_type)
+                    .flatten()
+            })
+            .or_else(|| self.local_operand_type(name))
+    }
+
     /// The machine type of an arithmetic operand, where its spelling shows
     /// it: a parameter, `result`, a suffixed constant, a load or a cast.
-    fn machine_operand_type(&self, operand: &SyntaxTerm) -> Option<InterfaceType> {
+    pub(super) fn machine_operand_type(&self, operand: &SyntaxTerm) -> Option<InterfaceType> {
         if let Some(id) = operand.generated_binder() {
             return self.let_operands.machine_types.get(&id).copied();
         }
@@ -958,18 +969,11 @@ impl Parser {
             | SyntaxTerm::ProgramBinding(name)
             | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(name),
-            )) => self
-                .names
-                .program_parameter_types
-                .get(name)
-                .or_else(|| self.spec_parameter_types.get(name))
-                .or_else(|| self.let_operands.machine_types.get(name))
-                .copied()
-                .or_else(|| {
-                    (name == "result")
-                        .then_some(self.current_result_interface_type)
-                        .flatten()
-                }),
+            )) => self.named_operand_type(name),
+            SyntaxTerm::CUnary {
+                op: CUnaryOp::Load,
+                operand,
+            } => self.machine_operand_type(operand)?.pointee(),
             SyntaxTerm::CUnary {
                 op:
                     CUnaryOp::Cast(CastShape {
@@ -978,19 +982,15 @@ impl Parser {
                     })
                     | CUnaryOp::TypedLoad(TypedLoadShape { value_type, .. }),
                 ..
-            } => Some(crate::surface::generics::interface_type_from_program_type(
-                *value_type,
-            )),
+            } => Some(InterfaceType::from(*value_type)),
             SyntaxTerm::CUnary { .. } => None,
             SyntaxTerm::ProgramExpression(lowered) => {
                 match lowered {
-                    ProgramExpression::Variable(name) if name.named().is_none() => name
-                        .program_type()
-                        .map(crate::surface::generics::interface_type_from_program_type),
+                    ProgramExpression::Variable(name) if name.named().is_none() => {
+                        name.program_type().map(InterfaceType::from)
+                    }
                     ProgramExpression::Value(value) => {
-                        Some(crate::surface::generics::interface_type_from_program_type(
-                            value.program_type(),
-                        ))
+                        Some(InterfaceType::from(value.program_type()))
                     }
                     // A Rust slice's length is a `usize`.
                     ProgramExpression::SliceLength(_) => Some(InterfaceType::UInt64(
@@ -1000,9 +1000,7 @@ impl Parser {
                     | ProgramExpression::Cast {
                         target_type: value_type,
                         ..
-                    } => Some(crate::surface::generics::interface_type_from_program_type(
-                        *value_type,
-                    )),
+                    } => Some(InterfaceType::from(*value_type)),
                     _ => None,
                 }
             }
@@ -1010,9 +1008,7 @@ impl Parser {
                 lowered: ProgramExpression::TypedLoad { value_type, .. },
                 ..
             }
-            | SyntaxTerm::MemoryLoad { value_type, .. } => Some(
-                crate::surface::generics::interface_type_from_program_type(*value_type),
-            ),
+            | SyntaxTerm::MemoryLoad { value_type, .. } => Some(InterfaceType::from(*value_type)),
             _ => None,
         }
     }

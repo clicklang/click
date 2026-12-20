@@ -2057,7 +2057,7 @@ fn trace_function_pointer_load(
         expression:
             ProgramExpression::TypedLoad {
                 pointer,
-                value_type: ProgramType::FunctionPointer(_),
+                value_type: ProgramType::Pointer(interned!(ProgramType::Function(_))),
                 ..
             },
         ..

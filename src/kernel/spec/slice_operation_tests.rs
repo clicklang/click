@@ -6,7 +6,7 @@ use super::*;
 use crate::kernel::VerificationSession;
 
 fn bytes() -> ProgramType {
-    ProgramType::SlicePointer(SliceElement::UInt8)
+    ProgramType::UInt8.slice().ptr()
 }
 
 fn value(value: ProgramValue) -> Box<SpecExpression> {
@@ -14,7 +14,7 @@ fn value(value: ProgramValue) -> Box<SpecExpression> {
 }
 
 fn thin(id: u64) -> ProgramValue {
-    crate::kernel::symbolic_call_result(ProgramType::UInt8Pointer, Variable(id))
+    crate::kernel::symbolic_call_result(ProgramType::UInt8.ptr(), Variable(id))
 }
 
 fn count(id: u64) -> OldMachineTerm {
@@ -207,7 +207,7 @@ fn slice_operations_refuse_operands_of_the_wrong_kind() {
     );
     let thin_pointer = Pointer::new(
         Address::symbolic(Variable(968025)),
-        ProgramType::UInt8Pointer,
+        ProgramType::UInt8.ptr(),
     );
     let wide = KernelTerm::shared_pointer_value(
         thin_pointer.shared().with_element_count(count_root.clone()),
@@ -266,7 +266,7 @@ fn slice_operations_refuse_operands_of_the_wrong_kind() {
     );
     assert_eq!(
         evaluated(&from_raw_parts(
-            crate::kernel::symbolic_call_result(ProgramType::VoidPointer, Variable(968_024)),
+            crate::kernel::symbolic_call_result(ProgramType::Void.ptr(), Variable(968_024)),
             ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(count(
                 968_025
             )))
@@ -313,7 +313,7 @@ fn a_slice_application_has_its_components() {
         panic!("a slice's data is a pointer value");
     };
     assert!(!data.is_wide());
-    assert_eq!(data.program_type(), ProgramType::UInt8Pointer);
+    assert_eq!(data.program_type(), ProgramType::UInt8.ptr());
     assert_eq!(
         data.address().base,
         AddressBase::PureFunctionApplication(application)

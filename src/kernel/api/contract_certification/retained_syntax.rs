@@ -1087,13 +1087,13 @@ mod tests {
         let _session = VerificationSession::enter();
         let base = Pointer::new(
             Address::symbolic(Variable(999980)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let class = CAccessClass::Scalar(CScalarClass::Int);
         let bounds = SubobjectBounds::new(base.address().clone(), OldMachineTerm::constant(4));
         let values = vec![
             base.clone(),
-            base.clone().with_type(ProgramType::VoidPointer),
+            base.clone().with_type(ProgramType::Void.ptr()),
             base.clone()
                 .with_provenance(Address::symbolic(Variable(999979))),
             base.clone()
@@ -1223,7 +1223,7 @@ mod tests {
         );
         let pointer = Pointer::new(
             Address::symbolic(Variable(999976)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let root = KernelTerm::shared_pointer_value(pointer.shared().clone());
         let shared = |memory: &SymbolicMemory| {
@@ -1645,7 +1645,7 @@ mod tests {
         };
         let index = KernelTerm::retained_native_machine_operand(MachineIntegerType::Int32, &native);
         assert!(matches!(index.node(), N::WrittenMachine(_)));
-        let base = Pointer::new(Address::null(), ProgramType::Int32Pointer).into_shared();
+        let base = Pointer::new(Address::null(), ProgramType::Int32.ptr()).into_shared();
         let mut value = base.node().clone();
         value.address = SharedAddress::new(
             value.address.block(),
@@ -2110,7 +2110,7 @@ mod tests {
         );
         let pointer = crate::kernel::Pointer::new(
             crate::kernel::Address::null(),
-            crate::kernel::ProgramType::Int32Pointer,
+            crate::kernel::ProgramType::Int32.ptr(),
         );
         let qualified = pointer.clone().with_declared_object_class(Some(
             crate::kernel::effective_type::CAccessClass::Scalar(
@@ -2240,7 +2240,7 @@ mod tests {
                         4,
                     ),
                 ),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )
         };
         let captured = |retained_state: &SymbolicMemory, address| A::ArrayRef {
@@ -2259,7 +2259,7 @@ mod tests {
         use crate::kernel::effective_type::{CAccessClass, CScalarClass};
         use crate::kernel::{Address, ObjectTypeEvidence, Pointer, ProgramType};
         let _session = VerificationSession::enter();
-        let base = Pointer::new(Address::null(), ProgramType::Int32Pointer);
+        let base = Pointer::new(Address::null(), ProgramType::Int32.ptr());
         let class = CAccessClass::Scalar(CScalarClass::Int);
         let evidence = |fingerprint| ObjectTypeEvidence {
             class: class.clone(),

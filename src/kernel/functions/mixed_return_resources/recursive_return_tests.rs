@@ -10,7 +10,7 @@ pub(super) fn recursive_definition() -> CompositeResourceDefinition {
             add(variable("p"), int32_literal(1)),
             subtract(variable("remaining"), int32_literal(1)),
         ],
-        vec![ProgramType::Int32Pointer, ProgramType::Int32],
+        vec![ProgramType::Int32.ptr(), ProgramType::Int32],
         ResourceTransferRole::Borrow,
         ResourceStateSource::Current,
     )
@@ -18,7 +18,7 @@ pub(super) fn recursive_definition() -> CompositeResourceDefinition {
     let mut definition = CompositeResourceDefinition::new(
         "finite_list",
         vec![
-            program_parameter("p", ProgramType::Int32Pointer),
+            program_parameter("p", ProgramType::Int32.ptr()),
             program_parameter("remaining", ProgramType::Int32),
         ],
         None,
@@ -51,7 +51,7 @@ pub(super) fn recursive_output(
             ResourceFact::own_composite(
                 "finite_list".into(),
                 vec![
-                    ProgramValue::pointer(pointer),
+                    crate::kernel::test_terms::int32_pointer(pointer),
                     crate::kernel::int32(remaining),
                 ],
             ),

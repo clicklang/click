@@ -3140,11 +3140,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             ClickType::Integer | ClickType::Algebraic(_) => {
                 SyntaxTerm::Binding(choice_name.clone())
             }
-            ClickType::Program(_) | ClickType::CObjectPointer { .. } => {
-                SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                    (choice_name.clone()).into(),
-                ))
-            }
+            ClickType::Program(_) => SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                (choice_name.clone()).into(),
+            )),
             ClickType::Parameter(_) => return Ok(None),
         };
         let body =

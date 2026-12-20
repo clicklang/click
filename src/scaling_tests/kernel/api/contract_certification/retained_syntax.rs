@@ -196,7 +196,7 @@ fn pointer_certification_visits_shared_address_dags_without_exporting_them() {
         for _ in 0..depth {
             offset = SharedAddressOffset::add(offset.clone(), offset);
         }
-        let base = Pointer::new(Address::null(), ProgramType::Int32Pointer).into_shared();
+        let base = Pointer::new(Address::null(), ProgramType::Int32.ptr()).into_shared();
         let mut value = base.node().clone();
         value.address = SharedAddress::new(value.address.block(), offset);
         value.provenance = value.address.clone();

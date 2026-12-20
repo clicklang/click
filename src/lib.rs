@@ -29,6 +29,10 @@
 #[global_allocator]
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+#[macro_use]
+mod types;
+pub use types::{NominalId, TypeId};
+
 pub mod cli;
 pub mod docs;
 mod id_hash;

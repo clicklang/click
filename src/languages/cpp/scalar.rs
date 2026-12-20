@@ -195,26 +195,6 @@ impl ScalarKind {
         }
     }
 
-    pub fn pointer_kernel_type(self) -> Option<ProgramType> {
-        match self {
-            Self::Int32 => Some(ProgramType::Int32Pointer),
-            Self::UInt32 => Some(ProgramType::UInt32Pointer),
-            Self::UInt8 => Some(ProgramType::UInt8Pointer),
-            Self::Parameter(name) => Some(ProgramType::ParameterPointer(name)),
-            _ => None,
-        }
-    }
-
-    pub fn pointer_proof_type(self) -> Option<InterfaceType> {
-        match self {
-            Self::Int32 => Some(InterfaceType::Int32Pointer),
-            Self::UInt32 => Some(InterfaceType::UInt32Pointer),
-            Self::UInt8 => Some(InterfaceType::UInt8Pointer),
-            Self::Parameter(name) => Some(InterfaceType::ParameterPointer(name)),
-            _ => None,
-        }
-    }
-
     pub fn parse_literal(self, value: &str) -> Option<ScalarLiteral> {
         let ty = MachineIntegerType::from_program_type(self.kernel_type())?;
         let value = MachineIntegerConstant::parse_decimal(ty.format(), value)?;

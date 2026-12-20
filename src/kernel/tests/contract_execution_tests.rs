@@ -448,7 +448,7 @@ fn borrowed_contract_input_refuses_an_owned_clause_inside_a_viewed_range() {
     let function = program_function(
         ProgramType::Int32,
         "overlapping_reader",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         program_return(crate::kernel::program_expression::load(
             crate::kernel::program_expression::variable("p"),
         )),
@@ -570,8 +570,8 @@ fn owner_authorized_aggregate_copy_into_a_lent_range_requires_separation() {
         ProgramType::Void,
         "copy_struct_over_lent_field",
         vec![
-            program_parameter("s", ProgramType::Int32Pointer),
-            program_parameter("t", ProgramType::Int32Pointer),
+            program_parameter("s", ProgramType::Int32.ptr()),
+            program_parameter("t", ProgramType::Int32.ptr()),
         ],
         program_copy_aggregate(
             crate::kernel::program_expression::variable("s"),
@@ -647,7 +647,7 @@ fn owner_authorized_write_into_a_lent_range_is_refused() {
     let function = program_function(
         ProgramType::Void,
         "write_owned_lent_cell",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         program_store(
             crate::kernel::program_expression::variable("p"),
             crate::kernel::program_expression::int32_literal(9),
@@ -729,7 +729,7 @@ fn owner_authorized_same_value_store_into_a_lent_range_is_refused() {
     let function = program_function(
         ProgramType::Void,
         "store_the_same_value_into_a_lent_cell",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         program_store(
             crate::kernel::program_expression::variable("p"),
             crate::kernel::program_expression::int32_literal(9),
@@ -830,7 +830,7 @@ fn addressable_parameter_gets_a_fresh_callee_stack_slot() {
         "addressable_parameter",
         vec![program_parameter("n", ProgramType::Int32)],
         program_seq(
-            program_declare("p", ProgramType::Int32Pointer),
+            program_declare("p", ProgramType::Int32.ptr()),
             program_seq(
                 program_assign("p", crate::kernel::program_expression::addr_of("n")),
                 program_return(crate::kernel::program_expression::variable("n")),
@@ -1527,7 +1527,7 @@ fn verified_function_rule_coerces_null_constants_in_contract_views() {
     let helper = program_function(
         ProgramType::Int32,
         "pointer_is_null",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         program_return(crate::kernel::program_expression::int32_literal(1)),
     )
     .with_contract(
@@ -1598,7 +1598,7 @@ fn verified_function_rule_does_not_publish_one_spec_alias_path() {
     let helper = program_function(
         ProgramType::Int32,
         "opaque_alias_probe",
-        vec![program_parameter("q", ProgramType::Int32Pointer)],
+        vec![program_parameter("q", ProgramType::Int32.ptr())],
         program_return(crate::kernel::program_expression::int32_literal(0)),
     )
     .with_contract(
@@ -1656,9 +1656,9 @@ fn verified_function_rule_does_not_publish_one_spec_alias_path() {
 fn opaque_pointer_result_can_alias_its_argument() {
     let argument = Address::new("heap".into(), AddressOffset::constant(0));
     let helper = program_function(
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
         "opaque_identity_pointer",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         program_return(crate::kernel::program_expression::variable("p")),
     )
     .with_contract(
@@ -2292,7 +2292,7 @@ fn exceptional_direct_rule_boundary_excludes_mutable_effects() {
     let function = program_function(
         ProgramType::Int32,
         "effectful_throw",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         ProgramStatement::Throw(crate::kernel::program_expression::int32_literal(7)),
     )
     .with_int32_exceptional_outcome()
@@ -4005,7 +4005,7 @@ fn an_if_arms_local_stops_existing_when_the_arm_is_left() {
                 crate::kernel::program_expression::int32_literal(0),
             ),
             program_seq(
-                program_declare("p", ProgramType::Int32Pointer),
+                program_declare("p", ProgramType::Int32.ptr()),
                 program_seq(
                     program_assign("p", crate::kernel::program_expression::addr_of("anchor")),
                     program_seq(
@@ -4067,7 +4067,7 @@ fn a_loop_bodys_local_stops_existing_at_the_back_edge() {
                 crate::kernel::program_expression::int32_literal(0),
             ),
             program_seq(
-                program_declare("p", ProgramType::Int32Pointer),
+                program_declare("p", ProgramType::Int32.ptr()),
                 program_seq(
                     program_assign("p", crate::kernel::program_expression::addr_of("anchor")),
                     program_seq(
@@ -4133,7 +4133,7 @@ fn a_loop_bodys_local_stops_existing_on_break() {
                 crate::kernel::program_expression::int32_literal(0),
             ),
             program_seq(
-                program_declare("p", ProgramType::Int32Pointer),
+                program_declare("p", ProgramType::Int32.ptr()),
                 program_seq(
                     program_assign("p", crate::kernel::program_expression::addr_of("anchor")),
                     program_seq(
@@ -4187,7 +4187,7 @@ fn a_switch_bodys_local_stops_existing_when_the_switch_is_left() {
                 crate::kernel::program_expression::int32_literal(0),
             ),
             program_seq(
-                program_declare("p", ProgramType::Int32Pointer),
+                program_declare("p", ProgramType::Int32.ptr()),
                 program_seq(
                     program_assign("p", crate::kernel::program_expression::addr_of("anchor")),
                     program_seq(
@@ -4234,7 +4234,7 @@ fn an_outer_locals_address_survives_an_inner_scope() {
         program_seq(
             program_assign("outer", crate::kernel::program_expression::int32_literal(5)),
             program_seq(
-                program_declare("p", ProgramType::Int32Pointer),
+                program_declare("p", ProgramType::Int32.ptr()),
                 program_seq(
                     program_assign("p", crate::kernel::program_expression::addr_of("outer")),
                     program_seq(
@@ -4509,8 +4509,8 @@ fn aggregate_copy_requires_write_authority_for_each_destination_field() {
         ProgramType::Void,
         "copy_fields",
         vec![
-            program_parameter("target", ProgramType::Int32Pointer),
-            program_parameter("source", ProgramType::Int32Pointer),
+            program_parameter("target", ProgramType::Int32.ptr()),
+            program_parameter("source", ProgramType::Int32.ptr()),
         ],
         program_copy_aggregate(
             crate::kernel::program_expression::variable("target"),
@@ -4655,7 +4655,7 @@ mod scaling_tests {
 #[test]
 fn cloned_functions_and_specifications_share_their_contracts() {
     let parameters = (0..8)
-        .map(|index| program_parameter(format!("p{index}"), ProgramType::Int32Pointer))
+        .map(|index| program_parameter(format!("p{index}"), ProgramType::Int32.ptr()))
         .collect::<Vec<_>>();
     let function = program_function(
         ProgramType::Int32,

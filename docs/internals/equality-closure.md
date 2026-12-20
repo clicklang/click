@@ -1179,9 +1179,9 @@ is unknown: scalar arithmetic or state transport may justify an equality
 outside this closure, but permission lookup cannot search for that evidence.
 Candidate delivery is lazy; equality selects the
 occurrence's own start and the ordinary checker still validates its quantity,
-access mode, and bounds. The logical four-byte pointer-slot convention remains
-unchanged, including interior reads of longer int32 ranges, which cannot use
-the whole-cell path. Unrelated scalar equality does not disable this cell
+access mode, and bounds. Candidate selection and the final check use the same access
+width in bytes. An eight-byte read needs both cells of a two-element
+`int32` range, including when the value is a pointer. Unrelated scalar equality does not disable this cell
 fragment. The same address payload supplies fold candidates, whose coverage
 and consumption checks remain authoritative. Cold lookups cannot trigger full
 input registration; the shared classifier uses retained evidence or refuses

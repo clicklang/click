@@ -807,13 +807,11 @@ pub(in crate::kernel) fn apply_program_add(
                 return Vec::new();
             };
             let Some(byte_width) = pointer_value_step_width(&pointer, left_step_width) else {
-                return vec![ExpressionPath {
-                    outcome: ExpressionOutcome::RuntimeError(
-                        RuntimeError::IndeterminatePointeeType,
-                    ),
+                return vec![pointer_stride_error(
+                    RuntimeError::IndeterminatePointeeType,
                     facts,
                     obligations,
-                }];
+                )];
             };
             let pointer = gnu_void_arithmetic_operand(pointer);
             pointer_offset_by_index_paths(
@@ -832,13 +830,11 @@ pub(in crate::kernel) fn apply_program_add(
                 return Vec::new();
             };
             let Some(byte_width) = pointer_value_step_width(&pointer, right_step_width) else {
-                return vec![ExpressionPath {
-                    outcome: ExpressionOutcome::RuntimeError(
-                        RuntimeError::IndeterminatePointeeType,
-                    ),
+                return vec![pointer_stride_error(
+                    RuntimeError::IndeterminatePointeeType,
                     facts,
                     obligations,
-                }];
+                )];
             };
             let pointer = gnu_void_arithmetic_operand(pointer);
             pointer_offset_by_index_paths(
@@ -2301,7 +2297,7 @@ pub(in crate::kernel) fn apply_program_bitwise_not(
 /// pointer was formed from. Linux's `container_of` steps back from a member
 /// this way.
 fn gnu_void_arithmetic_operand(pointer: Pointer) -> Pointer {
-    if pointer.program_type() == ProgramType::VoidPointer {
+    if pointer.program_type() == ProgramType::Void.ptr() {
         pointer.with_root_bounds()
     } else {
         pointer
@@ -2314,21 +2310,35 @@ pub(super) fn pointer_value_step_width(
 ) -> Option<u32> {
     // GNU C treats void-pointer arithmetic as byte arithmetic. Other
     // pointers still require the expression's existing pointee evidence.
-    if pointer.program_type() == ProgramType::VoidPointer {
+    if pointer.program_type() == ProgramType::Void.ptr() {
         Some(1)
     } else {
         expression_width
     }
 }
 
+/// A comparison or difference has a shared element size. Either
+/// expression can supply it. Two absent widths establish no stride.
 fn pointer_operation_step_width(
     left_step_width: Option<u32>,
     right_step_width: Option<u32>,
-) -> Option<u32> {
+) -> Result<u32, RuntimeError> {
     match (left_step_width, right_step_width) {
-        (Some(left), Some(right)) if left != right => None,
-        (Some(width), _) | (_, Some(width)) => Some(width),
-        (None, None) => Some(4),
+        (Some(left), Some(right)) if left != right => Err(RuntimeError::TypeMismatch),
+        (Some(width), _) | (_, Some(width)) => Ok(width),
+        (None, None) => Err(RuntimeError::IndeterminatePointeeType),
+    }
+}
+
+fn pointer_stride_error(
+    error: RuntimeError,
+    facts: ExecutionFacts,
+    obligations: Vec<ProofObligation>,
+) -> ExpressionPath {
+    ExpressionPath {
+        outcome: ExpressionOutcome::RuntimeError(error),
+        facts,
+        obligations,
     }
 }
 
@@ -3077,9 +3087,12 @@ pub(super) fn apply_program_comparison(
             if !pointer_types_compatible(&left, &right) {
                 return vec![program_type_mismatch_expression_path(facts, obligations)];
             }
-            let Some(byte_width) = pointer_operation_step_width(left_step_width, right_step_width)
-            else {
-                return vec![program_type_mismatch_expression_path(facts, obligations)];
+            let byte_width = match pointer_operation_step_width(
+                pointer_value_step_width(&left, left_step_width),
+                pointer_value_step_width(&right, right_step_width),
+            ) {
+                Ok(width) => width,
+                Err(error) => return vec![pointer_stride_error(error, facts, obligations)],
             };
             apply_same_allocation_pointer_operation(
                 state,
@@ -3222,11 +3235,12 @@ pub(in crate::kernel) fn apply_program_subtract(
             let Some(right) = promote_program_path_value(right, MachineIntegerType::Int32) else {
                 return Vec::new();
             };
-            let Some(byte_width) = pointer_operation_step_width(
-                pointer_value_step_width(&pointer, left_step_width),
-                None,
-            ) else {
-                return vec![program_type_mismatch_expression_path(facts, obligations)];
+            let Some(byte_width) = pointer_value_step_width(&pointer, left_step_width) else {
+                return vec![pointer_stride_error(
+                    RuntimeError::IndeterminatePointeeType,
+                    facts,
+                    obligations,
+                )];
             };
             let pointer = gnu_void_arithmetic_operand(pointer);
             pointer_offset_by_elements_paths(
@@ -3248,11 +3262,12 @@ pub(in crate::kernel) fn apply_program_subtract(
             ProgramValue::Pointer(pointer),
             right @ (ProgramValue::UInt32(_) | ProgramValue::Int64(_) | ProgramValue::UInt64(_)),
         ) => {
-            let Some(byte_width) = pointer_operation_step_width(
-                pointer_value_step_width(&pointer, left_step_width),
-                None,
-            ) else {
-                return vec![program_type_mismatch_expression_path(facts, obligations)];
+            let Some(byte_width) = pointer_value_step_width(&pointer, left_step_width) else {
+                return vec![pointer_stride_error(
+                    RuntimeError::IndeterminatePointeeType,
+                    facts,
+                    obligations,
+                )];
             };
             let pointer = gnu_void_arithmetic_operand(pointer);
             let (offset, unsigned) = match right {
@@ -3342,11 +3357,12 @@ pub(in crate::kernel) fn apply_program_subtract(
             if left.program_type() != right.program_type() {
                 return vec![program_type_mismatch_expression_path(facts, obligations)];
             }
-            let Some(byte_width) = pointer_operation_step_width(
+            let byte_width = match pointer_operation_step_width(
                 pointer_value_step_width(&left, left_step_width),
                 pointer_value_step_width(&right, right_step_width),
-            ) else {
-                return vec![program_type_mismatch_expression_path(facts, obligations)];
+            ) {
+                Ok(width) => width,
+                Err(error) => return vec![pointer_stride_error(error, facts, obligations)],
             };
             // C 6.5.6p9: both pointers point into the same array object. The
             // same-object check below compares whole objects; an array that is
@@ -7891,7 +7907,7 @@ mod word_tag_tests {
     fn exact_pointer_addition_retains_tagged_carrier_for_variable_tags_and_drops_literal_zero() {
         let _session = crate::kernel::VerificationSession::enter();
         let target = Address::symbolic(Variable(997_075));
-        let pointer = Pointer::new(target.clone(), ProgramType::UInt64Pointer);
+        let pointer = Pointer::new(target.clone(), ProgramType::UInt64.ptr());
         let exact = ProgramValue::PointerInteger(PointerIntegerValue {
             numeric: Box::new(ProgramValue::UInt64(
                 crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::integer_address(
@@ -8074,7 +8090,7 @@ mod pointer_domain_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let value = Pointer::new(
             Address::symbolic(Variable(1013100)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let selected = value.clone().with_bounds(Some(SubobjectBounds::new(
             value.address().clone(),

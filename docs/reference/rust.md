@@ -104,6 +104,12 @@ under; it loads only while that profile is current. `click capture`
 refreshes it into schema 9; a Click release or semantic-profile change also
 requires refresh. Normal verification never rewrites a lock.
 
+The typed decoder records the pointee of each reference, including array
+bounds and slice element types. The `compositional-pointee-types-v1`
+semantic profile requires a fresh `click capture` for older projects.
+The saved artifact is still Charon output. The decoder's internal schema
+and the lock schema have independent versions.
+
 ## Locked crates and qualified declarations
 
 A unit with a `crate` object gives an explicit crate root and compiler

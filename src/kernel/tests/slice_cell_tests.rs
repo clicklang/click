@@ -15,13 +15,13 @@ fn count(id: u64) -> OldMachineTerm {
 fn wide(pointer: u64, length: u64) -> Pointer {
     Pointer::new(
         Address::symbolic(Variable(pointer)),
-        ProgramType::UInt8Pointer,
+        ProgramType::UInt8.ptr(),
     )
     .with_element_count(count(length))
 }
 
 fn bytes() -> ProgramType {
-    ProgramType::SlicePointer(SliceElement::UInt8)
+    ProgramType::UInt8.slice().ptr()
 }
 
 fn cell(offset: i64) -> Address {
@@ -95,16 +95,16 @@ fn a_slice_cell_answers_no_partial_or_retyped_read() {
     let s = wide(961_010, 961_011);
     let memory = SymbolicMemory::new().store(cell(0), ProgramValue::Pointer(s));
     for (offset, value_type) in [
-        (0, ProgramType::UInt8Pointer),
-        (0, ProgramType::VoidPointer),
+        (0, ProgramType::UInt8.ptr()),
+        (0, ProgramType::Void.ptr()),
         (0, ProgramType::UInt64),
         (8, ProgramType::UInt64),
-        (8, ProgramType::UInt8Pointer),
+        (8, ProgramType::UInt8.ptr()),
         (0, ProgramType::Int32),
         (4, ProgramType::Int32),
         (12, ProgramType::UInt32),
         (9, ProgramType::UInt8),
-        (0, ProgramType::SlicePointer(SliceElement::Str)),
+        (0, ProgramType::Str.ptr()),
     ] {
         let outcome = load(&memory, offset, value_type);
         assert!(refused(&outcome), "{offset} {value_type:?}: {outcome:?}");
@@ -148,7 +148,7 @@ fn a_store_into_a_slice_cell_ends_it() {
     let thin = |id| {
         ProgramValue::Pointer(Pointer::new(
             Address::symbolic(Variable(id)),
-            ProgramType::UInt8Pointer,
+            ProgramType::UInt8.ptr(),
         ))
     };
     let memory = store(
@@ -161,7 +161,7 @@ fn a_store_into_a_slice_cell_ends_it() {
         ProgramValue::Pointer(s.clone()),
     );
     for (offset, old) in [(0, thin(961_025)), (8, thin(961_026))] {
-        let outcome = load(&memory, offset, ProgramType::UInt8Pointer);
+        let outcome = load(&memory, offset, ProgramType::UInt8.ptr());
         assert_ne!(
             outcome,
             ExpressionOutcome::Value(old),
@@ -248,12 +248,9 @@ fn a_read_of_an_unknown_slice_cell_names_its_parts() {
     let text = loaded_slice(&logical_load(
         &SymbolicMemory::new(),
         0,
-        ProgramType::SlicePointer(SliceElement::Str),
+        ProgramType::Str.ptr(),
     ));
-    assert_eq!(
-        text.program_type(),
-        ProgramType::SlicePointer(SliceElement::Str)
-    );
+    assert_eq!(text.program_type(), ProgramType::Str.ptr());
     assert_eq!(text.len(), read.len());
 }
 
@@ -302,7 +299,7 @@ fn slice_and_thin_reads_of_one_cell_stay_apart() {
     let _session = VerificationSession::enter();
     let thin = Pointer::new(
         Address::symbolic(Variable(961_046)),
-        ProgramType::UInt8Pointer,
+        ProgramType::UInt8.ptr(),
     );
     let memory = SymbolicMemory::new().store(cell(0), ProgramValue::Pointer(thin));
     let read = loaded_slice(&logical_load(&memory, 0, bytes()));

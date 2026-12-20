@@ -897,7 +897,7 @@ mod tests {
         let ty = KernelType::Program(format.program_type());
         let pointer = Pointer::new(
             Address::symbolic(Variable(996_031)),
-            ProgramType::UInt8Pointer,
+            ProgramType::UInt8.ptr(),
         );
         let mut scrutinee = KernelMatch::test_scrutinee(vec![]);
         scrutinee.node = AlgebraicTermNode::Constructor {
@@ -1384,14 +1384,14 @@ mod tests {
         };
         let native = OldMachineTerm::AlgebraicMatch {
             scrutinee: Box::new(KernelMatch::test_scrutinee(vec![
-                AlgebraicValueType::Program(ProgramType::Int32Pointer),
+                AlgebraicValueType::Program(ProgramType::Int32.ptr()),
             ])),
             arms: vec![AlgebraicBitvectorMatchArm {
                 variant: "Arm".into(),
                 binding_names: Default::default(),
                 bindings: vec![AlgebraicValue::Program(ProgramValue::typed_pointer(
                     Address::symbolic(bound),
-                    ProgramType::Int32Pointer,
+                    ProgramType::Int32.ptr(),
                 ))],
                 body: OldMachineTerm::written_binary(
                     MachineIntegerType::Int32,
@@ -1428,7 +1428,7 @@ mod tests {
         let class = CAccessClass::Struct(CStructClass::opaque("RetainedPointer"));
         let original = ProgramValue::typed_pointer(
             Address::symbolic(Variable(991940)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let replacement = original
             .clone()
@@ -1443,7 +1443,7 @@ mod tests {
         };
         let variants: std::sync::Arc<[AlgebraicVariantType]> = vec![AlgebraicVariantType {
             name: "Box".into(),
-            fields: vec![AlgebraicValueType::Program(ProgramType::Int32Pointer)],
+            fields: vec![AlgebraicValueType::Program(ProgramType::Int32.ptr())],
         }]
         .into();
         let ty = AlgebraicType {

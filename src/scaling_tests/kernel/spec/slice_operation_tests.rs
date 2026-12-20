@@ -111,7 +111,7 @@ fn reading_a_typed_application_count_does_not_walk_its_arguments() {
                 .map(|id| PureFunctionArgument::Value(crate::kernel::int32(count(id))))
                 .collect(),
         );
-        let pointer = pure_slice_application_value(&application, SliceElement::UInt8, bytes());
+        let pointer = pure_slice_application_value(&application, bytes());
         let value = SpecValue::Shared(KernelTerm::shared_pointer_value(pointer.shared().clone()));
         let exports = KernelTermExport::machine_export_count();
         let (length, work) =

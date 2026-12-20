@@ -1016,8 +1016,7 @@ impl MemoryStateLabels {
         else {
             return;
         };
-        let string = slice.program_type()
-            == crate::kernel::ProgramType::SlicePointer(crate::kernel::SliceElement::Str);
+        let string = slice.program_type() == crate::kernel::ProgramType::Str.ptr();
         if self.recorded_slices.len() < 128
             && !self
                 .recorded_slices
@@ -3957,7 +3956,7 @@ mod tests {
                 .each_ref()
                 .map(|p| KernelTerm::float_read(format, p.clone(), cell.shared().clone()));
             let parameters = ["first", "second", "expression", "declared"]
-                .map(|name| ImportedParameter::new(interface, name.into(), None));
+                .map(|name| ImportedParameter::new(interface, name.into()));
             let arguments = [&reads[0], &reads[1], &compound, &variable]
                 .map(|root| ProgramExpression::value(ExecutionValue::Shared(root.clone())));
             let mut labels =
@@ -4373,7 +4372,7 @@ mod tests {
     fn pointer_equality_diagnostic_keeps_provenance_distinct_at_the_same_address() {
         use crate::kernel::{Pointer, ProgramType, SubobjectBounds};
         let address = Address::symbolic(Variable(10993745));
-        let left = Pointer::new(address.clone(), ProgramType::Int32Pointer);
+        let left = Pointer::new(address.clone(), ProgramType::Int32.ptr());
         let right = left.clone().with_bounds(Some(SubobjectBounds::new(
             address,
             OldMachineTerm::uint64_constant(4),

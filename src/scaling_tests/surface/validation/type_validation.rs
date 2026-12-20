@@ -238,7 +238,7 @@ fn memory_lambda_validation_scales_with_reads_and_ignores_unrelated_bindings() {
             let mut level = (0..size)
                 .map(|index| {
                     let name = format!("capture{index}");
-                    variables.insert(name.clone(), InterfaceType::Int32Pointer);
+                    variables.insert(name.clone(), InterfaceType::Int32.ptr());
                     SyntaxTerm::Index(
                         Box::new(SyntaxTerm::Binding(name)),
                         Box::new(SyntaxTerm::Binding("x".into())),

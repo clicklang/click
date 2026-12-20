@@ -47,7 +47,7 @@ fn retaining_pointer_read_results_ignores_unrelated_read_definitions() {
         for n in 0..unrelated {
             memory.symbolic_pointer_load_here(
                 &Address::symbolic(Variable(1019000 + n)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             );
         }
         let mut samples = Vec::new();
@@ -56,7 +56,7 @@ fn retaining_pointer_read_results_ignores_unrelated_read_definitions() {
                 .map(|n| {
                     memory.symbolic_pointer_load_here(
                         &Address::symbolic(Variable(1020000 + n)),
-                        ProgramType::Int32Pointer,
+                        ProgramType::Int32.ptr(),
                     )
                 })
                 .collect::<Vec<_>>();
@@ -89,7 +89,7 @@ fn pointer_branch_handoffs_retain_selected_dags_without_export() {
     let _session = crate::kernel::VerificationSession::enter();
     let value = Pointer::new(
         Address::symbolic(Variable(1026300)),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     )
     .into_shared();
     for unrelated in [0, 128, 512] {
@@ -108,7 +108,7 @@ fn pointer_branch_handoffs_retain_selected_dags_without_export() {
             }
             let root = KernelTerm::shared_pointer_call(
                 KernelTerm::checked_call(
-                    KernelType::Program(ProgramType::Int32Pointer),
+                    KernelType::Program(ProgramType::Int32.ptr()),
                     "selected".into(),
                     vec![argument],
                 ),
@@ -134,7 +134,7 @@ fn pointer_local_bindings_preserve_prepared_dags_at_constant_work() {
     let _session = crate::kernel::VerificationSession::enter();
     let payload = Pointer::new(
         Address::symbolic(Variable(1027200)),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     )
     .into_shared();
     for unrelated in [0, 128, 512] {
@@ -150,7 +150,7 @@ fn pointer_local_bindings_preserve_prepared_dags_at_constant_work() {
         state.locals.set_retained_typed_with_all_qualifiers(
             "selected",
             ExecutionValue::Shared(KernelTerm::shared_pointer_value(payload.clone())),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
             false,
             false,
             false,
@@ -169,7 +169,7 @@ fn pointer_local_bindings_preserve_prepared_dags_at_constant_work() {
             }
             let root = KernelTerm::shared_pointer_call(
                 KernelTerm::checked_call(
-                    KernelType::Program(ProgramType::Int32Pointer),
+                    KernelType::Program(ProgramType::Int32.ptr()),
                     "local_source".into(),
                     vec![argument],
                 ),
@@ -181,7 +181,7 @@ fn pointer_local_bindings_preserve_prepared_dags_at_constant_work() {
                     state.locals.set_retained_typed_with_all_qualifiers(
                         "selected",
                         ExecutionValue::Shared(root.clone()),
-                        ProgramType::Int32Pointer,
+                        ProgramType::Int32.ptr(),
                         false,
                         n % 2 == 0,
                         false,
@@ -233,11 +233,11 @@ fn retained_pointer_cells_do_not_export_prepared_dags_or_scan_sibling_cells() {
             }
             let pointer = Pointer::new(
                 Address::symbolic(Variable(1027701 + size)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             );
             let root = KernelTerm::shared_pointer_call(
                 KernelTerm::checked_call(
-                    KernelType::Program(ProgramType::Int32Pointer),
+                    KernelType::Program(ProgramType::Int32.ptr()),
                     "stored".into(),
                     vec![argument],
                 ),
@@ -627,7 +627,7 @@ fn algebraic_storage_comparison_is_constant_for_equal_dags() {
         let pointer = |variable| {
             Pointer::new(
                 Address::symbolic(Variable(variable)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )
         };
         let mut roots = [pointer(998740), pointer(998740), pointer(998741)].map(|pointer| {
@@ -723,7 +723,7 @@ fn algebraic_storage_rekey_looks_up_unchanged_fields() {
         let pointer = |variable| {
             ExecutionValue::retain_formed_pointer(ProgramValue::Pointer(Pointer::new(
                 Address::symbolic(Variable(variable)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )))
             .common_operand()
         };
@@ -858,7 +858,7 @@ fn pointer_storage_keys_keep_growing_offsets_shared_and_session_scoped() {
     for size in [16, 64, 256] {
         let value = Pointer::new(
             Address::symbolic(Variable(998760)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         )
         .into_shared();
         let mut payload = value.node().clone();
@@ -937,7 +937,7 @@ fn pointer_storage_comparison_visits_shared_offset_pairs_once() {
         }
         let value = Pointer::new(
             Address::symbolic(Variable(998766)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         )
         .into_shared();
         let values = offsets.map(|offset| {

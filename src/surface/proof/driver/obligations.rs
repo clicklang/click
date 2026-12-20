@@ -1537,7 +1537,6 @@ fn unproved_step_requirement(
             &requirement.proposition,
             context.parameter_binding(),
             context.function_environment,
-            Some(context.spec_definitions.predicates),
         );
         return Ok(error.with_rewritten_place(|reason| Some(format!("{reason}; {description}"))));
     }

@@ -925,7 +925,7 @@ mod tests {
         let protocol = AssumedMutexProtocol::bind(&state, root.usage).unwrap();
         let definition = CompositeResourceDefinition::new(
             "counter_state",
-            vec![ProgramParameter::new("p", ProgramType::Int32Pointer)],
+            vec![ProgramParameter::new("p", ProgramType::Int32.ptr())],
             None,
             false,
             vec![],

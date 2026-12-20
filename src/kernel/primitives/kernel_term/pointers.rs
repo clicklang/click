@@ -511,7 +511,7 @@ mod tests {
                 )),
                 Some(Address::symbolic(Variable(1000003))),
             ),
-            ProgramType::VoidPointer,
+            ProgramType::Void.ptr(),
         );
         let qualifiers = pointer.qualifiers_mut();
         qualifiers.object_class = Some(class.clone());
@@ -522,7 +522,7 @@ mod tests {
     /// [`complete_source`] at an element pointer type, the thin part a
     /// slice is built from (`int32*`, widened to `[int32]`).
     pub(super) fn element_source() -> Pointer {
-        complete_source().with_type(ProgramType::Int32Pointer)
+        complete_source().with_type(ProgramType::Int32.ptr())
     }
     /// A setter given the value the pointer already holds keeps its handle,
     /// so a rewrite that changes nothing yields the same term.

@@ -535,7 +535,10 @@ fn theorem_has_certification_binders(theorem: &TheoremDefinition) -> bool {
     theorem.parameters().iter().all(|parameter| {
         matches!(
             parameter.click_type(),
-            ClickType::Program(InterfaceType::Int32 | InterfaceType::FunctionPointer(_))
+            ClickType::Program(
+                InterfaceType::Int32
+                    | InterfaceType::Pointer(interned!(InterfaceType::Function(_)))
+            )
         )
     })
 }
@@ -610,7 +613,7 @@ fn verify_click_file_theorems_with_environment(
         SpecDefinitions::of_file(
             &predicate_environment,
             &click_function_environment,
-            &file.struct_sizes,
+            &file.record_sizes,
         )
         .with_resources(&resource_environment),
         function_environment,
@@ -725,7 +728,7 @@ fn verify_click_file_theorem_context(
     let spec_definitions = SpecDefinitions::of_file(
         &predicate_environment,
         &click_function_environment,
-        &file.struct_sizes,
+        &file.record_sizes,
     )
     .with_resources(&resource_environment);
 
@@ -2338,7 +2341,7 @@ fn verify_program_in_context(
         let spec_definitions = SpecDefinitions::of_file(
             &predicate_environment,
             &click_function_environment,
-            &file.struct_sizes,
+            &file.record_sizes,
         )
         .with_resources(&resource_environment);
 
@@ -2482,7 +2485,7 @@ fn verify_program_in_context(
     let spec_definitions = SpecDefinitions::of_file(
         &predicate_environment,
         &click_function_environment,
-        &file.struct_sizes,
+        &file.record_sizes,
     )
     .with_resources(&resource_environment);
 
@@ -3854,31 +3857,48 @@ pub(in crate::surface) fn c_statement_calls(
     c_statement_calls_recording(function, &mut BTreeSet::new())
 }
 
-fn source_struct_names(
-    bindings: &BTreeMap<crate::kernel::BindingName, String>,
-) -> BTreeMap<String, String> {
-    let mut names: BTreeMap<String, Option<String>> = BTreeMap::new();
-    for (binding, ty) in bindings {
-        let Some(spelling) = binding
-            .reference_referent()
-            .unwrap_or(binding)
-            .source_spelling()
-        else {
-            continue;
-        };
-        names
-            .entry(spelling.to_owned())
-            .and_modify(|previous| {
-                if previous.as_ref() != Some(ty) {
-                    *previous = None;
-                }
-            })
-            .or_insert_with(|| Some(ty.clone()));
+impl parser::FunctionLocals {
+    fn for_function(function: &crate::languages::interface::ImportedFunction) -> Self {
+        // Resolve a bare spelling only if all its declarations agree. A
+        // qualified reference retains the exact type even across shadowing.
+        let mut types: BTreeMap<String, Option<InterfaceType>> = BTreeMap::new();
+        for (binding, &ty) in function.local_types() {
+            let Some(name) = binding
+                .reference_referent()
+                .unwrap_or(binding)
+                .source_spelling()
+            else {
+                continue;
+            };
+            types
+                .entry(name.into())
+                .and_modify(|prior| {
+                    if *prior != Some(ty) {
+                        *prior = None;
+                    }
+                })
+                .or_insert(Some(ty));
+        }
+        Self {
+            execution_name: Some(function.name().to_string()),
+            types: types
+                .into_iter()
+                .filter_map(|(name, ty)| Some((name, ty?)))
+                .collect(),
+            references: function
+                .local_references()
+                .iter()
+                .filter_map(|name| name.source_spelling().map(str::to_owned))
+                .collect(),
+            loop_iterators: function.loop_iterators().to_vec(),
+        }
     }
-    names
-        .into_iter()
-        .filter_map(|(name, ty)| Some((name, ty?)))
-        .collect()
+
+    fn struct_values(&self) -> impl Iterator<Item = (String, String)> {
+        self.types
+            .iter()
+            .filter_map(|(name, ty)| Some((name.clone(), ty.struct_name()?.to_owned())))
+    }
 }
 
 /// [`c_statement_calls`], with built-in operations recorded beside call dependencies.
@@ -3892,7 +3912,10 @@ fn c_statement_calls_recording(
     ) {
         match statement {
             syntax::CStatement::Declare {
-                interface_type: crate::languages::interface::InterfaceType::FunctionPointer(_),
+                interface_type:
+                    crate::languages::interface::InterfaceType::Pointer(
+                        interned!(crate::languages::interface::InterfaceType::Function(_)),
+                    ),
                 name,
                 ..
             } => {
@@ -4096,7 +4119,9 @@ fn c_statement_calls_recording(
         .filter(|parameter| {
             matches!(
                 parameter.interface_type(),
-                crate::languages::interface::InterfaceType::FunctionPointer(_)
+                crate::languages::interface::InterfaceType::Pointer(interned!(
+                    crate::languages::interface::InterfaceType::Function(_)
+                ))
             )
         })
         .map(|parameter| parameter.name().to_string())
@@ -4912,7 +4937,7 @@ impl parser::ProgramLayouts {
     /// execution. A prepared program exposes no globals or unions.
     fn of_execution(execution: &crate::languages::PreparedExecution, cpp: bool) -> Self {
         let mut tables = parser::ProgramLayouts {
-            struct_layouts: execution.layouts.clone(),
+            struct_layouts: (*execution.layouts).clone(),
             record_spellings: execution.record_spellings.clone(),
             rust_binding_conversions: std::sync::Arc::new(
                 execution.rust_binding_conversions.clone(),
@@ -4946,8 +4971,6 @@ impl parser::ProgramLayouts {
                         .map(|capture| FunctionParameter {
                             click_type: ClickType::Program(capture.interface_type()),
                             name: capture.name().to_string(),
-                            struct_name: None,
-                            function_pointer_signature: None,
                             constant: false,
                             pointee_constant: false,
                             reference: false,
@@ -4955,9 +4978,10 @@ impl parser::ProgramLayouts {
                         .collect(),
                 );
             }
+            let locals = parser::FunctionLocals::for_function(function);
             tables.aggregate_objects.insert(
                 function.source_name().to_string(),
-                source_struct_names(function.local_struct_values()),
+                locals.struct_values().collect(),
             );
             if let Some(interface) = function.trait_interface()
                 && let Some(interface) = source_names.get(interface)
@@ -4993,8 +5017,8 @@ impl parser::ProgramLayouts {
                 .chain([function.return_type()])
             {
                 // An enum or a `Vec` a parameter or result holds or refers to.
-                if let InterfaceType::Parameter(enum_type)
-                | InterfaceType::ParameterPointer(enum_type) = interface_type
+                if let InterfaceType::Parameter(enum_type) =
+                    interface_type.pointee().unwrap_or(interface_type)
                     && (enum_type.is_enum()
                         || generics::primitive_instance_of(enum_type.name()).is_some())
                 {
@@ -5067,24 +5091,9 @@ impl parser::ProgramLayouts {
                     .virtual_dispatches
                     .insert(function.source_name().to_string());
             }
-            tables.local_struct_pointers.insert(
-                function.source_name().to_string(),
-                parser::FunctionLocals {
-                    execution_name: Some(function.name().to_string()),
-                    struct_pointers: source_struct_names(function.local_struct_pointers()),
-                    references: function
-                        .local_references()
-                        .iter()
-                        .filter_map(|name| name.source_spelling().map(str::to_owned))
-                        .collect(),
-                    pointers: function
-                        .local_pointers()
-                        .iter()
-                        .filter_map(|name| name.source_spelling().map(str::to_owned))
-                        .collect(),
-                    loop_iterators: function.loop_iterators().to_vec(),
-                },
-            );
+            tables
+                .function_locals
+                .insert(function.source_name().to_string(), locals);
         }
         tables
     }
@@ -5507,26 +5516,21 @@ pub(in crate::surface) fn external_c_function_with_layouts(
                     crate::languages::interface::ImportedParameter::from_binding(
                         parameter.interface_type(),
                         parameter.binding_name(),
-                        parameter.struct_name().map(str::to_string),
                     );
                 let program_parameter = match parameter
+                    .interface_type()
                     .struct_name()
-                    .filter(|_| program_parameter.is_struct_value())
-                    .and_then(|name| Some((name, struct_layouts.get(name)?)))
+                    .and_then(|name| struct_layouts.get(name))
                 {
-                    Some((name, layout)) => {
-                        program_parameter.with_struct_value(name.to_string(), layout.clone())
-                    }
+                    Some(layout) => program_parameter.with_struct_value(layout.clone()),
                     None => program_parameter,
                 };
                 // A Rust reference or box to a symbolic struct designates
                 // its whole object, as the import states for the signature.
                 let program_parameter = match parameter
-                    .struct_name()
-                    .filter(|_| {
-                        !program_parameter.is_struct_value()
-                            && parameter.interface_type().is_pointer()
-                    })
+                    .interface_type()
+                    .pointee()
+                    .and_then(InterfaceType::struct_name)
                     .and_then(|name| struct_layouts.get(name))
                     .map(|layout| layout.size())
                 {
@@ -5995,11 +5999,10 @@ fn install_reference_binding_contracts(
             ))
         })?;
         let mut parameter = ImportedParameter::from_binding(
-            InterfaceType::Int32Pointer,
+            InterfaceType::struct_type(derived).ptr(),
             "object".to_string(),
-            Some(derived.to_owned()),
         )
-        .with_pointee_struct_layout(derived.to_owned(), layout.clone())
+        .with_pointee_struct_layout(layout.clone())
         .with_pointee_constant(true);
         if rust && let size @ crate::kernel::LayoutSize::Of(_) = layout.size() {
             parameter = parameter.with_fixed_reference_bounds(size);
@@ -6777,7 +6780,6 @@ pub(in crate::surface) fn composite_resource_definitions(
                 crate::languages::interface::ImportedParameter::new(
                     parameter.interface_type(),
                     parameter.name().to_string(),
-                    parameter.struct_name().map(str::to_string),
                 )
             })
             .chain(definition.fields().iter().filter_map(|field| {
@@ -6785,7 +6787,6 @@ pub(in crate::surface) fn composite_resource_definitions(
                     crate::languages::interface::ImportedParameter::new(
                         interface_type,
                         field.name().to_string(),
-                        None,
                     )
                 })
             }))
@@ -6822,20 +6823,12 @@ pub(in crate::surface) fn composite_resource_definitions(
                 )
             })
             .collect();
-        let condition = lower_composite_resource_condition(
-            definition,
-            spec_definitions,
-            resource_environment.struct_layouts(),
-        )?;
+        let condition = lower_composite_resource_condition(definition, spec_definitions)?;
         let LoweredResourceBody {
             facts,
             fact_source_indices,
             children,
-        } = lower_composite_resource_body(
-            definition,
-            spec_definitions,
-            resource_environment.struct_layouts(),
-        )?;
+        } = lower_composite_resource_body(definition, spec_definitions)?;
         let witnesses = body
             .witnesses()
             .iter()
@@ -6928,7 +6921,6 @@ pub(in crate::surface) fn composite_resource_definitions(
                         crate::languages::interface::ImportedParameter::new(
                             parameter.interface_type(),
                             parameter.name().to_string(),
-                            parameter.struct_name().map(str::to_string),
                         )
                     })
                     .collect::<Vec<_>>();
@@ -6953,7 +6945,6 @@ pub(in crate::surface) fn composite_resource_definitions(
                     spec_definitions,
                     &bindings,
                     &integer_binding_variables,
-                    resource_environment.struct_layouts(),
                 )?;
                 let binding_types = algebraic_type
                     .variants
@@ -7185,7 +7176,11 @@ fn compile_resource_body_clause(
             body.names_plain_scalar_body_at_entry(),
         )?;
         if let ContractSegmentSurface::Object(object) = &segment.surface
-            && let Some(record) = environment.struct_layouts().get(&object.name)
+            && let Some(tag) = object
+                .layout
+                .record_type()
+                .and_then(InterfaceType::struct_name)
+            && let Some(record) = environment.struct_layouts().get(tag)
             && record.symbolic_layout().is_none()
         {
             crate::surface::lowering::set_resource_record_layout(&mut layout, record);
@@ -7728,12 +7723,12 @@ pub(in crate::surface) fn substitute_contract_segment(
             start: substitute_contract_expression_in(start, substitutions)?,
             end: substitute_contract_expression_in(end, substitutions)?,
         },
-        ContractSegmentSurface::StructRange {
+        ContractSegmentSurface::RecordRange {
             base,
             start,
             end,
             layout,
-        } => ContractSegmentSurface::StructRange {
+        } => ContractSegmentSurface::RecordRange {
             base: substitute_contract_expression_in(base, substitutions)?,
             start: substitute_contract_expression_in(start, substitutions)?,
             end: substitute_contract_expression_in(end, substitutions)?,
@@ -7745,7 +7740,7 @@ pub(in crate::surface) fn substitute_contract_segment(
     // the return name. Its surface form then distinguishes `program::result`.
     if substitutions.is_contract_result_binding()
         && let ContractSegmentSurface::Range { base, start, end }
-        | ContractSegmentSurface::StructRange {
+        | ContractSegmentSurface::RecordRange {
             base, start, end, ..
         } = &surface
     {
@@ -7849,7 +7844,6 @@ pub(in crate::surface) fn witnessed_function<'a>(
                     crate::languages::interface::ImportedParameter::new(
                         parameter.interface_type(),
                         parameter.name().to_string(),
-                        None,
                     )
                 }),
         ),
@@ -7891,15 +7885,6 @@ pub(in crate::surface) fn check_signature(
         )).with_kind(ClickErrorKind::Type));
     }
 
-    if signature.returns_reference()
-        && signature.return_struct_name.as_deref() != parsed_function.return_pointer_struct_name()
-    {
-        return Err(ClickError::new(format!(
-            "signature mismatch for `{}` in `{source_path}`: reference result must retain its nominal record type",
-            signature.name()
-        )).with_kind(ClickErrorKind::Type));
-    }
-
     if signature.return_pointee_is_constant() != parsed_function.return_pointee_is_constant() {
         return Err(ClickError::new(format!(
             "signature mismatch for `{}` in `{source_path}`: .click return pointee const is {}, C return pointee const is {}",
@@ -7929,8 +7914,6 @@ pub(in crate::surface) fn check_signature(
             || expected.pointee_is_constant() != actual.pointee_is_constant()
             || expected.is_reference() != actual.is_reference()
             || expected.name() != actual.name()
-            || expected.struct_name() != actual.struct_name()
-            || expected.function_pointer_signature() != actual.function_pointer_signature()
         {
             return Err(ClickError::new(format!(
                 "signature mismatch for `{}` parameter {} in `{source_path}`: .click has `{}`, C has `{}`",
@@ -7939,7 +7922,6 @@ pub(in crate::surface) fn check_signature(
                 declaration_spelling(
                     &describe_parameter_type(
                         expected.interface_type(),
-                        expected.struct_name(),
                         expected.pointee_is_constant(),
                         expected.is_reference(),
                     ),
@@ -7948,7 +7930,6 @@ pub(in crate::surface) fn check_signature(
                 declaration_spelling(
                     &describe_parameter_type(
                         actual.interface_type(),
-                        actual.struct_name(),
                         actual.pointee_is_constant(),
                         actual.is_reference(),
                     ),
@@ -7981,23 +7962,15 @@ fn written_parameter_name(name: &str, reference: bool) -> &str {
 
 pub(in crate::surface) fn describe_parameter_type(
     interface_type: InterfaceType,
-    struct_name: Option<&str>,
     pointee_constant: bool,
     reference: bool,
 ) -> String {
-    let parameter_type = match struct_name {
-        Some(name) if matches!(interface_type, InterfaceType::UInt8Array(_)) => {
-            format!("struct {name}")
-        }
-        Some(name) if reference => format!("struct {name}&"),
-        Some(name) => format!("struct {name} *"),
-        None if matches!(interface_type, InterfaceType::FunctionPointer(_)) => {
-            describe_interface_type(interface_type)
-        }
-        None => match interface_type.pointee_type().filter(|_| reference) {
-            Some(referent) => format!("{}&", referent.c_spelling()),
-            None => interface_type.c_spelling(),
-        },
+    let parameter_type = if interface_type.is_function_pointer() {
+        describe_interface_type(interface_type)
+    } else if reference && let Some(ty) = interface_type.pointee() {
+        format!("{}&", ty.c_spelling())
+    } else {
+        interface_type.c_spelling()
     };
     if pointee_constant {
         format!("const {parameter_type}")
@@ -9389,11 +9362,14 @@ fn rust_enum_type_name(enum_type: crate::kernel::TypeParameterName) -> String {
             // A shared slice, one wide pointer: the chunk of
             // `Option<&[u8]>`.
             crate::kernel::AlgebraicValueType::Program(
-                crate::kernel::ProgramType::SlicePointer(slice),
+                slice @ crate::kernel::ProgramType::Pointer(
+                    interned!(
+                        crate::kernel::ProgramType::Slice(_) | crate::kernel::ProgramType::Str
+                    ),
+                ),
             ) => {
                 let element = match slice
-                    .thin_pointer_type()
-                    .pointee_type()
+                    .slice_element()
                     .unwrap_or(crate::kernel::ProgramType::Void)
                 {
                     crate::kernel::ProgramType::Int8 => "i8",
@@ -9422,14 +9398,30 @@ fn rust_enum_type_name(enum_type: crate::kernel::TypeParameterName) -> String {
                 crate::kernel::ProgramType::Bool => "bool",
                 // A shared reference to a scalar, the item of a slice
                 // iterator: `Option<&u8>`.
-                crate::kernel::ProgramType::Int8Pointer => "&i8",
-                crate::kernel::ProgramType::Int16Pointer => "&i16",
-                crate::kernel::ProgramType::Int32Pointer => "&i32",
-                crate::kernel::ProgramType::Int64Pointer => "&i64",
-                crate::kernel::ProgramType::UInt8Pointer => "&u8",
-                crate::kernel::ProgramType::UInt16Pointer => "&u16",
-                crate::kernel::ProgramType::UInt32Pointer => "&u32",
-                crate::kernel::ProgramType::UInt64Pointer => "&usize",
+                crate::kernel::ProgramType::Pointer(
+                    interned!(crate::kernel::ProgramType::Int8),
+                ) => "&i8",
+                crate::kernel::ProgramType::Pointer(
+                    interned!(crate::kernel::ProgramType::Int16),
+                ) => "&i16",
+                crate::kernel::ProgramType::Pointer(
+                    interned!(crate::kernel::ProgramType::Int32),
+                ) => "&i32",
+                crate::kernel::ProgramType::Pointer(
+                    interned!(crate::kernel::ProgramType::Int64),
+                ) => "&i64",
+                crate::kernel::ProgramType::Pointer(
+                    interned!(crate::kernel::ProgramType::UInt8),
+                ) => "&u8",
+                crate::kernel::ProgramType::Pointer(
+                    interned!(crate::kernel::ProgramType::UInt16),
+                ) => "&u16",
+                crate::kernel::ProgramType::Pointer(
+                    interned!(crate::kernel::ProgramType::UInt32),
+                ) => "&u32",
+                crate::kernel::ProgramType::Pointer(
+                    interned!(crate::kernel::ProgramType::UInt64),
+                ) => "&usize",
                 _ => "?",
             }
             .into(),

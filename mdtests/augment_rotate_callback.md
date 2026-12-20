@@ -110,24 +110,24 @@ void reset(struct node* old, struct node* new) {
     apply(click::separation::separate_restrict(memory(old->augmented), shape(new), memory(old->augmented), memory(new->left)));
     apply(click::separation::separate_restrict(memory(old->augmented), shape(new), memory(old->augmented), memory(new->right)));
     apply(click::separation::separate_star(memory(new->left), memory(new->right), memory(old->augmented)));
-    apply(click::separation::contains_joined_ranges(new as (int32 *), 0, 2, 4));
-    have contains(memory(new->left) * memory(new->right), memory((new as (int32 *))[0..4])) by { close(); }
-    apply(click::separation::separate_restrict(memory(new->left) * memory(new->right), memory(old->augmented), memory((new as (int32 *))[0..4]), memory(old->augmented)));
-    apply(click::separation::separate_star(memory((new as (int32 *))[0..4]), memory(new->left), memory(old->augmented)));
-    apply(click::separation::separate_star(memory((new as (int32 *))[0..4]) * memory(new->left), memory(new->right), memory(old->augmented)));
-    apply(click::separation::separate_symm(memory((new as (int32 *))[0..4]) * memory(new->left) * memory(new->right), memory(old->augmented)));
+    apply(click::separation::contains_joined_ranges(new as (struct node**), 0, 1, 2));
+    have contains(memory(new->left) * memory(new->right), memory((new as (struct node**))[0..2])) by { close(); }
+    apply(click::separation::separate_restrict(memory(new->left) * memory(new->right), memory(old->augmented), memory((new as (struct node**))[0..2]), memory(old->augmented)));
+    apply(click::separation::separate_star(memory((new as (struct node**))[0..2]), memory(new->left), memory(old->augmented)));
+    apply(click::separation::separate_star(memory((new as (struct node**))[0..2]) * memory(new->left), memory(new->right), memory(old->augmented)));
+    apply(click::separation::separate_symm(memory((new as (struct node**))[0..2]) * memory(new->left) * memory(new->right), memory(old->augmented)));
     step();
     have separate(memory(new->augmented), shape(new)) by { close(); }
     apply(click::separation::contains_refl(memory(new->augmented)));
     apply(click::separation::separate_restrict(memory(new->augmented), shape(new), memory(new->augmented), memory(new->left)));
     apply(click::separation::separate_restrict(memory(new->augmented), shape(new), memory(new->augmented), memory(new->right)));
     apply(click::separation::separate_star(memory(new->left), memory(new->right), memory(new->augmented)));
-    apply(click::separation::contains_joined_ranges(new as (int32 *), 0, 2, 4));
-    have contains(memory(new->left) * memory(new->right), memory((new as (int32 *))[0..4])) by { close(); }
-    apply(click::separation::separate_restrict(memory(new->left) * memory(new->right), memory(new->augmented), memory((new as (int32 *))[0..4]), memory(new->augmented)));
-    apply(click::separation::separate_star(memory((new as (int32 *))[0..4]), memory(new->left), memory(new->augmented)));
-    apply(click::separation::separate_star(memory((new as (int32 *))[0..4]) * memory(new->left), memory(new->right), memory(new->augmented)));
-    apply(click::separation::separate_symm(memory((new as (int32 *))[0..4]) * memory(new->left) * memory(new->right), memory(new->augmented)));
+    apply(click::separation::contains_joined_ranges(new as (struct node**), 0, 1, 2));
+    have contains(memory(new->left) * memory(new->right), memory((new as (struct node**))[0..2])) by { close(); }
+    apply(click::separation::separate_restrict(memory(new->left) * memory(new->right), memory(new->augmented), memory((new as (struct node**))[0..2]), memory(new->augmented)));
+    apply(click::separation::separate_star(memory((new as (struct node**))[0..2]), memory(new->left), memory(new->augmented)));
+    apply(click::separation::separate_star(memory((new as (struct node**))[0..2]) * memory(new->left), memory(new->right), memory(new->augmented)));
+    apply(click::separation::separate_symm(memory((new as (struct node**))[0..2]) * memory(new->left) * memory(new->right), memory(new->augmented)));
     step();
     step();
     close();
@@ -264,7 +264,7 @@ struct node* rotate_left(
     // whose offsets are not affine, so the ownership boundary of the
     // callback's view is stated explicitly: its two links against the frame.
     have separate(
-        memory((pivot as (int32 *))[0..4]),
+        memory((pivot as (struct node**))[0..2]),
         memory(node->augmented) * memory(pivot->augmented)
             * memory((&pivot as (uint8*))[0..8]) * memory((&middle as (uint8*))[0..8])
     ) by close();

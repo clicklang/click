@@ -1,5 +1,5 @@
 //! Slice pointer types (`design/rust-slice-values.md`, step 2b-i): a wide
-//! pointer's type is `ProgramType::SlicePointer`, every value of it carries
+//! pointer's type is `Pointer(Slice(T))`, every value of it carries
 //! its element count, and no thin-pointer operation reads one.
 use super::*;
 use crate::kernel::VerificationSession;
@@ -9,7 +9,7 @@ fn count(id: u64) -> OldMachineTerm {
 }
 
 fn thin(id: u64) -> Pointer {
-    Pointer::new(Address::symbolic(Variable(id)), ProgramType::UInt8Pointer)
+    Pointer::new(Address::symbolic(Variable(id)), ProgramType::UInt8.ptr())
 }
 
 fn wide(pointer: u64, length: u64) -> Pointer {
@@ -17,7 +17,7 @@ fn wide(pointer: u64, length: u64) -> Pointer {
 }
 
 fn bytes() -> ProgramType {
-    ProgramType::SlicePointer(SliceElement::UInt8)
+    ProgramType::UInt8.slice().ptr()
 }
 
 fn paths(expression: &ProgramExpression) -> Vec<ExpressionPath> {
@@ -53,7 +53,7 @@ fn a_wide_pointer_has_its_slice_pointer_type() {
     let _session = VerificationSession::enter();
     let s = wide(960_001, 960_002);
     assert_eq!(s.program_type(), bytes());
-    assert_eq!(s.as_ptr().program_type(), ProgramType::UInt8Pointer);
+    assert_eq!(s.as_ptr().program_type(), ProgramType::UInt8.ptr());
     assert_eq!(s.as_ptr(), thin(960_001));
     assert_eq!(bytes().byte_width(), 16);
     assert_eq!(bytes().abi_alignment(), 8);
@@ -62,34 +62,48 @@ fn a_wide_pointer_has_its_slice_pointer_type() {
     // No pointee type: arithmetic, ordering and dereference read the thin
     // part, never the slice.
     assert_eq!(bytes().pointee_type(), None);
-    assert!(!bytes().is_pointer() && bytes().is_slice_pointer());
+    assert!(matches!(bytes(), ProgramType::Pointer(_)));
+    assert_eq!(bytes().pointee(), Some(ProgramType::UInt8.slice()));
+    assert!(!bytes().is_thin_pointer() && bytes().is_slice_pointer());
     assert!(bytes().accepts(&ProgramValue::Pointer(s.clone())));
     assert!(!bytes().accepts(&ProgramValue::Pointer(s.as_ptr())));
-    assert!(!ProgramType::UInt8Pointer.accepts(&ProgramValue::Pointer(s.clone())));
-    assert!(!ProgramType::VoidPointer.accepts(&ProgramValue::Pointer(s.clone())));
+    assert!(
+        !ProgramType::UInt8
+            .ptr()
+            .accepts(&ProgramValue::Pointer(s.clone()))
+    );
+    assert!(
+        !ProgramType::Void
+            .ptr()
+            .accepts(&ProgramValue::Pointer(s.clone()))
+    );
     // A generic `[T]` and `str`.
     let parameter = TypeParameterName::intern("T");
     let generic = Pointer::new(
         Address::symbolic(Variable(960_003)),
-        ProgramType::ParameterPointer(parameter),
+        ProgramType::Parameter(parameter).ptr(),
     )
     .with_element_count(count(960_004));
     assert_eq!(
         generic.program_type(),
-        ProgramType::SlicePointer(SliceElement::Parameter(parameter))
+        ProgramType::Parameter(parameter).slice().ptr()
     );
     assert_eq!(
         generic.as_ptr().program_type(),
-        ProgramType::ParameterPointer(parameter)
+        ProgramType::Parameter(parameter).ptr()
     );
-    let text = s
-        .clone()
-        .with_type(ProgramType::SlicePointer(SliceElement::Str));
+    let text = s.clone().with_type(ProgramType::Str.ptr());
     assert_eq!(text.len(), s.len());
     assert_eq!(text, s, "a retyping keeps the value");
-    assert_eq!(text.as_ptr().program_type(), ProgramType::UInt8Pointer);
-    assert_eq!(SliceElement::UInt8.slice_type_spelling(), "Slice<uint8>");
-    assert_eq!(SliceElement::Str.slice_type_spelling(), "Str");
+    assert_eq!(text.as_ptr().program_type(), ProgramType::UInt8.ptr());
+    assert_eq!(
+        crate::kernel::program_type_spelling(bytes()),
+        "Slice<uint8>"
+    );
+    assert_eq!(
+        crate::kernel::program_type_spelling(text.program_type()),
+        "Str"
+    );
     // The kernel handle keeps the same invariant.
     let handle = thin(960_001).shared().with_element_count(
         crate::kernel::KernelTerm::retained_machine_operand(
@@ -101,7 +115,7 @@ fn a_wide_pointer_has_its_slice_pointer_type() {
     assert_eq!(handle.export().unwrap().program_type(), bytes());
     assert_eq!(
         handle.as_ptr().export().unwrap().program_type(),
-        ProgramType::UInt8Pointer
+        ProgramType::UInt8.ptr()
     );
 }
 
@@ -114,7 +128,7 @@ fn retyping_never_widens_a_thin_pointer() {
 #[test]
 #[should_panic(expected = "would add or remove a slice's element count")]
 fn retyping_never_drops_a_count() {
-    let _ = wide(960_011, 960_012).with_type(ProgramType::UInt8Pointer);
+    let _ = wide(960_011, 960_012).with_type(ProgramType::UInt8.ptr());
 }
 
 #[test]
@@ -128,7 +142,7 @@ fn a_slice_pointer_is_never_built_thin() {
 fn only_an_element_pointer_widens() {
     let _ = Pointer::new(
         Address::symbolic(Variable(960_014)),
-        ProgramType::VoidPointer,
+        ProgramType::Void.ptr(),
     )
     .with_element_count(count(960_015));
 }
@@ -149,18 +163,12 @@ fn casts_keep_a_count_or_refuse() {
             &PureFactContext::new(),
         )
     };
-    let retyped = cast(
-        ProgramValue::Pointer(s.clone()),
-        ProgramType::SlicePointer(SliceElement::Str),
-    );
+    let retyped = cast(ProgramValue::Pointer(s.clone()), ProgramType::Str.ptr());
     let Ok(ProgramValue::Pointer(retyped)) = retyped else {
         panic!("{retyped:?}")
     };
     assert_eq!(retyped.len(), s.len());
-    assert_eq!(
-        retyped.program_type(),
-        ProgramType::SlicePointer(SliceElement::Str)
-    );
+    assert_eq!(retyped.program_type(), ProgramType::Str.ptr());
     for (value, target, operation) in [
         (
             ProgramValue::Pointer(s.clone()),
@@ -169,7 +177,7 @@ fn casts_keep_a_count_or_refuse() {
         ),
         (
             ProgramValue::Pointer(s.clone()),
-            ProgramType::UInt8Pointer,
+            ProgramType::UInt8.ptr(),
             "a cast of a slice",
         ),
         (
@@ -319,7 +327,7 @@ fn a_slice_matches_only_a_slice_of_a_known_equal_count() {
 #[test]
 fn substitution_keeps_a_slice_type() {
     let _session = VerificationSession::enter();
-    let text = wide(960_050, 960_051).with_type(ProgramType::SlicePointer(SliceElement::Str));
+    let text = wide(960_050, 960_051).with_type(ProgramType::Str.ptr());
     let mapped = text.map_pointers(Address::clone, |_| count(960_052));
     assert_eq!(
         mapped.shared().element_count_operand().unwrap().variable(),
@@ -345,8 +353,7 @@ fn an_allocation_rebase_keeps_a_slice_count() {
     let _session = VerificationSession::enter();
     let base = Address::symbolic(Variable(960_060));
     let resolved = Address::new("heap:resolved-slice".into(), AddressOffset::constant(0));
-    let s =
-        Pointer::new(base.clone(), ProgramType::UInt8Pointer).with_element_count(count(960_061));
+    let s = Pointer::new(base.clone(), ProgramType::UInt8.ptr()).with_element_count(count(960_061));
     let rebased = crate::kernel::eval::rebase_resolved_allocation(&s, &base, &resolved);
     assert_eq!(rebased.address(), &resolved);
     assert_eq!(rebased.len(), s.len());

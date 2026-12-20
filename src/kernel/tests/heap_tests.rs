@@ -82,7 +82,10 @@ fn active_heap_memory_borrow(range: MemoryRange) -> BorrowLedger {
 fn heap_allocation_paths() -> Vec<StatementExecutionPath> {
     let state = ExecutionState::new()
         .with_population_creation_tracking()
-        .with_local("p", ProgramValue::pointer(Address::null()));
+        .with_local(
+            "p",
+            crate::kernel::test_terms::int32_pointer(Address::null()),
+        );
     execute_execution_statement_paths(
         &state,
         &program_heap_allocate("p", 16),
@@ -361,7 +364,10 @@ fn naming_an_initialized_heap_cell_preserves_its_initialization() {
 
 #[test]
 fn zeroed_heap_allocation_reads_zero_until_a_store() {
-    let state = ExecutionState::new().with_local("p", ProgramValue::pointer(Address::null()));
+    let state = ExecutionState::new().with_local(
+        "p",
+        crate::kernel::test_terms::int32_pointer(Address::null()),
+    );
     let paths = execute_execution_statement_paths(
         &state,
         &program_heap_allocate_sized_with_zeroed(
@@ -517,8 +523,14 @@ fn pending_reallocation_keeps_each_branch_copied_read() {
 #[test]
 fn realloc_preserves_zeroed_prefix_and_leaves_growth_uninitialized() {
     let state = ExecutionState::new()
-        .with_local("p", ProgramValue::pointer(Address::null()))
-        .with_local("q", ProgramValue::pointer(Address::null()));
+        .with_local(
+            "p",
+            crate::kernel::test_terms::int32_pointer(Address::null()),
+        )
+        .with_local(
+            "q",
+            crate::kernel::test_terms::int32_pointer(Address::null()),
+        );
     let calloc_paths = execute_execution_statement_paths(
         &state,
         &program_heap_allocate_sized_with_zeroed(
@@ -558,7 +570,7 @@ fn realloc_preserves_zeroed_prefix_and_leaves_growth_uninitialized() {
         &program_reallocate_then_assign(
             0,
             "q",
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
             vec![
                 crate::kernel::program_expression::variable("p"),
                 crate::kernel::program_expression::int32_literal(12),
@@ -653,7 +665,10 @@ fn realloc_preserves_zeroed_prefix_and_leaves_growth_uninitialized() {
 fn pending_and_failed_heap_allocation_preserve_existing_memory() {
     let existing = Address::new("arg-memory".into(), AddressOffset::constant(0));
     let state = ExecutionState::new()
-        .with_local("p", ProgramValue::pointer(Address::null()))
+        .with_local(
+            "p",
+            crate::kernel::test_terms::int32_pointer(Address::null()),
+        )
         .with_memory(
             SymbolicMemory::new()
                 .with_block("arg-memory", 4)
@@ -777,7 +792,10 @@ fn successful_heap_allocation_is_fresh_from_every_existing_block() {
         &PureFactContext::new(),
     ));
 
-    let state = first.with_local("q", ProgramValue::pointer(Address::null()));
+    let state = first.with_local(
+        "q",
+        crate::kernel::test_terms::int32_pointer(Address::null()),
+    );
     let paths = execute_execution_statement_paths(
         &state,
         &program_heap_allocate("q", 16),
@@ -1011,7 +1029,7 @@ fn scoped_call_borrows_end_before_free() {
     let helper = program_function(
         ProgramType::Int32,
         "read_borrow",
-        vec![program_parameter("data", ProgramType::Int32Pointer)],
+        vec![program_parameter("data", ProgramType::Int32.ptr())],
         program_return(crate::kernel::program_expression::int32_literal(0)),
     )
     .with_resource_summary(
@@ -1102,7 +1120,9 @@ fn persistent_composite_view_blocks_free_and_realloc_locally() {
     };
     let persistent = ResourceFact::view_composite(
         "borrowed_allocation".to_string(),
-        vec![ProgramValue::pointer(pointer.address().clone())],
+        vec![crate::kernel::test_terms::int32_pointer(
+            pointer.address().clone(),
+        )],
     );
     let state = state.clone().with_resource_context(
         state
@@ -1110,13 +1130,16 @@ fn persistent_composite_view_blocks_free_and_realloc_locally() {
             .clone()
             .unchecked_with_fact(persistent.clone()),
     );
-    let state = state.with_local("q", ProgramValue::pointer(Address::null()));
+    let state = state.with_local(
+        "q",
+        crate::kernel::test_terms::int32_pointer(Address::null()),
+    );
     for statement in [
         program_heap_free(crate::kernel::program_expression::variable("p")),
         program_reallocate_then_assign(
             2,
             "q",
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
             vec![
                 crate::kernel::program_expression::variable("p"),
                 crate::kernel::program_expression::int32_literal(8),
@@ -1172,7 +1195,10 @@ fn separated_persistent_view_survives_free_and_both_realloc_outcomes() {
         }] if after.resources().facts() == [view.clone()]
     ));
 
-    let state = state.with_local("q", ProgramValue::pointer(Address::null()));
+    let state = state.with_local(
+        "q",
+        crate::kernel::test_terms::int32_pointer(Address::null()),
+    );
     let pending = start_test_realloc(&state, &PureFactContext::new());
     let outcomes = resolve_test_realloc(&pending);
     assert_eq!(outcomes.len(), 2);
@@ -1206,7 +1232,10 @@ fn free_of_external_allocation_forgets_cells_without_separation() {
     let state = ExecutionState::new()
         .with_memory(memory)
         .with_resource_context(resources)
-        .with_local("p", ProgramValue::pointer(allocation_base.clone()));
+        .with_local(
+            "p",
+            crate::kernel::test_terms::int32_pointer(allocation_base.clone()),
+        );
 
     let paths = execute_execution_statement_paths(
         &state,
@@ -1437,7 +1466,7 @@ fn start_test_realloc(
         &program_reallocate_then_assign(
             0,
             "q",
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
             vec![
                 crate::kernel::program_expression::variable("p"),
                 crate::kernel::program_expression::int32_literal(8),
@@ -1473,8 +1502,10 @@ fn resolve_test_realloc(pending: &ExecutionState) -> Vec<StatementExecutionPath>
 
 #[test]
 fn realloc_failure_preserves_a_borrow_and_success_requires_call_entry_separation() {
-    let state =
-        successful_heap_allocation_state().with_local("q", ProgramValue::pointer(Address::null()));
+    let state = successful_heap_allocation_state().with_local(
+        "q",
+        crate::kernel::test_terms::int32_pointer(Address::null()),
+    );
     let local = state.locals().get_native("p");
     let Some(ProgramValue::Pointer(pointer)) = local.as_deref() else {
         panic!("allocation should assign a pointer");
@@ -1502,7 +1533,7 @@ fn realloc_failure_preserves_a_borrow_and_success_requires_call_entry_separation
     assert_eq!(after_failure.borrow_ledger(), Some(&ledger));
     assert_eq!(
         after_failure.locals().get_native("q").as_deref(),
-        Some(&ProgramValue::pointer(Address::null()))
+        Some(&crate::kernel::test_terms::int32_pointer(Address::null()))
     );
 
     // Proof operations after the call must not change which borrows constrain it.
@@ -1562,15 +1593,16 @@ fn realloc_keeps_old_resources_until_result_and_transfers_them_on_success() {
     else {
         panic!("heap store should succeed: {stored:?}");
     };
-    let state = stored
-        .clone()
-        .with_local("q", ProgramValue::pointer(Address::null()));
+    let state = stored.clone().with_local(
+        "q",
+        crate::kernel::test_terms::int32_pointer(Address::null()),
+    );
     let realloc_paths = execute_execution_statement_paths(
         &state,
         &program_reallocate_then_assign(
             4,
             "q",
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
             vec![
                 crate::kernel::program_expression::variable("p"),
                 crate::kernel::program_expression::int32_literal(8),
@@ -1647,7 +1679,7 @@ fn realloc_keeps_old_resources_until_result_and_transfers_them_on_success() {
     let failure = resolve_pending_heap_allocations(pending, &failure_assumptions);
     assert_eq!(
         failure.locals().get_native("q").as_deref(),
-        Some(&ProgramValue::pointer(Address::null()))
+        Some(&crate::kernel::test_terms::int32_pointer(Address::null()))
     );
     assert!(failure.memory().live_heap_block_size(old_pointer).is_some());
     assert!(
@@ -1663,7 +1695,10 @@ fn realloc_keeps_old_resources_until_result_and_transfers_them_on_success() {
 
 #[test]
 fn free_null_needs_no_allocation_resources() {
-    let state = ExecutionState::new().with_local("p", ProgramValue::pointer(Address::null()));
+    let state = ExecutionState::new().with_local(
+        "p",
+        crate::kernel::test_terms::int32_pointer(Address::null()),
+    );
     let paths = execute_execution_statement_paths(
         &state,
         &program_heap_free(crate::kernel::program_expression::variable("p")),
@@ -1693,7 +1728,7 @@ fn free_preserves_a_separate_recursive_tail_with_the_same_symbolic_block() {
     );
     let tail_resource = ResourceFact::own_composite(
         "allocated_list".to_string(),
-        vec![ProgramValue::pointer(tail)],
+        vec![crate::kernel::test_terms::int32_pointer(tail)],
     );
     let resources = ResourceContext::new()
         .unchecked_with_fact(ResourceFact::own_allocation(base.clone(), 16))
@@ -1707,7 +1742,7 @@ fn free_preserves_a_separate_recursive_tail_with_the_same_symbolic_block() {
     let state = ExecutionState::new()
         .with_memory(memory)
         .with_resource_context(resources)
-        .with_local("p", ProgramValue::pointer(base));
+        .with_local("p", crate::kernel::test_terms::int32_pointer(base));
 
     let paths = execute_execution_statement_paths(
         &state,
@@ -1733,16 +1768,16 @@ fn nullable_owner_contract(
         AddressBase::ExternalArgument,
         AddressOffset::scale_int32(OldMachineTerm::var(Variable(910_000)), 4),
     );
-    let pointer_value = ProgramValue::pointer(pointer.clone());
+    let pointer_value = crate::kernel::test_terms::int32_pointer(pointer.clone());
     let pointer_expression =
         SpecExpression::ProgramExpression(crate::kernel::program_expression::variable("item"));
     let definition = CompositeResourceDefinition::new(
         "owned_item",
-        vec![program_parameter("item", ProgramType::Int32Pointer)],
+        vec![program_parameter("item", ProgramType::Int32.ptr())],
         Some(SpecProposition::Comparison {
             left: pointer_expression.clone(),
             operator: ComparisonOperator::NotEqual,
-            right: SpecExpression::value(ProgramValue::pointer(Address::null())),
+            right: SpecExpression::value(crate::kernel::test_terms::int32_pointer(Address::null())),
         }),
         false,
         vec![
@@ -1753,7 +1788,7 @@ fn nullable_owner_contract(
                     crate::kernel::program_expression::variable("item"),
                     ProgramExpression::value(crate::kernel::test_terms::int32_literal_value(4)),
                 ],
-                vec![ProgramType::Int32Pointer, ProgramType::Int32],
+                vec![ProgramType::Int32.ptr(), ProgramType::Int32],
             ),
             ResourceSpec::owned_memory(MemorySegment {
                 base: crate::kernel::program_expression::variable("item"),
@@ -1771,12 +1806,12 @@ fn nullable_owner_contract(
         ResourceAccessMode::Own,
         "owned_item".to_string(),
         vec![crate::kernel::program_expression::variable("item")],
-        vec![ProgramType::Int32Pointer],
+        vec![ProgramType::Int32.ptr()],
     );
     let function = program_function(
         ProgramType::Int32,
         "item_destroy",
-        vec![program_parameter("item", ProgramType::Int32Pointer)],
+        vec![program_parameter("item", ProgramType::Int32.ptr())],
         body,
     )
     .with_resource_summary(vec![requirement], Vec::new())
@@ -1809,7 +1844,7 @@ fn guarded_opaque_call_footprints_skip_only_inactive_segments() {
             "item",
         )),
         operator: ComparisonOperator::NotEqual,
-        right: SpecExpression::value(ProgramValue::pointer(Address::null())),
+        right: SpecExpression::value(crate::kernel::test_terms::int32_pointer(Address::null())),
     };
     std::sync::Arc::make_mut(&mut function.contract_interface).contract_mutable = vec![
         MemorySegment::new(
@@ -1831,7 +1866,7 @@ fn guarded_opaque_call_footprints_skip_only_inactive_segments() {
             applied_tactics: Default::default(),
         });
 
-    let null = ProgramValue::pointer(Address::null());
+    let null = crate::kernel::test_terms::int32_pointer(Address::null());
     let null_state = ExecutionState::new()
         .with_local(
             "result",
@@ -1872,7 +1907,7 @@ fn guarded_opaque_call_footprints_skip_only_inactive_segments() {
         .with_resource_context(ResourceContext::new().unchecked_with_fact(
             ResourceFact::own_composite(
                 "owned_item".to_string(),
-                vec![ProgramValue::pointer(nonnull.clone())],
+                vec![crate::kernel::test_terms::int32_pointer(nonnull.clone())],
             ),
         ));
     let nonnull_paths = execute_execution_statement_paths(
@@ -1930,7 +1965,7 @@ fn free_resolves_an_owned_return_alias_without_losing_its_offset() {
         let state = success
             .clone()
             .with_resource_context(resources)
-            .with_local("q", ProgramValue::pointer(alias));
+            .with_local("q", crate::kernel::test_terms::int32_pointer(alias));
         let paths = execute_execution_statement_paths(
             &state,
             &program_heap_free(crate::kernel::program_expression::variable("q")),
@@ -2031,7 +2066,10 @@ fn interior_free_and_store_after_free_are_rejected() {
 
 #[test]
 fn returning_malloc_result_resolves_null_and_success_outcomes() {
-    let state = ExecutionState::new().with_local("p", ProgramValue::pointer(Address::null()));
+    let state = ExecutionState::new().with_local(
+        "p",
+        crate::kernel::test_terms::int32_pointer(Address::null()),
+    );
     let statement = program_seq(
         program_heap_allocate("p", 16),
         program_return(crate::kernel::program_expression::variable("p")),
@@ -2085,7 +2123,10 @@ fn returning_malloc_result_resolves_null_and_success_outcomes() {
 
 #[test]
 fn unreturned_unresolved_malloc_result_cannot_cross_a_return() {
-    let state = ExecutionState::new().with_local("p", ProgramValue::pointer(Address::null()));
+    let state = ExecutionState::new().with_local(
+        "p",
+        crate::kernel::test_terms::int32_pointer(Address::null()),
+    );
     let statement = program_seq(
         program_heap_allocate("p", 16),
         program_return(crate::kernel::program_expression::int32_literal(0)),
@@ -2172,7 +2213,10 @@ fn freeing_through_one_spelling_retires_the_equal_spelling_too() {
 /// including through an equal pointer spelling.
 #[test]
 fn contract_retire_forgets_zeroed_reading_and_records_the_change() {
-    let state = ExecutionState::new().with_local("p", ProgramValue::pointer(Address::null()));
+    let state = ExecutionState::new().with_local(
+        "p",
+        crate::kernel::test_terms::int32_pointer(Address::null()),
+    );
     let paths = execute_execution_statement_paths(
         &state,
         &program_heap_allocate_sized_with_zeroed(
@@ -2555,7 +2599,7 @@ fn naming_an_uninitialized_local_cell_does_not_initialize_it() {
     let named = memory.materialize_named_cell(address.clone(), crate::kernel::int32(name));
     let state = ExecutionState::new()
         .with_memory(named)
-        .with_local("p", ProgramValue::pointer(address));
+        .with_local("p", crate::kernel::test_terms::int32_pointer(address));
     let reads = evaluate_program_expression_paths(
         &state,
         &crate::kernel::program_expression::load(crate::kernel::program_expression::variable("p")),
@@ -2646,8 +2690,10 @@ fn fresh_heap_struct_binding_checks_size_alignment_and_resolution() {
     );
     for (bytes, alignment, typed) in [(8, 8, true), (16, 8, true), (1, 8, false), (8, 32, false)] {
         for zeroed in [false, true] {
-            let state =
-                ExecutionState::new().with_local("p", ProgramValue::pointer(Address::null()));
+            let state = ExecutionState::new().with_local(
+                "p",
+                crate::kernel::test_terms::int32_pointer(Address::null()),
+            );
             let paths = execute_execution_statement_paths(
                 &state,
                 &ProgramStatement::HeapAllocate {
@@ -2709,7 +2755,10 @@ fn fresh_heap_struct_binding_checks_size_alignment_and_resolution() {
 #[test]
 fn an_allocation_that_ends_the_program_on_failure_continues_only_on_success() {
     let _session = crate::kernel::VerificationSession::enter();
-    let state = ExecutionState::new().with_local("p", ProgramValue::pointer(Address::null()));
+    let state = ExecutionState::new().with_local(
+        "p",
+        crate::kernel::test_terms::int32_pointer(Address::null()),
+    );
     let paths = execute_execution_statement_paths(
         &state,
         &ProgramStatement::HeapAllocate {
@@ -2781,7 +2830,10 @@ fn size_t_heap_allocation_with_zeroed(
     let n = OldMachineTerm::var(SIZE_T_TEST_COUNT);
     let state = ExecutionState::new()
         .with_population_creation_tracking()
-        .with_local("p", ProgramValue::pointer(Address::null()))
+        .with_local(
+            "p",
+            crate::kernel::test_terms::int32_pointer(Address::null()),
+        )
         .with_local(
             "n",
             ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(n)),
@@ -2998,7 +3050,10 @@ fn a_64_bit_block_reallocates_to_a_64_bit_size() {
     let (_, allocated) = size_t_heap_allocation(&facts);
     let allocated = allocated
         .expect("a bounded count allocates")
-        .with_local("q", ProgramValue::pointer(Address::null()))
+        .with_local(
+            "q",
+            crate::kernel::test_terms::int32_pointer(Address::null()),
+        )
         .with_local(
             "m",
             ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(m.clone())),
@@ -3018,7 +3073,7 @@ fn a_64_bit_block_reallocates_to_a_64_bit_size() {
         &program_reallocate_then_assign(
             7,
             "q",
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
             vec![
                 crate::kernel::program_expression::variable("p"),
                 ProgramExpression::Multiply(
@@ -3091,7 +3146,7 @@ fn viewability_alone_cannot_certify_initialization_of_external_storage() {
     for value_type in [
         ProgramType::UInt8,
         ProgramType::Int32,
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     ] {
         for initialized in [false, true] {
             let mut memory = SymbolicMemory::new();
@@ -3150,7 +3205,7 @@ fn typed_read_initialization_accepts_only_complete_cached_byte_coverage() {
                 &memory,
                 point.path_link(),
                 &pointer,
-                ProgramType::Int32Pointer
+                ProgramType::Int32.ptr()
             ),
             count == 2
         );

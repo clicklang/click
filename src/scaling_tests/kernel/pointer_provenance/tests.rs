@@ -26,7 +26,7 @@ fn provenance_queries_ignore_unrelated_origins() {
 
 #[test]
 fn typed_access_does_not_search_unrelated_address_equalities_or_ranges() {
-    let value = |id| Pointer::new(Address::symbolic(Variable(id)), ProgramType::Int32Pointer);
+    let value = |id| Pointer::new(Address::symbolic(Variable(id)), ProgramType::Int32.ptr());
     let a = value(870_001);
     let b = value(870_002);
     let mut samples = Vec::new();
@@ -88,7 +88,7 @@ fn typed_access_does_not_search_unrelated_address_equalities_or_ranges() {
 fn pointer_integer_round_trips_ignore_unrelated_facts() {
     let pointer = Pointer::new(
         Address::symbolic(Variable(992_001)),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     );
     let mut samples = Vec::new();
     for size in [16u64, 64, 256] {
@@ -114,7 +114,7 @@ fn pointer_integer_round_trips_ignore_unrelated_facts() {
             .unwrap();
             let back = crate::kernel::eval::cast_program_value_to_type(
                 word,
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
                 crate::kernel::eval::IntegerConversion::Modular,
                 &mut obligations,
                 &context,
@@ -136,7 +136,7 @@ fn pointer_integer_round_trips_ignore_unrelated_facts() {
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn packed_word_contract_lookup_and_scope_ignore_unrelated_words() {
     let _session = VerificationSession::enter();
-    let value = |id| Pointer::new(Address::symbolic(Variable(id)), ProgramType::Int32Pointer);
+    let value = |id| Pointer::new(Address::symbolic(Variable(id)), ProgramType::Int32.ptr());
     let equality = |a: &Pointer, b: &Pointer| {
         Proposition::condition_is(
             StoredConditionTerm::written_pointer_equal(&a.clone(), &b.clone()),
@@ -150,7 +150,7 @@ fn packed_word_contract_lookup_and_scope_ignore_unrelated_words() {
         .complete_word(Address::symbolic(Variable(id + 1)));
         let value = crate::kernel::eval::cast_program_value_to_type(
             word,
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
             crate::kernel::eval::IntegerConversion::Modular,
             &mut Vec::new(),
             &PureFactContext::new(),
@@ -211,14 +211,14 @@ fn recent_pointer_read_origin_avoids_older_alias_histories() {
         let read = |retained_state: &SharedMemory, pointer: &Address| {
             Pointer::from_read(
                 Address::loaded_value(retained_state, pointer),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
                 retained_state,
                 pointer,
             )
         };
         let value = Pointer::new(
             Address::symbolic(Variable(994_001)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let fact = |pointer: &Address| {
             Proposition::condition_is(
@@ -257,7 +257,7 @@ fn recent_pointer_read_origin_avoids_older_alias_histories() {
             &before,
             &after,
             &selected,
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
             &frame_context,
         )
         .expect("the explicitly separated call preserves the selected pointer");

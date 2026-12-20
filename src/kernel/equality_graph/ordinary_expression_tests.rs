@@ -360,7 +360,7 @@ fn nested_operators_register_the_pointer_arguments_they_use() {
     let call = |pointer| OldMachineTerm::ClickFunctionApplication {
         name: "pointer_getter".into(),
         arguments: vec![PureFunctionArgument::Value(ProgramValue::Pointer(
-            crate::kernel::Pointer::new(pointer, ProgramType::Int32Pointer),
+            crate::kernel::Pointer::new(pointer, ProgramType::Int32.ptr()),
         ))],
         declared: crate::kernel::DeclaredResultType::int32(),
     };
@@ -389,8 +389,8 @@ fn nested_operators_register_the_pointer_arguments_they_use() {
     // address equality alone must not identify these function applications.
     assert!(!graph.are_uint64_equal(&a, &b));
     graph.add_pointer_equality(
-        &crate::kernel::Pointer::new(p, ProgramType::Int32Pointer),
-        &crate::kernel::Pointer::new(q, ProgramType::Int32Pointer),
+        &crate::kernel::Pointer::new(p, ProgramType::Int32.ptr()),
+        &crate::kernel::Pointer::new(q, ProgramType::Int32.ptr()),
     );
     assert!(graph.are_uint64_equal(&a, &b));
 }
@@ -433,11 +433,11 @@ fn common_call_operands_register_complete_pointer_arguments() {
     let _session = crate::kernel::VerificationSession::enter();
     let p = Pointer::new(
         Address::symbolic(Variable(940_061)),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     );
     let q = Pointer::new(
         Address::symbolic(Variable(940_062)),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     );
     let call = |pointer: Pointer| {
         KernelTermImport::default().machine_call(

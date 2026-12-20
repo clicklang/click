@@ -264,7 +264,7 @@
         },
         "envelope": 1,
         "frontend": {
-          "identity": "abcba821f53be0cf6eaca36f7cf965760fe3ab3912c356ee9682523fe41cb90d",
+          "identity": "669271dfe3fabc88891b619e53e1a04b5139d0e99ca9144bd06f085047055fec",
           "name": "clang"
         },
         "sources": {
@@ -272,9 +272,9 @@
             "artifact": {
               "bytes": 70836,
               "path": ".click/captures/bitcoin/bitcoin-src/src/consensus/amount.h.click-cpp.json",
-              "sha256": "f8691676c9637c15da9004fa85c332e895416f4f63e919a3a6ae8a0643b96a87"
+              "sha256": "7dd3a0160f904f3568ab6005e1b15043d12a44630d76b3c46d289864f52f19f4"
             },
-            "identity": "24f42a71b2d2975773210d97a3db9494f359ff0af3702d30f9de86c7f5803d9f",
+            "identity": "a9ce5be7bd33f9fb137179fc9ac425efb059019926bae3c2a56264cf97e59899",
             "inputs": {
               "$clang-resource/include/__stdarg___gnuc_va_list.h": "feca975bfdfb254d17458a8e3d51f8ad6d9bdc9fd6287727f0f8b2fb81fcb0b0",
               "$clang-resource/include/__stddef_header_macro.h": "4cf46e8fbb809df048eecbbd63686fa741da27afa8db4245bd1f61c1fb1611dc",
@@ -602,9 +602,9 @@
             "artifact": {
               "bytes": 77703,
               "path": ".click/captures/bitcoin/bitcoin-src/src/serialize.h.click-cpp.json",
-              "sha256": "8aeb8e9073567099438900b7740208ba48f8cb992e65bb50a428088b786cee91"
+              "sha256": "735e2ad165928691fba9e81df607ed601b60af1835e538550589ef131fe02a4d"
             },
-            "identity": "0397d1784bff7bae5dd40590b710d517f79fa4b16886fc0d782496d9be065d92",
+            "identity": "6edfefd28440c39856ad2fe4eefde9a9716f505be6b43427c57ed5dd6dc38169",
             "inputs": {
               "$clang-resource/include/__stdarg___gnuc_va_list.h": "feca975bfdfb254d17458a8e3d51f8ad6d9bdc9fd6287727f0f8b2fb81fcb0b0",
               "$clang-resource/include/__stddef_header_macro.h": "4cf46e8fbb809df048eecbbd63686fa741da27afa8db4245bd1f61c1fb1611dc",
@@ -932,9 +932,9 @@
             "artifact": {
               "bytes": 118448,
               "path": ".click/captures/bitcoin/bitcoin-src/src/util/feefrac.h.click-cpp.json",
-              "sha256": "83896a3467366014632fcbdd3dba854e718381f69ae81125a5ab95cc0e3c733f"
+              "sha256": "a5f519f230b39683705a7f16f8511ecfc665b7920ec4202f72a7e5418dce15fe"
             },
-            "identity": "f5adf808fc72de1db19372dc3726a1a1818439ec6b62538f6c7d492f6845408a",
+            "identity": "4c600c5f9df91159e0edd0f8d3c454b76473f8d5af53929daf3ba3c41c21b237",
             "inputs": {
               "$clang-resource/include/__stdarg___gnuc_va_list.h": "feca975bfdfb254d17458a8e3d51f8ad6d9bdc9fd6287727f0f8b2fb81fcb0b0",
               "$clang-resource/include/__stddef_header_macro.h": "4cf46e8fbb809df048eecbbd63686fa741da27afa8db4245bd1f61c1fb1611dc",

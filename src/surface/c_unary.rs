@@ -15,7 +15,6 @@ use crate::kernel::{ExpressionLoadSource, LayoutOffset, ProgramExpression, Progr
 pub struct CastShape {
     pub target_type: ProgramType,
     pub integer_mode: crate::kernel::IntegerCastMode,
-    pub pointee_struct: Option<String>,
     pub pointee_struct_size: Option<u32>,
     pub pointee_volatile: bool,
     pub pointee_constant: bool,
@@ -76,7 +75,6 @@ impl CastShape {
         Self {
             target_type,
             integer_mode,
-            pointee_struct: None,
             pointee_struct_size: None,
             pointee_volatile: false,
             pointee_constant: false,
@@ -104,7 +102,6 @@ impl CUnaryOp {
                 expression,
                 target_type,
                 integer_mode,
-                pointee_struct,
                 pointee_struct_size,
                 pointee_volatile,
                 pointee_constant,
@@ -113,7 +110,6 @@ impl CUnaryOp {
                 Self::Cast(CastShape {
                     target_type: *target_type,
                     integer_mode: *integer_mode,
-                    pointee_struct: pointee_struct.clone(),
                     pointee_struct_size: *pointee_struct_size,
                     pointee_volatile: *pointee_volatile,
                     pointee_constant: *pointee_constant,
@@ -173,7 +169,6 @@ impl CUnaryOp {
                 expression: operand,
                 target_type: shape.target_type,
                 integer_mode: shape.integer_mode,
-                pointee_struct: shape.pointee_struct.clone(),
                 pointee_struct_size: shape.pointee_struct_size,
                 pointee_volatile: shape.pointee_volatile,
                 pointee_constant: shape.pointee_constant,
@@ -266,7 +261,7 @@ pub(crate) fn function_address(
     } else {
         crate::kernel::program_expression::cast(
             address,
-            crate::kernel::ProgramType::FunctionPointer(signature),
+            crate::kernel::ProgramType::Function(signature).ptr(),
         )
     }
 }

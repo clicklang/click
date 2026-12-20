@@ -13,32 +13,11 @@ impl Parser {
         &mut self,
         name: &BindingName,
         interface_type: InterfaceType,
-        array_shape: Option<&[u32]>,
         compact: bool,
         constant: bool,
     ) -> Result<(Option<CZeroFill>, CStatement), CSyntaxError> {
-        let (length, element_type) = match interface_type {
-            InterfaceType::Int32Array(length) => (length, InterfaceType::Int32),
-            InterfaceType::CharArray(plain, length) => (length, InterfaceType::Char(plain)),
-            InterfaceType::UInt8Array(length) => (length, InterfaceType::UInt8),
-            InterfaceType::Int8Array(length) => (length, InterfaceType::Int8),
-            InterfaceType::Int16Array(length) => (length, InterfaceType::Int16),
-            InterfaceType::UInt16Array(length) => (length, InterfaceType::UInt16),
-            InterfaceType::UInt32Array(length) => (length, InterfaceType::UInt32),
-            InterfaceType::Int64Array(rank, length) => (length, InterfaceType::Int64(rank)),
-            InterfaceType::Int128Array(length) => (length, InterfaceType::Int128),
-            InterfaceType::UInt64Array(rank, length) => (length, InterfaceType::UInt64(rank)),
-            InterfaceType::UInt128Array(length) => (length, InterfaceType::UInt128),
-            InterfaceType::Float32Array(length) => (length, InterfaceType::Float32),
-            InterfaceType::Float64Array(length) => (length, InterfaceType::Float64),
-            InterfaceType::PointerArray(element, rank, length) => {
-                (length, pointer_array_element_type(element, rank))
-            }
-            _ => unreachable!("array initializer called for a scalar type"),
-        };
-        let dimensions = array_shape
-            .map(ToOwned::to_owned)
-            .unwrap_or_else(|| vec![length]);
+        let (element_type, length) = interface_type.flat_array_parts().expect("validated array");
+        let dimensions = interface_type.array_shape().expect("validated array");
         let mut written = Vec::new();
         let mut next = 0u32;
         self.parse_sparse_array_initializer_level(
@@ -111,9 +90,10 @@ impl Parser {
         }
         // Each element of a volatile array object is a volatile lvalue.
         let volatile = self.variable_object_is_volatile(name);
+        let base = self.linearized_array_base(CExpression::Variable(name.clone()));
         let store = |index: u32, value: CExpression| CStatement::Store {
             pointer: CExpression::Add(
-                Box::new(CExpression::Variable(name.clone())),
+                Box::new(base.clone()),
                 Box::new(CExpression::Int32Literal(index)),
             ),
             value,
@@ -621,14 +601,14 @@ impl Parser {
         let field_offset = base_offset
             .checked_add(field.offset_bytes())
             .expect("validated aggregate initializer field offset");
-        if let Some(element_width) = field.array_element_width {
+        if let Some(element_width) = field.array_element_width() {
             let nested_name = field
-                .struct_name
-                .as_deref()
+                .interface_type
+                .base_type()
+                .struct_name()
                 .expect("embedded struct array has a struct name");
-            let dimensions = field
-                .array_shape
-                .as_deref()
+            let dimensions = &field
+                .array_shape()
                 .expect("embedded struct array has a shape");
             if self.peek() != Some(&Token::LBrace) {
                 return Err(self.error_here(
@@ -645,8 +625,8 @@ impl Parser {
                 element_width,
             );
         }
-        if field.interface_type == InterfaceType::Int32
-            && let Some(nested_name) = field.struct_name.as_deref()
+        if matches!(field.interface_type, InterfaceType::Struct(_))
+            && let Some(nested_name) = field.interface_type.base_type().struct_name()
         {
             if self.peek() != Some(&Token::LBrace) {
                 return Err(
@@ -691,11 +671,7 @@ impl Parser {
         // A callback field takes a function address or the null pointer. The
         // field's own signature is the expected one, so the check is the same
         // one an assignment through a pointer already performs.
-        if matches!(field.interface_type, InterfaceType::FunctionPointer(_)) {
-            let expected = field
-                .function_pointer_signature
-                .as_ref()
-                .expect("a function-pointer field carries its signature");
+        if let Some(expected) = field.interface_type.callback() {
             self.validate_function_pointer_value(expected, &value)?;
             if !matches!(
                 value,
@@ -967,17 +943,19 @@ impl Parser {
                 );
             }
             if self.peek() == Some(&Token::Dot) {
-                if field.array_element_width.is_some()
-                    || field.interface_type != InterfaceType::Int32
-                    || field.struct_name.is_none()
+                if field.array_element_width().is_some()
+                    || !matches!(field.interface_type, InterfaceType::Struct(_))
+                    || field.interface_type.base_type().struct_name().is_none()
                 {
                     return Err(self
                         .error_here("nested field designators require an embedded struct field"));
                 }
                 parent_pointer = offset_field_pointer(parent_pointer, field.offset_bytes());
                 current_struct_name = field
-                    .struct_name
-                    .expect("embedded struct designator has a struct name");
+                    .interface_type
+                    .struct_name()
+                    .expect("embedded struct designator has a struct name")
+                    .to_owned();
                 continue;
             }
 
@@ -993,14 +971,14 @@ impl Parser {
         field: &RecordField,
     ) -> Result<Vec<CStatement>, CSyntaxError> {
         let field_pointer = offset_field_pointer(target_pointer, field.offset_bytes());
-        if let Some(element_width) = field.array_element_width {
+        if let Some(element_width) = field.array_element_width() {
             let struct_name = field
-                .struct_name
-                .as_deref()
+                .interface_type
+                .base_type()
+                .struct_name()
                 .expect("embedded struct array has a struct name");
-            let shape = field
-                .array_shape
-                .as_deref()
+            let shape = &field
+                .array_shape()
                 .expect("embedded struct array has a shape");
             if self.peek() != Some(&Token::LBrace) {
                 return Err(self.error_here(
@@ -1017,8 +995,8 @@ impl Parser {
                 true,
             );
         }
-        if field.interface_type == InterfaceType::Int32
-            && let Some(struct_name) = field.struct_name.as_deref()
+        if matches!(field.interface_type, InterfaceType::Struct(_))
+            && let Some(struct_name) = field.interface_type.base_type().struct_name()
         {
             if self.peek() != Some(&Token::LBrace) {
                 return Err(
@@ -1283,14 +1261,14 @@ impl Parser {
         field: &RecordField,
     ) -> Vec<CStatement> {
         let field_pointer = offset_field_pointer(target_pointer, field.offset_bytes());
-        if let Some(element_width) = field.array_element_width {
+        if let Some(element_width) = field.array_element_width() {
             let struct_name = field
-                .struct_name
-                .as_deref()
+                .interface_type
+                .base_type()
+                .struct_name()
                 .expect("embedded struct array has a struct name");
-            let shape = field
-                .array_shape
-                .as_deref()
+            let shape = &field
+                .array_shape()
                 .expect("embedded struct array has a shape");
             return self.zero_embedded_struct_array_initializer_level(
                 field_pointer,
@@ -1301,8 +1279,8 @@ impl Parser {
                 element_width,
             );
         }
-        if field.interface_type == InterfaceType::Int32
-            && let Some(struct_name) = field.struct_name.as_deref()
+        if matches!(field.interface_type, InterfaceType::Struct(_))
+            && let Some(struct_name) = field.interface_type.base_type().struct_name()
         {
             return self.zero_struct_initializer_level(field_pointer, struct_name);
         }

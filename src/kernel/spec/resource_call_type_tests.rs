@@ -6,10 +6,7 @@ fn class() -> CAccessClass {
     CAccessClass::Struct(CStructClass::opaque("node"))
 }
 fn value(index: u64) -> ProgramValue {
-    ProgramValue::typed_pointer(
-        Address::symbolic(Variable(index)),
-        ProgramType::Int32Pointer,
-    )
+    ProgramValue::typed_pointer(Address::symbolic(Variable(index)), ProgramType::Int32.ptr())
 }
 fn clause(value: ProgramValue) -> SpecProposition {
     SpecProposition::Comparison {
@@ -105,7 +102,7 @@ fn constructor_clause(payload: ProgramValue) -> SpecProposition {
     let variants: Arc<[AlgebraicVariantType]> = vec![AlgebraicVariantType {
         name: "At".into(),
         fields: vec![AlgebraicValueType::ObjectPointer(
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
             class(),
         )],
     }]

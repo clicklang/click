@@ -55,11 +55,11 @@ fn qualified_callback_signatures_keep_const_with_linear_parameter_work() {
                 source_aliases: Vec::new(),
             }),
         };
-        let callback = CppType::FunctionPointer {
+        let callback = CppType::Function {
             return_type: Box::new(pointer.clone()),
             parameters: vec![pointer; size],
-            is_const: false,
-        };
+        }
+        .ptr();
         let (signature, work) = crate::instrumentation::measure_deterministic_work(|| {
             function_pointer_signature(&callback).unwrap()
         });

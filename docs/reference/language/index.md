@@ -1844,6 +1844,16 @@ integer element ranges. The byte count is derived from the base pointer's
 element type: four bytes for `int32[]`, one byte for `uint8[]`. This `..`
 syntax is Click contract syntax, not C fragment syntax.
 
+When a separation goal names adjacent fields as one range,
+`memory({job->begin, job->end, job->value})` names that range. List the
+fields in layout order on the same object. Each field must be a scalar
+or pointer with the same byte width as the others. The group describes
+the occupied slots, including any trailing padding assigned to each slot.
+It supplies no element type for a read or write. Use `memory(job->begin)`
+for just one field or `*` between separate memory descriptors.
+See `examples/concurrency-fork-join/fork_join.click` and
+`mdtests/a_field_pointer_plus_offset_indexes_as_a_pointer.md`.
+
 A memory descriptor also accepts a saved pointer base:
 `memory(old(p)[i..j])`, `memory(at(point, p)[i..j])`, or the single-cell form
 `memory(old(p)[i])`. Only the base selects the saved state; the indices are
@@ -3654,7 +3664,7 @@ and [`authority_count_defined_at_max_rejected.md`](https://github.com/clicklang/
 
 #### `allocation`
 
-**Declaration:** `abstract resource allocation(base: int32*, bytes: int32);`
+**Declaration:** `abstract resource allocation(base: Pointer, bytes: int32);`
 
 **Meaning:** Owns the lifetime authority for the live heap block whose base
 pointer is `base` and whose size is `bytes` bytes. A successful `malloc`,
@@ -3871,7 +3881,8 @@ theorem three_is_in_range() {
 opaque `ptr`. A type belongs to the operation that uses a pointer, not to
 the pointer. It is a type of Click's own positions (parameters, results,
 binders, `let`, `load<T>`, casts); a function head writes its language's
-type, and `Pointer *` is not a type.
+type. `Pointer *` points to a cell containing an untyped pointer.
+Reading the cell gives a `Pointer` with no known pointee.
 
 <!-- verified-example: mdtests/untyped_pointer_load_of_a_pointer_field.md -->
 ```click
@@ -4562,11 +4573,13 @@ callee any of its fields and keeps the rest unchanged across the call
 (`mdtests/whole_struct_lends_nested_and_array_fields.md`). Two differences
 from the per-field list remain. A required `*p` carries the generated
 `aligned(p, alignof(struct))` requirement described under
-[Requirements](#requirements); a field clause does not. And the object is
-held as `int32` cells, so a struct whose size is not a multiple of four bytes
-has no `*p` form and is refused by name
-(`mdtests/whole_struct_needs_a_whole_number_of_int32_cells.md`); own its
-fields one by one. A struct with a flexible array member is outside the
+[Requirements](#requirements). A field clause makes no such requirement.
+The whole object covers its exact ABI extent. For example, `owns *p` for a
+record of two `char` fields covers two bytes
+(`mdtests/two_byte_struct_uses_its_declared_stride.md`). The same rule covers
+a three-byte static object
+(`mdtests/three_byte_global_struct_uses_its_declared_stride.md`).
+A struct with a flexible array member is outside the
 supported C subset. A call can assemble `owns *p` from adjacent owned fields,
 including byte fields, when their combined footprint covers every byte of
 the object and the required alignment is established. A scalar field clause

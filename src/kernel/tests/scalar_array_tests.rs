@@ -270,7 +270,7 @@ fn compact_scalar_array_initialization_rejects_readonly_storage() {
     let state = ExecutionState::new()
         .with_memory(memory)
         .with_resource_context(own_memory_context(target.clone(), 0, 4));
-    let pointer = Pointer::new(target.clone(), ProgramType::UInt32Pointer);
+    let pointer = Pointer::new(target.clone(), ProgramType::UInt32.ptr());
     let theorem = prove_execution_statement_execution(
         state,
         program_initialize_scalar_array(
@@ -381,7 +381,7 @@ fn execute_test_scalar_array_write(
         &program_write_scalar_array_region(
             ProgramExpression::value(ProgramValue::typed_pointer(
                 pointer("local:array-target", 0),
-                ProgramType::UInt32Pointer,
+                ProgramType::UInt32.ptr(),
             )),
             value,
             ProgramType::UInt32,
@@ -431,7 +431,7 @@ fn scalar_array_region_writes_require_separation_for_the_entire_destination() {
                 panic!("expected a borrow separation obligation");
             };
             let expected = MemoryRange::from_pointer_value(
-                &Pointer::new(pointer("local:array-target", 0), ProgramType::UInt32Pointer),
+                &Pointer::new(pointer("local:array-target", 0), ProgramType::UInt32.ptr()),
                 0u32.into(),
                 4u32.into(),
                 4,

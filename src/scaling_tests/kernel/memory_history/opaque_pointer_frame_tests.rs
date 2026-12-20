@@ -32,7 +32,7 @@ fn bounded_pointer_value_skips_unrelated_facts_cells_and_history() {
         }
         memory = memory.store(
             field.clone(),
-            ProgramValue::typed_pointer(stored.clone(), ProgramType::Int32Pointer),
+            ProgramValue::typed_pointer(stored.clone(), ProgramType::Int32.ptr()),
         );
         // The read is made at a point on a path, where the touch index names
         // the step that last changed its cell; the cache forgetting is a step
@@ -169,7 +169,7 @@ fn copied_pointer_frames_ignore_unrelated_separations() {
         let field = header.clone().offset_by_bytes(8);
         let buffer = Address::symbolic(Variable(9_909_001));
         let target = Address::symbolic(Variable(9_909_002));
-        let stored = Pointer::new(target.clone(), ProgramType::Int32Pointer)
+        let stored = Pointer::new(target.clone(), ProgramType::Int32.ptr())
             .with_bounds(Some(SubobjectBounds::new(target, 4u32.into())));
         let before =
             SymbolicMemory::new().store(field.clone(), ProgramValue::Pointer(stored.clone()));
@@ -227,13 +227,13 @@ fn packed_word_transport_visits_only_the_selected_word_and_delta() {
         let value = Pointer::from_read(
             Address::from_integer_address(bits.clone())
                 .expect("test value reconstructs a numeric address"),
-            ProgramType::VoidPointer,
+            ProgramType::Void.ptr(),
             &before,
             &field,
         );
         let parent = Pointer::new(
             Address::symbolic(Variable(9_891_000)),
-            ProgramType::VoidPointer,
+            ProgramType::Void.ptr(),
         );
         let source = Proposition::condition_is(
             StoredConditionTerm::written_pointer_equal(&value, &parent),
@@ -422,7 +422,7 @@ fn complete_word_frame_refusal_ignores_the_number_of_observations() {
         let value = Pointer::from_read(
             Address::from_integer_address(OldMachineTerm::uint64_constant(8))
                 .expect("test value reconstructs a numeric address"),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
             &before,
             &field,
         );

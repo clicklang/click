@@ -920,7 +920,7 @@ fn owned_value(
 fn scalar_record(layout: &RecordLayout, structs: &BTreeMap<String, RecordLayout>) -> bool {
     !layout.fields().is_empty()
         && layout.fields().values().all(|field| {
-            !field.interface_type().is_pointer()
+            !field.interface_type().is_thin_pointer()
                 && field.enum_name().is_none()
                 && field.union_name().is_none()
                 && field.function_pointer_signature().is_none()

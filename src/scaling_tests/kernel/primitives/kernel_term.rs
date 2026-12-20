@@ -769,7 +769,7 @@ fn pointer_read_roots_and_handoffs_do_not_expand_defining_address_dags() {
         let memory = intern_memory(memory);
         let value = Pointer::new(
             Address::symbolic(Variable(1018100)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         )
         .into_shared();
         for size in [16, 64, 256] {
@@ -821,7 +821,7 @@ fn formed_pointer_roots_keep_prepared_displacement_dags() {
                 KernelTerm::shared_pointer_value(
                     Pointer::new(
                         Address::symbolic(Variable(1022100 + n)),
-                        ProgramType::Int32Pointer,
+                        ProgramType::Int32.ptr(),
                     )
                     .into_shared(),
                 )
@@ -836,7 +836,7 @@ fn formed_pointer_roots_keep_prepared_displacement_dags() {
             }
             let source = Pointer::new(
                 Address::symbolic(Variable(1022700)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )
             .into_shared();
             let mut payload = source.node().clone();
@@ -866,7 +866,7 @@ fn pointer_arithmetic_roots_retain_operand_and_result_dags() {
     let _session = crate::kernel::VerificationSession::enter();
     let base = Pointer::new(
         Address::symbolic(Variable(1023100)),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     )
     .into_shared();
     let base_root = KernelTerm::shared_pointer_value(base.clone());
@@ -941,7 +941,7 @@ fn pointer_numeric_observations_retain_prepared_dags_without_export() {
     let _session = crate::kernel::VerificationSession::enter();
     let pointer = Pointer::new(
         Address::symbolic(Variable(1024200)),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     )
     .into_shared();
     for unrelated in [0, 128, 512] {
@@ -995,7 +995,7 @@ fn pointer_call_handoffs_retain_prepared_argument_dags() {
     let _session = crate::kernel::VerificationSession::enter();
     let value = Pointer::new(
         Address::symbolic(Variable(1025200)),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     )
     .into_shared();
     let memory = intern_memory(SymbolicMemory::new());
@@ -1016,7 +1016,7 @@ fn pointer_call_handoffs_retain_prepared_argument_dags() {
             let exports = KernelTermExport::machine_export_count();
             let (root, work) = crate::instrumentation::measure_deterministic_work(|| {
                 let call = KernelTerm::checked_call(
-                    KernelType::Program(ProgramType::Int32Pointer),
+                    KernelType::Program(ProgramType::Int32.ptr()),
                     "pointer_select".into(),
                     vec![argument.clone()],
                 );

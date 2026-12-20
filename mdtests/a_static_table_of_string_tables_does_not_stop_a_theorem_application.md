@@ -1,12 +1,10 @@
 # A static table of string tables does not stop a theorem application
 
 `string_get_size` keeps `static const char *const *const units_str[]`, a table
-of pointers to string tables. Click has no pointer type for its first
-element's address, `const char *const *const *`, so a proof cannot name the
-table as a value; execution reads it all the same. Applying a theorem at an
-execution frontier that has such a table in scope used to stop the verifier
-with a panic while it gathered the frame's arrays for the proof's names. The
-table is now left out of those names, and the application proceeds.
+of pointers to string tables. Array decay produces
+`const char *const *const *`. Applying a theorem at an execution frontier
+with this table in scope must preserve the full element type while gathering
+the frame's arrays.
 
 ```c filename=a_static_table_of_string_tables_does_not_stop_a_theorem_application.c
 int f(void)

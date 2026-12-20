@@ -22,7 +22,7 @@ fn aggregate_argument_reads_require_authority_and_initialization_and_scale() {
                 .collect(),
         );
         let parameters =
-            [ProgramParameter::new("input", ProgramType::Int32Pointer)
+            [ProgramParameter::new("input", ProgramType::Int32.ptr())
                 .with_aggregate_layout(layout)];
         let values = [ProgramValue::pointer(source.clone())];
         let assumptions = PureFactContext::new();
@@ -87,7 +87,7 @@ fn unsigned_aggregate_array_copies_preserve_values_and_scale() {
             vec![AggregateField::new(
                 "words",
                 0,
-                ProgramType::UInt32Array(count),
+                ProgramType::UInt32.array(count),
             )],
         );
         let memory = SymbolicMemory::new()

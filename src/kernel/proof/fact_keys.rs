@@ -6423,7 +6423,7 @@ mod complete_pointer_condition_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let a = Pointer::new(
             Address::symbolic(Variable(998620)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let mut keys = Vec::new();
         for value in [

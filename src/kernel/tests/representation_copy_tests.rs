@@ -9,8 +9,8 @@ fn heap_pointer(block: &str) -> Address {
 
 fn copy_arguments(destination: &Address, source: &Address, bytes: u32) -> Vec<ProgramValue> {
     vec![
-        ProgramValue::typed_pointer(destination.clone(), ProgramType::UInt8Pointer),
-        ProgramValue::typed_pointer(source.clone(), ProgramType::UInt8Pointer),
+        ProgramValue::typed_pointer(destination.clone(), ProgramType::UInt8.ptr()),
+        ProgramValue::typed_pointer(source.clone(), ProgramType::UInt8.ptr()),
         crate::kernel::test_terms::int32_literal_value(bytes),
     ]
 }

@@ -42,23 +42,25 @@
                       "start_line": 4
                     },
                     "value_type": {
-                      "is_const": false,
-                      "kind": "function_pointer",
-                      "parameters": [
-                        {
-                          "bits": 64,
+                      "kind": "pointer",
+                      "pointee": {
+                        "kind": "function",
+                        "parameters": [
+                          {
+                            "bits": 64,
+                            "is_const": false,
+                            "kind": "integer",
+                            "signed": true,
+                            "source_aliases": []
+                          }
+                        ],
+                        "return_type": {
+                          "bits": 32,
                           "is_const": false,
                           "kind": "integer",
                           "signed": true,
                           "source_aliases": []
                         }
-                      ],
-                      "return_type": {
-                        "bits": 32,
-                        "is_const": false,
-                        "kind": "integer",
-                        "signed": true,
-                        "source_aliases": []
                       }
                     }
                   }
@@ -413,23 +415,25 @@
             "start_line": 3
           },
           "value_type": {
-            "is_const": false,
-            "kind": "function_pointer",
-            "parameters": [
-              {
-                "bits": 64,
+            "kind": "pointer",
+            "pointee": {
+              "kind": "function",
+              "parameters": [
+                {
+                  "bits": 64,
+                  "is_const": false,
+                  "kind": "integer",
+                  "signed": true,
+                  "source_aliases": []
+                }
+              ],
+              "return_type": {
+                "bits": 32,
                 "is_const": false,
                 "kind": "integer",
                 "signed": true,
                 "source_aliases": []
               }
-            ],
-            "return_type": {
-              "bits": 32,
-              "is_const": false,
-              "kind": "integer",
-              "signed": true,
-              "source_aliases": []
             }
           }
         },
@@ -551,5 +555,5 @@
     }
   ],
   "records": [],
-  "schema": 61
+  "schema": 62
 }

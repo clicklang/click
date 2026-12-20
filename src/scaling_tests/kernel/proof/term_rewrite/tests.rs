@@ -10,7 +10,7 @@ fn complete_word_cast_rewrite_uses_the_selected_cell_at_every_memory_size() {
     let _session = VerificationSession::enter();
     let cell = Address::symbolic(Variable(970_020));
     let other_cell = Address::symbolic(Variable(970_021));
-    let null = Pointer::new(Address::null(), ProgramType::UInt64Pointer);
+    let null = Pointer::new(Address::null(), ProgramType::UInt64.ptr());
     let kind = LoadKind::of_type(ProgramType::UInt64).unwrap();
     let mut work = Vec::new();
     for size in [16, 64, 256] {
@@ -28,7 +28,7 @@ fn complete_word_cast_rewrite_uses_the_selected_cell_at_every_memory_size() {
         let to = OldMachineTerm::read_named(point.clone(), other_cell.clone(), kind);
         let cast = Pointer::from_read_at(
             Address::from_integer_address(from.clone()).unwrap(),
-            ProgramType::UInt64Pointer,
+            ProgramType::UInt64.ptr(),
             &point,
             &cell,
         );
@@ -90,11 +90,11 @@ fn full_pointer_alias_keeps_typed_constructor_fields_in_linear_work() {
     );
     let from = Pointer::new(
         Address::symbolic(Variable(970_001)),
-        ProgramType::Int32Pointer,
+        ProgramType::struct_type("node").ptr(),
     );
     let to = Pointer::new(
         Address::symbolic(Variable(970_002)),
-        ProgramType::Int32Pointer,
+        ProgramType::struct_type("node").ptr(),
     );
     let typed = from.clone().with_object_class(Some(class.clone()));
     let mut work = Vec::new();
@@ -102,7 +102,10 @@ fn full_pointer_alias_keeps_typed_constructor_fields_in_linear_work() {
         let variants: std::sync::Arc<[AlgebraicVariantType]> = vec![AlgebraicVariantType {
             name: "Node".into(),
             fields: vec![
-                AlgebraicValueType::ObjectPointer(ProgramType::Int32Pointer, class.clone());
+                AlgebraicValueType::ObjectPointer(
+                    ProgramType::struct_type("node").ptr(),
+                    class.clone()
+                );
                 size
             ],
         }]
@@ -1222,7 +1225,7 @@ fn generic_read_alias_rewrite_work(count: u64, unrelated: u64, warm: bool) -> us
     let memory = crate::kernel::intern_memory(memory);
     let from = Pointer::new(
         Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0)),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     );
     let read = AlgebraicTermNode::parameter_load_unsited(
         memory.clone(),
@@ -1243,7 +1246,7 @@ fn generic_read_alias_rewrite_work(count: u64, unrelated: u64, warm: bool) -> us
         for index in 0..count {
             let to = Pointer::new(
                 Address::symbolic(Variable(997_000 + index)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             );
             let rewritten = TermRewrite::for_pointer_value_exact(&from, &to).value(&read);
             // The rewrite reads the new address; which version it names is
@@ -1296,7 +1299,7 @@ fn full_pointer_read_version_rewrite_work(count: u64, unrelated: u64) -> usize {
     let _session = crate::kernel::VerificationSession::enter();
     let to = Pointer::new(
         Address::symbolic(Variable(997_500)),
-        ProgramType::Int32PointerPointer,
+        ProgramType::Int32.ptr().ptr(),
     );
     let stored = ProgramValue::pointer(Address::symbolic(Variable(997_501)));
     let mut memory = SymbolicMemory::new();
@@ -1312,10 +1315,10 @@ fn full_pointer_read_version_rewrite_work(count: u64, unrelated: u64) -> usize {
         .map(|index| {
             let from = Pointer::new(
                 Address::symbolic(Variable(999_500 + index)),
-                ProgramType::Int32PointerPointer,
+                ProgramType::Int32.ptr().ptr(),
             );
             let read =
-                point.symbolic_pointer_version_load(from.address(), ProgramType::Int32Pointer);
+                point.symbolic_pointer_version_load(from.address(), ProgramType::Int32.ptr());
             (from, read)
         })
         .collect::<Vec<_>>();
@@ -1325,7 +1328,7 @@ fn full_pointer_read_version_rewrite_work(count: u64, unrelated: u64) -> usize {
             .map(|(from, read)| TermRewrite::for_pointer_value_exact(from, &to).value(read))
             .collect::<Vec<_>>()
     });
-    let expected = point.symbolic_pointer_version_load(to.address(), ProgramType::Int32Pointer);
+    let expected = point.symbolic_pointer_version_load(to.address(), ProgramType::Int32.ptr());
     assert_ne!(expected, stored);
     assert!(rewritten.iter().all(|value| *value == expected));
     work
@@ -1788,7 +1791,7 @@ fn complete_pointer_equality_collects_shared_slice_count_in_linear_work() {
                 [sum.clone(), sum],
             );
         }
-        let thin = Pointer::new(Address::symbolic(address), ProgramType::Int32Pointer);
+        let thin = Pointer::new(Address::symbolic(address), ProgramType::Int32.ptr());
         let wide = thin.shared().with_element_count(sum);
         let condition = KernelTerm::pointer_equal_raw([wide.clone(), wide]);
         let fact = Proposition::condition_is(
@@ -2585,7 +2588,7 @@ fn pointer_comparison_offset_canonicalization_keeps_count_output_cold() {
         );
         let wide = Pointer::new(
             Address::symbolic(Variable(1_006_499)),
-            ProgramType::UInt8Pointer,
+            ProgramType::UInt8.ptr(),
         )
         .with_application_count(&application);
         let from = OldMachineTerm::var(Variable(1_006_500));
@@ -2627,7 +2630,7 @@ fn pointer_count_rewrite_reads_written_application_slots_directly() {
         );
         let pointer = Pointer::new(
             Address::symbolic(Variable(1_006_502)),
-            ProgramType::UInt8Pointer,
+            ProgramType::UInt8.ptr(),
         )
         .with_application_count(&application)
         .with_replaced_typed_count(count.clone());

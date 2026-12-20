@@ -420,8 +420,8 @@ pub(super) fn apply_witness_tactic(
         ClickError::new(format!(
             "`witness` failed for `{claim_label}` path {path_index}, tactic {tactic_index}: witness `{}` has the wrong type: expected {}, got {}",
             name,
-            describe_interface_type(super::generics::interface_type_from_program_type(expected)),
-            describe_interface_type(super::generics::interface_type_from_program_type(actual)),
+            describe_interface_type(InterfaceType::from(expected)),
+            describe_interface_type(InterfaceType::from(actual)),
         ))
     };
     if let Some(format) = sort.machine_integer_type() {

@@ -677,14 +677,14 @@ fn complete_pointer_conditions_keep_read_order() {
     let mut right = Address::loaded_value(&memory, &at(block("local:f:pointer_right"), 0));
     right.set_offset(offset("local:f:i"));
     let source = StoredConditionTerm::written_pointer_equal(
-        &Pointer::new(left, ProgramType::Int32Pointer).with_element_count(
+        &Pointer::new(left, ProgramType::Int32.ptr()).with_element_count(
             OldMachineTerm::read_named(
                 ProgramPoint::at(&memory),
                 Box::new(at(block("local:f:count"), 0)),
                 LoadKind::Bits64,
             ),
         ),
-        &Pointer::new(right, ProgramType::Int32Pointer),
+        &Pointer::new(right, ProgramType::Int32.ptr()),
     );
     let root = KernelTermImport::default().stored_condition(&source);
     let mut expected = Vec::new();

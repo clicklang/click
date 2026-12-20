@@ -642,7 +642,7 @@ fn selected_scalar_transfers_scale_with_the_return_delta() {
             let name = format!("cell_{index}");
             let segment =
                 MemorySegment::new(variable(name.as_str()), int32_literal(0), int32_literal(1));
-            parameters.push(program_parameter(name.as_str(), ProgramType::Int32Pointer));
+            parameters.push(program_parameter(name.as_str(), ProgramType::Int32.ptr()));
             inputs.push(
                 ResourceSpec::owned_memory(segment.clone())
                     .with_role(ResourceTransferRole::Consume),
@@ -827,7 +827,7 @@ fn fixed_range_transfer_work_ignores_length_aliases_and_retained_owners() {
             let segment = MemorySegment::new(variable("p"), int32_literal(2), int32_literal(end))
                 .with_element_width(8);
             let function = super::tests::fixed_range_contract(
-                ProgramType::Int64Pointer,
+                ProgramType::Int64.ptr(),
                 segment.clone(),
                 segment,
             );
@@ -1280,7 +1280,8 @@ fn nested_consumed_transfer_planning_and_construction_scale_with_the_selected_tr
         );
         let transfer =
             super::tests::prepare_scalar_transfer(&function, pointer.clone(), caller, &facts);
-        let state = ExecutionState::new().with_local("p", ProgramValue::pointer(pointer));
+        let state = ExecutionState::new()
+            .with_local("p", crate::kernel::test_terms::int32_pointer(pointer));
         let evaluated =
             super::tests::evaluate_mixed_scalar(&function, &state, &transfer, &facts).unwrap();
         let (bodies, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -1447,7 +1448,7 @@ fn viewed_child_tree_construction_scales_with_the_explicit_depth() {
             .admit(
                 ResourceFact::own_composite(
                     "viewed_return".into(),
-                    vec![ProgramValue::pointer(own)],
+                    vec![crate::kernel::test_terms::int32_pointer(own)],
                 ),
                 ReturnOwnershipOrigin::Description,
                 &facts,
@@ -1866,7 +1867,7 @@ fn recursive_call_preparation_does_not_deepen_a_decided_tail() {
             ResourceAccessMode::Own,
             "finite_list".into(),
             vec![variable("p"), int32_literal(depth)],
-            vec![ProgramType::Int32Pointer, ProgramType::Int32],
+            vec![ProgramType::Int32.ptr(), ProgramType::Int32],
             ResourceTransferRole::Borrow,
             ResourceStateSource::Current,
         )
@@ -1874,7 +1875,7 @@ fn recursive_call_preparation_does_not_deepen_a_decided_tail() {
         let function = program_function(
             ProgramType::Void,
             "keep_finite_list",
-            vec![program_parameter("p", ProgramType::Int32Pointer)],
+            vec![program_parameter("p", ProgramType::Int32.ptr())],
             program_skip(),
         )
         .with_resource_summary(vec![clause.clone()], vec![clause])
@@ -2137,7 +2138,7 @@ fn multiple_returned_witnesses_and_nested_children_scale_with_the_selected_body(
             let mut outer = existential_definition(0);
             let mut definitions = vec![CompositeResourceDefinition::new(
                 "leaf",
-                vec![program_parameter("p", ProgramType::Int32Pointer)],
+                vec![program_parameter("p", ProgramType::Int32.ptr())],
                 None,
                 false,
                 vec![],
@@ -2148,7 +2149,7 @@ fn multiple_returned_witnesses_and_nested_children_scale_with_the_selected_body(
                 let name = format!("w_{index}");
                 outer
                     .witnesses
-                    .push(program_parameter(&name, ProgramType::Int32Pointer));
+                    .push(program_parameter(&name, ProgramType::Int32.ptr()));
                 outer.contains.push(super::tests::composite_spec(
                     "leaf",
                     variable(&name),
@@ -2159,9 +2160,9 @@ fn multiple_returned_witnesses_and_nested_children_scale_with_the_selected_body(
             for index in 0..count {
                 frame = frame.unchecked_with_fact(ResourceFact::own_composite(
                     "leaf".into(),
-                    vec![ProgramValue::pointer(Address::symbolic(Variable(
-                        8_885_100 + u64::from(index),
-                    )))],
+                    vec![crate::kernel::test_terms::int32_pointer(Address::symbolic(
+                        Variable(8_885_100 + u64::from(index)),
+                    ))],
                 ));
             }
             definitions.push(outer);
@@ -2290,7 +2291,7 @@ fn summary_transfer_construction_scales_with_clauses_not_retained_owners_or_alia
                     ))),
                     _ => {
                         let name = format!("selected_{index}");
-                        parameters.push(program_parameter(name.clone(), ProgramType::Int32Pointer));
+                        parameters.push(program_parameter(name.clone(), ProgramType::Int32.ptr()));
                         let input = ResourceSpec::owned_memory(
                             MemorySegment::new(
                                 variable(name.clone()),
@@ -2310,9 +2311,10 @@ fn summary_transfer_construction_scales_with_clauses_not_retained_owners_or_alia
                             .memory()
                             .clone()
                             .with_block(pointer.base.clone(), 1024);
-                        state = state
-                            .with_memory(memory)
-                            .with_local(name, ProgramValue::pointer(pointer.clone()));
+                        state = state.with_memory(memory).with_local(
+                            name,
+                            crate::kernel::test_terms::int32_pointer(pointer.clone()),
+                        );
                         owners.push(ResourceFact::own_memory(MemoryRange::new(
                             pointer,
                             0u32.into(),
@@ -2409,7 +2411,7 @@ fn composite_parameter_footprints_scale_with_parts_not_the_frame_or_alias_classe
             let mut owners = vec![first.clone()];
             let mut definition = super::composite_transfer_tests::definition();
             let mut arguments = vec![variable("p"), variable("n")];
-            let mut types = vec![ProgramType::Int32Pointer, ProgramType::Int32];
+            let mut types = vec![ProgramType::Int32.ptr(), ProgramType::Int32];
             for index in 0..count {
                 let pointer = if axis == "same-block aliases" {
                     first
@@ -2437,10 +2439,10 @@ fn composite_parameter_footprints_scale_with_parts_not_the_frame_or_alias_classe
                     ))),
                     _ => {
                         let name = format!("part_{index}");
-                        parameters.push(program_parameter(name.clone(), ProgramType::Int32Pointer));
+                        parameters.push(program_parameter(name.clone(), ProgramType::Int32.ptr()));
                         definition
                             .parameters
-                            .push(program_parameter(name.clone(), ProgramType::Int32Pointer));
+                            .push(program_parameter(name.clone(), ProgramType::Int32.ptr()));
                         definition
                             .contains
                             .push(ResourceSpec::owned_memory(MemorySegment::new(
@@ -2457,14 +2459,15 @@ fn composite_parameter_footprints_scale_with_parts_not_the_frame_or_alias_classe
                             .with_uninitialized(true),
                         ));
                         arguments.push(variable(name.clone()));
-                        types.push(ProgramType::Int32Pointer);
+                        types.push(ProgramType::Int32.ptr());
                         let memory = state
                             .memory()
                             .clone()
                             .with_block(pointer.base.clone(), 1024);
-                        state = state
-                            .with_memory(memory)
-                            .with_local(name, ProgramValue::pointer(pointer.clone()));
+                        state = state.with_memory(memory).with_local(
+                            name,
+                            crate::kernel::test_terms::int32_pointer(pointer.clone()),
+                        );
                         owners.push(ResourceFact::own_memory(MemoryRange::new(
                             pointer,
                             0u32.into(),

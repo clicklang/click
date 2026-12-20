@@ -446,7 +446,7 @@ fn realloc_reference_check_ignores_unrelated_resource_tokens() {
                 &program_reallocate_then_assign(
                     0,
                     "q",
-                    ProgramType::Int32Pointer,
+                    ProgramType::Int32.ptr(),
                     vec![
                         crate::kernel::program_expression::variable("p"),
                         crate::kernel::program_expression::int32_literal(8),

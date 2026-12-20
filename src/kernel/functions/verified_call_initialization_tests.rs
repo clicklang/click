@@ -71,7 +71,7 @@ fn an_owning_call_requires_the_caller_to_initialize_the_range() {
     let function = program_function(
         ProgramType::Int32,
         "read_owned",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         program_return(crate::kernel::program_expression::index(
             crate::kernel::program_expression::variable("p"),
             crate::kernel::program_expression::int32_literal(0),
@@ -94,7 +94,7 @@ fn owned_write_keeps_an_uninitialized_output_writable() {
     let function = program_function(
         ProgramType::Void,
         "write_owned",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         program_store(
             crate::kernel::program_expression::index(
                 crate::kernel::program_expression::variable("p"),
@@ -157,7 +157,7 @@ fn aliased_byte_output_fixture(
     let function = program_function(
         ProgramType::Void,
         "fill_alias",
-        vec![program_parameter("p", ProgramType::UInt8Pointer)],
+        vec![program_parameter("p", ProgramType::UInt8.ptr())],
         ProgramStatement::Skip,
     )
     .with_resource_summary(
@@ -172,7 +172,7 @@ fn aliased_byte_output_fixture(
     );
     let state = ExecutionState::new().with_memory(memory).with_local(
         "p",
-        ProgramValue::typed_pointer(alias, ProgramType::UInt8Pointer),
+        ProgramValue::typed_pointer(alias, ProgramType::UInt8.ptr()),
     );
     (state, function, assumptions, word)
 }

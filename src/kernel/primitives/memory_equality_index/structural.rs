@@ -175,8 +175,9 @@ mod tests {
         let slot = ResourceContext::new_with_equalities(&empty).unchecked_with_fact(
             ResourceFact::own_memory(MemoryRange::new(base.clone(), 0u32.into(), 1u32.into())),
         );
-        assert!(slot.permits_memory_read(&base, 8, &empty));
-        assert!(!slot.permits_memory_read(&base, 9, &empty));
+        assert!(slot.permits_memory_read(&base, 4, &empty));
+        assert!(!slot.permits_memory_read(&base, 5, &empty));
+        assert!(!slot.permits_memory_read(&base, 8, &empty));
         let alias = Address::symbolic(Variable(873_001));
         let equal = empty.assume_condition_field(
             StoredConditionTerm::address_equal(&base, &alias.clone()),

@@ -117,7 +117,7 @@ fn aggregate_copy_builds_one_borrow_obligation_without_visiting_aliases_or_borro
     );
     let target_expression = ProgramExpression::value(ProgramValue::typed_pointer(
         target.clone(),
-        ProgramType::UInt8Pointer,
+        ProgramType::UInt8.ptr(),
     ));
     for grow_aliases in [true, false] {
         let mut work = Vec::new();
@@ -183,7 +183,7 @@ fn aggregate_copy_builds_one_borrow_obligation_without_visiting_aliases_or_borro
                 panic!("expected a separation obligation");
             };
             let expected = Resource::Memory(MemoryRange::from_pointer_value(
-                &Pointer::new(target.clone(), ProgramType::UInt8Pointer),
+                &Pointer::new(target.clone(), ProgramType::UInt8.ptr()),
                 0u32.into(),
                 layout.size_bytes().into(),
                 1,

@@ -133,7 +133,7 @@ fn cell_index_follows_completed_pointer_reads_and_preserves_states() {
         let paths = crate::kernel::eval::evaluate_memory_load_paths(
             &memory,
             address.clone(),
-            ProgramType::Int64Pointer,
+            ProgramType::Int64.ptr(),
             Vec::new().into(),
             Vec::new(),
             &PureFactContext::new(),
@@ -485,7 +485,7 @@ fn logical_pointer_reads_reach_resource_index_without_equality_warmup() {
             let paths = crate::kernel::eval::evaluate_logical_memory_load_paths(
                 memory,
                 address.clone(),
-                ProgramType::Int64Pointer,
+                ProgramType::Int64.ptr(),
                 Vec::new().into(),
                 Vec::new(),
                 context,
@@ -537,7 +537,7 @@ fn logical_pointer_reads_reach_resource_index_without_equality_warmup() {
     assert!(!owner.permits_memory_read(&y, 4, &sibling));
     assert!(!owner.permits_memory_read(&y.offset_by_bytes(4), 4, &branch));
     assert!(owner.memory_write_range(&y, 5, &branch).is_none());
-    let later = memory.store(a, ProgramValue::typed_pointer(b, ProgramType::Int64Pointer));
+    let later = memory.store(a, ProgramValue::typed_pointer(b, ProgramType::Int64.ptr()));
     let z = logical_pointer_read(&later, &Address::symbolic(Variable(92_251)), &branch);
     assert!(!owner.permits_memory_read(&z, 4, &branch));
 }

@@ -3447,11 +3447,19 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
                 ResourceFact::Own(Resource::Memory(caller), _),
             ) = (&requirement.fact, caller_fact)
         {
-            // Reservation selected and consumed this caller's bytes. Return
-            // exactly that slice with its original pointer domain, rather
-            // than replacing the domain with the callee's selected view.
+            // A borrow can split a run of fields, with the callee naming the
+            // selected one through an alias. Restore the caller's spelling
+            // when the two bases are already equal. The bounds remain those
+            // of the selected slice, in the caller's original pointer domain.
+            let slice = if required.base() != caller.base()
+                && assumptions.pointers_known_equal(required.base(), caller.base())
+            {
+                required.with_base(caller.base().clone())
+            } else {
+                required.clone()
+            };
             Some(ResourceFact::Own(
-                Resource::Memory(required.clone().with_carrier_of(caller)),
+                Resource::Memory(slice.with_carrier_of(caller)),
                 quantity.clone(),
             ))
         } else {

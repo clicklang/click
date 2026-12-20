@@ -38,7 +38,10 @@ fn resolved_malloc(pending: &ExecutionState, success: bool) -> ExecutionState {
 #[test]
 fn only_successful_real_malloc_records_creation() {
     let entry = ExecutionState::new()
-        .with_local("p", ProgramValue::pointer(Address::null()))
+        .with_local(
+            "p",
+            crate::kernel::test_terms::int32_pointer(Address::null()),
+        )
         .with_population_creation_tracking();
     let pending = pending_malloc(&entry);
     let local_native_output_43 = pending.locals().get_native("p");
@@ -84,13 +87,15 @@ fn only_successful_real_malloc_records_creation() {
     let helper = program_function(
         ProgramType::Void,
         "helper",
-        vec![program_parameter("q", ProgramType::Int32Pointer)],
+        vec![program_parameter("q", ProgramType::Int32.ptr())],
         program_return(program_void_value()),
     );
     let callee = bind_program_function_arguments(
         &succeeded,
         &helper,
-        &[ProgramValue::pointer(created.address().clone())],
+        &[crate::kernel::test_terms::int32_pointer(
+            created.address().clone(),
+        )],
     )
     .expect("bind actual helper environment");
     let local_native_output_92 = callee.locals().get_native("q");
@@ -153,9 +158,10 @@ fn only_successful_real_malloc_records_creation() {
     assert!(!after_free.population_storage_created_here(created));
 
     let untracked = resolved_malloc(
-        &pending_malloc(
-            &ExecutionState::new().with_local("p", ProgramValue::pointer(Address::null())),
-        ),
+        &pending_malloc(&ExecutionState::new().with_local(
+            "p",
+            crate::kernel::test_terms::int32_pointer(Address::null()),
+        )),
         true,
     );
     assert!(untracked.population_effects.creation.is_none());
@@ -164,7 +170,10 @@ fn only_successful_real_malloc_records_creation() {
 #[test]
 fn caller_pending_malloc_resolved_in_helper_keeps_caller_origin() {
     let caller = ExecutionState::new()
-        .with_local("p", ProgramValue::pointer(Address::null()))
+        .with_local(
+            "p",
+            crate::kernel::test_terms::int32_pointer(Address::null()),
+        )
         .with_population_creation_tracking();
     let pending = pending_malloc(&caller);
     let local_native_output_163 = pending.locals().get_native("p");
@@ -174,7 +183,7 @@ fn caller_pending_malloc_resolved_in_helper_keeps_caller_origin() {
     let helper = program_function(
         ProgramType::Int32,
         "resolve_in_helper",
-        vec![program_parameter("q", ProgramType::Int32Pointer)],
+        vec![program_parameter("q", ProgramType::Int32.ptr())],
         program_if(
             crate::kernel::program_expression::variable("q"),
             program_return(crate::kernel::program_expression::int32_literal(1)),
@@ -184,7 +193,9 @@ fn caller_pending_malloc_resolved_in_helper_keeps_caller_origin() {
     let callee = bind_program_function_arguments(
         &pending,
         &helper,
-        &[ProgramValue::pointer(pending_pointer.address().clone())],
+        &[crate::kernel::test_terms::int32_pointer(
+            pending_pointer.address().clone(),
+        )],
     )
     .expect("bind actual helper environment");
     let paths = execute_execution_statement_paths(
@@ -391,7 +402,14 @@ fn rechecking_storage_creation_events_reuses_exact_successor_roots() {
 fn member_description(block: AddressBase) -> ResourceDescription {
     ResourceDescription::new(
         "reference".into(),
-        vec![ProgramValue::pointer(Address::new(block, AddressOffset::constant(0))).into()].into(),
+        vec![
+            crate::kernel::test_terms::int32_pointer(Address::new(
+                block,
+                AddressOffset::constant(0),
+            ))
+            .into(),
+        ]
+        .into(),
         ResourceFieldSchema::new(vec![]).unwrap(),
     )
 }
@@ -401,7 +419,7 @@ fn opaque_helper_import_has_no_count_and_checks_each_member_exchange() {
     let description = ResourceDescription::new(
         "reference".into(),
         vec![
-            ProgramValue::pointer(Address::new(
+            crate::kernel::test_terms::int32_pointer(Address::new(
                 AddressBase::ExternalArgument,
                 AddressOffset::variable(Variable(940_110)),
             ))
@@ -488,7 +506,7 @@ fn opaque_helper_import_has_no_count_and_checks_each_member_exchange() {
     let other = ResourceDescription::new(
         "reference".into(),
         vec![
-            ProgramValue::pointer(Address::new(
+            crate::kernel::test_terms::int32_pointer(Address::new(
                 AddressBase::ExternalArgument,
                 AddressOffset::variable(Variable(940_111)),
             ))
@@ -1245,13 +1263,13 @@ fn two_authority_control_import_checks_each_custody_and_scope() {
     );
     let selected = ResourceFact::own(Resource::Composite {
         name: "control".into(),
-        arguments: vec![ProgramValue::pointer(pointer.clone()).into()].into(),
+        arguments: vec![crate::kernel::test_terms::int32_pointer(pointer.clone()).into()].into(),
     });
     let reference = ResourceSpec::composite(
         ResourceAccessMode::Own,
         "reference".into(),
         vec![crate::kernel::program_expression::variable("p")],
-        vec![ProgramType::Int32Pointer],
+        vec![ProgramType::Int32.ptr()],
     );
     let authority = ResourceSpec::new(
         ResourceTerm::PopulationAuthority {
@@ -1288,7 +1306,7 @@ fn two_authority_control_import_checks_each_custody_and_scope() {
     };
     let mut definition = CompositeResourceDefinition::new(
         "control",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         None,
         false,
         vec![
@@ -1317,7 +1335,7 @@ fn two_authority_control_import_checks_each_custody_and_scope() {
                     ResourceAccessMode::Own,
                     "item".into(),
                     vec![crate::kernel::program_expression::variable("p")],
-                    vec![ProgramType::Int32Pointer],
+                    vec![ProgramType::Int32.ptr()],
                 )),
                 schema: ResourceFieldSchema::new(vec![]).unwrap(),
             }),
@@ -1442,7 +1460,7 @@ fn two_authority_control_import_checks_each_custody_and_scope() {
             .is_err()
     );
     let mut wrong_args = member.arguments().to_vec();
-    wrong_args[0] = ProgramValue::pointer(Address::new(
+    wrong_args[0] = crate::kernel::test_terms::int32_pointer(Address::new(
         AddressBase::ExternalArgument,
         AddressOffset::constant(912),
     ))
@@ -1483,13 +1501,13 @@ fn checked_control_import_observes_only_its_exact_entry_population() {
     );
     let selected = ResourceFact::own(Resource::Composite {
         name: "control".into(),
-        arguments: vec![ProgramValue::pointer(pointer.clone()).into()].into(),
+        arguments: vec![crate::kernel::test_terms::int32_pointer(pointer.clone()).into()].into(),
     });
     let reference = ResourceSpec::composite(
         ResourceAccessMode::Own,
         "reference".into(),
         vec![crate::kernel::program_expression::variable("p")],
-        vec![ProgramType::Int32Pointer],
+        vec![ProgramType::Int32.ptr()],
     );
     let authority = ResourceSpec::new(
         ResourceTerm::PopulationAuthority {
@@ -1526,7 +1544,7 @@ fn checked_control_import_observes_only_its_exact_entry_population() {
     };
     let definition = CompositeResourceDefinition::new(
         "control",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         None,
         false,
         vec![
@@ -1552,7 +1570,7 @@ fn checked_control_import_observes_only_its_exact_entry_population() {
         .expect("checked control body authenticates its entry count");
     let description = ResourceDescription::new(
         "reference".into(),
-        vec![ProgramValue::pointer(pointer.clone()).into()].into(),
+        vec![crate::kernel::test_terms::int32_pointer(pointer.clone()).into()].into(),
         ResourceFieldSchema::new(vec![]).unwrap(),
     );
     let observed = imported.observe_symbolic(&description).unwrap();
@@ -1612,9 +1630,9 @@ fn checked_control_import_observes_only_its_exact_entry_population() {
     );
     let count_expression = SpecExpression::CountedResourceCount {
         name: "reference".into(),
-        arguments: vec![Some(SpecExpression::value(ProgramValue::pointer(
-            pointer.clone(),
-        )))],
+        arguments: vec![Some(SpecExpression::value(
+            crate::kernel::test_terms::int32_pointer(pointer.clone()),
+        ))],
     };
     let evaluate_count = |state: &ExecutionState| {
         crate::kernel::spec::evaluate_spec_expression_paths_with_bindings(
@@ -1797,7 +1815,7 @@ fn checked_control_import_observes_only_its_exact_entry_population() {
     let wrong = ResourceDescription::new(
         "reference".into(),
         vec![
-            ProgramValue::pointer(Address::new(
+            crate::kernel::test_terms::int32_pointer(Address::new(
                 AddressBase::ExternalArgument,
                 AddressOffset::variable(Variable(940_113)),
             ))
@@ -2114,8 +2132,14 @@ fn checked_member_exchange_requires_exact_field_free_anchor_and_holder() {
     let base = member_description(block.clone());
     let offset = ResourceDescription::new(
         "reference".into(),
-        vec![ProgramValue::pointer(Address::new(block.clone(), AddressOffset::constant(4))).into()]
+        vec![
+            crate::kernel::test_terms::int32_pointer(Address::new(
+                block.clone(),
+                AddressOffset::constant(4),
+            ))
             .into(),
+        ]
+        .into(),
         ResourceFieldSchema::new(vec![]).unwrap(),
     );
     let wrong_block = AddressBase::Heap(940_107);
@@ -2354,8 +2378,14 @@ fn checked_empty_retirement_survives_free_but_not_a_new_lifetime() {
     assert!(!freed.checked_empty_population(&wrong_family));
     let wrong_offset = ResourceDescription::new(
         "reference".into(),
-        vec![ProgramValue::pointer(Address::new(block.clone(), AddressOffset::constant(4))).into()]
+        vec![
+            crate::kernel::test_terms::int32_pointer(Address::new(
+                block.clone(),
+                AddressOffset::constant(4),
+            ))
             .into(),
+        ]
+        .into(),
         ResourceFieldSchema::new(vec![]).unwrap(),
     );
     assert!(!freed.checked_empty_population(&wrong_offset));
@@ -2726,7 +2756,7 @@ fn count_uses_its_written_anchor_not_a_proven_alias() {
     Arc::make_mut(&mut state.population_effects).creation = Some(events);
     let equal = PureFactContext::new().assume_condition(
         StoredConditionTerm::written_pointer_equal(
-            &Pointer::new(alias, ProgramType::Int32Pointer),
+            &Pointer::new(alias, ProgramType::Int32.ptr()),
             &anchor.clone(),
         ),
         true,
@@ -2846,7 +2876,11 @@ mod wildcard_scope_tests {
 
     fn description(block: &AddressBase, keys: &[u32]) -> ResourceDescription {
         let mut arguments = vec![
-            ProgramValue::pointer(Address::new(block.clone(), AddressOffset::constant(0))).into(),
+            crate::kernel::test_terms::int32_pointer(Address::new(
+                block.clone(),
+                AddressOffset::constant(0),
+            ))
+            .into(),
         ];
         arguments.extend(keys.iter().map(|key| AlgebraicValue::Program(int32(*key))));
         ResourceDescription::new(
@@ -2862,7 +2896,7 @@ mod wildcard_scope_tests {
     }
 
     fn opaque_scope(index: u32) -> (ResourceDescription, ResourceDescription) {
-        let anchor = ProgramValue::pointer(Address::new(
+        let anchor = crate::kernel::test_terms::int32_pointer(Address::new(
             AddressBase::ExternalArgument,
             AddressOffset::constant(i64::from(index) * 4),
         ));
@@ -3451,7 +3485,7 @@ mod wildcard_scope_tests {
             .checked_establish(&pool, &scope)
             .unwrap();
         let mut arguments = description(&pool, &[0]).arguments().to_vec();
-        let pointer = ProgramValue::pointer(Address::new(
+        let pointer = crate::kernel::test_terms::int32_pointer(Address::new(
             AddressBase::Heap(950_005),
             AddressOffset::constant(4),
         ));
@@ -3465,7 +3499,7 @@ mod wildcard_scope_tests {
         let ProgramValue::Pointer(pointer) = pointer else {
             unreachable!()
         };
-        arguments[1] = ProgramValue::Pointer(pointer.with_type(ProgramType::VoidPointer)).into();
+        arguments[1] = ProgramValue::Pointer(pointer.with_type(ProgramType::Void.ptr())).into();
         let cast =
             ResourceDescription::new("slot".into(), arguments.into(), scope.schema().clone());
         assert_eq!(
@@ -3716,7 +3750,10 @@ fn helper_cleanup_must_retire_each_control_population_at_global_zero() {
 #[test]
 fn local_named_wildcard_members_count_occurrences_not_field_values() {
     let block = AddressBase::Heap(940_502);
-    let anchor = ProgramValue::pointer(Address::new(block.clone(), AddressOffset::constant(0)));
+    let anchor = crate::kernel::test_terms::int32_pointer(Address::new(
+        block.clone(),
+        AddressOffset::constant(0),
+    ));
     let schema = ResourceFieldSchema::new(vec![(
         "serial".into(),
         ResourceFieldType::Program(ProgramType::Int32),
@@ -3864,7 +3901,7 @@ fn authority_contract_entry_retains_only_authenticated_member_bounds() {
         vec![
             ProgramValue::typed_pointer(
                 Address::new(block, AddressOffset::constant(0)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )
             .into(),
         ]
@@ -3880,7 +3917,7 @@ fn authority_contract_entry_retains_only_authenticated_member_bounds() {
         ResourceAccessMode::Own,
         "reference".into(),
         vec![crate::kernel::program_expression::variable("p")],
-        vec![ProgramType::Int32Pointer],
+        vec![ProgramType::Int32.ptr()],
     );
     let authority_spec = ResourceSpec::new(
         ResourceTerm::PopulationAuthority {
@@ -3900,13 +3937,13 @@ fn authority_contract_entry_retains_only_authenticated_member_bounds() {
     let function = program_function(
         ProgramType::Void,
         "inspect",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         program_return(program_void_value()),
     )
     .with_resource_summary(vec![authority_spec, member_spec.clone()], vec![])
     .with_composite_resource_definitions(vec![CompositeResourceDefinition::new(
         "reference",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         None,
         false,
         vec![],
@@ -4078,7 +4115,7 @@ fn check_named_authority_import(arity: Option<usize>) {
         let other_pattern = pattern.map_values(|_| {
             AlgebraicValue::Program(ProgramValue::typed_pointer(
                 Address::new(AddressBase::ExternalArgument, AddressOffset::constant(4)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             ))
         });
         let mut other_description = ResourceDescription::new(
@@ -4324,7 +4361,7 @@ fn numeric_member_birth_overflow_is_not_missing_custody() {
 
 #[test]
 fn imported_named_exact_counts_refuse_unresolved_neighbor_effects() {
-    let anchor = ProgramValue::pointer(Address::new(
+    let anchor = crate::kernel::test_terms::int32_pointer(Address::new(
         AddressBase::ExternalArgument,
         AddressOffset::constant(0),
     ));

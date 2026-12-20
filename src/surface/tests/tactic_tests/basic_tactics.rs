@@ -272,10 +272,8 @@ fn parses_composite_resource_definition() {
     assert_eq!(
         resource.parameters(),
         &[FunctionParameter {
-            click_type: ClickType::Program(InterfaceType::Int32Pointer),
+            click_type: ClickType::Program(InterfaceType::Int32.ptr()),
             name: "flag".to_string(),
-            struct_name: None,
-            function_pointer_signature: None,
             constant: false,
             pointee_constant: false,
             reference: false,
@@ -346,7 +344,7 @@ fn parses_resource_observe_unfold_and_fold_tactics() {
                     kind: ResourceKind::Composite,
                     name: "uncalled".to_string(),
                     arguments: vec![current_var("flag")],
-                    parameter_types: vec![InterfaceType::Int32Pointer],
+                    parameter_types: vec![InterfaceType::Int32.ptr()],
                 }),
                 ProofTactic::UnfoldResource(ResourceClause::Declared {
                     type_schema: None,
@@ -356,7 +354,7 @@ fn parses_resource_observe_unfold_and_fold_tactics() {
                     kind: ResourceKind::Composite,
                     name: "uncalled".to_string(),
                     arguments: vec![current_var("flag")],
-                    parameter_types: vec![InterfaceType::Int32Pointer],
+                    parameter_types: vec![InterfaceType::Int32.ptr()],
                 }),
                 ProofTactic::ExecuteUntil(ExecutionPoint::FUNCTION_EXIT),
                 ProofTactic::FoldResource(ResourceClause::Declared {
@@ -367,7 +365,7 @@ fn parses_resource_observe_unfold_and_fold_tactics() {
                     kind: ResourceKind::Composite,
                     name: "uncalled".to_string(),
                     arguments: vec![current_var("flag")],
-                    parameter_types: vec![InterfaceType::Int32Pointer],
+                    parameter_types: vec![InterfaceType::Int32.ptr()],
                 }),
             ]
             .as_slice()

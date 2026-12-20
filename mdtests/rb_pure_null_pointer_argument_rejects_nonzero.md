@@ -147,5 +147,5 @@ struct rb_node* rb_left_of(struct rb_node* node) {
 ```
 
 ```expect
-fail: function `rb_parent_consistent` argument 1 expects int32*, got int32
+fail: function `rb_parent_consistent` argument 1 expects struct rb_node*, got int32
 ```

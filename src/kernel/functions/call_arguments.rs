@@ -26,7 +26,10 @@ pub(crate) trait ContractArgumentValue {
 
     fn coerced(&self, parameter: &ProgramParameter) -> Option<ExecutionValue> {
         if let Some(value) = self.retained()
-            && matches!(parameter.program_type(), ProgramType::SlicePointer(_))
+            && matches!(
+                parameter.program_type(),
+                ProgramType::Pointer(interned!(ProgramType::Slice(_) | ProgramType::Str))
+            )
             && value.program_type() == parameter.program_type()
             && parameter.pointee_class().is_none()
             && value.shared_pointer().is_some()
@@ -160,15 +163,17 @@ fn contract_interface_argument_views(
             parameter.pointee_is_constant(),
         );
         if let Some(pointer) = value.pointer() {
-            let Some(element_width) = parameter
-                .program_type()
-                .pointee_type()
-                .map(ProgramType::byte_width)
-            else {
-                // An opaque object pointer carries identity and qualifiers,
-                // but no element width. Do not manufacture a contract view
-                // that would make an untyped dereference look loadable.
-                continue;
+            let ty = parameter.program_type();
+            let element_width = match ty.pointee() {
+                // Member expressions carry their byte displacement and
+                // access width. The temporary contract view is indexed by
+                // bytes and never supplies a stride for record arithmetic.
+                Some(ProgramType::Struct(_) | ProgramType::Union(_)) => 1,
+                // No implicit read through void, function or opaque pointers.
+                _ => match ty.pointee_width() {
+                    Some(width) => width,
+                    None => continue,
+                },
             };
             // The view keeps the argument's own origin, as a typed clause
             // does: a pointer whose address spelling differs from its origin
@@ -369,7 +374,7 @@ pub(super) fn freed_pointer_return_conversion(
     let pointer = value.shared_pointer()?;
     let return_type = function.return_type();
     if return_type == ProgramType::Void
-        || return_type.is_pointer()
+        || return_type.is_thin_pointer()
         || function.return_aggregate_layout().is_some()
         || state.memory().heap_has_no_deallocations()
     {
@@ -397,7 +402,7 @@ pub(super) fn freed_pointer_argument_conversion(
         .iter()
         .zip(values)
         .filter(|(parameter, _)| {
-            parameter.aggregate_layout().is_none() && !parameter.program_type().is_pointer()
+            parameter.aggregate_layout().is_none() && !parameter.program_type().is_thin_pointer()
         })
         .find_map(|(_, value)| freed_pointer_use(state, value, assumptions))
 }
@@ -551,21 +556,23 @@ pub(super) fn coerce_function_return_value(
     obligations: &mut Vec<ProofObligation>,
     assumptions: &PureFactContext,
 ) -> Option<ProgramValue> {
-    // Plain struct returns use `uint8*` as their internal ABI slot, while the
-    // source expression that supplies the value retains the pointee type of
-    // the object it addresses (for example, `int32*` for `return *source`).
-    // The aggregate return materializer copies through the pointer and is the
-    // type boundary that validates the complete object. The C struct model
-    // uses `int32*` for a struct pointer and `uint8*` for an address-backed
-    // struct value, so only those two data-pointer views cross this boundary.
-    if function.return_aggregate_layout().is_some()
-        && let ProgramValue::Pointer(pointer) = &value
-        && matches!(
-            pointer.program_type(),
-            ProgramType::Int32Pointer | ProgramType::UInt8Pointer
-        )
-        && !pointer.address().base.is_function()
-    {
+    // The return slot and source object must agree on the record. A
+    // nominal layout is never interchangeable with an integer pointer.
+    if let Some(layout) = function.return_aggregate_layout() {
+        let pointer = value.pointer()?;
+        if pointer.address().base.is_function()
+            || layout.record_type().is_some_and(|ty| {
+                pointer.program_type() != ty.ptr() || function.return_type() != ty.ptr()
+            })
+        {
+            return None;
+        }
+        if layout.record_type().is_none()
+            && pointer.program_type() != function.return_type()
+            && pointer.program_type() != layout.address_type()
+        {
+            return None;
+        }
         return Some(ProgramValue::typed_pointer(
             pointer.address().clone(),
             function.return_type(),
@@ -621,7 +628,7 @@ pub(super) fn symbolic_contract_result_with_freshness(
     // `AddressBase::proven_distinct` separates from every other block, as
     // it does `malloc`'s. Identities come from the kernel's one variable
     // allocator, so no other block has this one.
-    if fresh && interface.return_type().is_pointer() {
+    if fresh && interface.return_type().is_thin_pointer() {
         let identity = if interface.fresh_result_allocation_possibly_empty() {
             AddressBase::possibly_empty_heap_identity(variable.0)
         } else {
@@ -648,9 +655,6 @@ pub(crate) fn symbolic_call_result(program_type: ProgramType, variable: Variable
         // A `bool` is a binder of the kernel sort `Bool` (Stage 5), carried
         // as its cast (rule C1), so the binder is the parameter's own name.
         ProgramType::Bool => ProgramValue::bool_variable(variable),
-        ProgramType::VoidPointer | ProgramType::VoidPointerPointer | ProgramType::Pointer => {
-            ProgramValue::typed_pointer(Address::symbolic(variable), program_type)
-        }
         ProgramType::Int8 => MachineIntegerType::Int8.symbolic_value(variable),
         ProgramType::Int16 => MachineIntegerType::Int16.symbolic_value(variable),
         ProgramType::Int32 => MachineIntegerType::Int32.symbolic_value(variable),
@@ -663,64 +667,33 @@ pub(crate) fn symbolic_call_result(program_type: ProgramType, variable: Variable
         ProgramType::UInt128 => MachineIntegerType::UInt128.symbolic_value(variable),
         ProgramType::Float32 => crate::kernel::float32(OldMachineTerm::var(variable)),
         ProgramType::Float64 => crate::kernel::float64(OldMachineTerm::var(variable)),
-        ProgramType::Int8Pointer | ProgramType::Int8PointerPointer => {
-            ProgramValue::typed_pointer(Address::symbolic(variable), program_type)
-        }
-        ProgramType::ParameterPointer(_)
-        | ProgramType::Int16Pointer
-        | ProgramType::UInt16Pointer
-        | ProgramType::Int32Pointer
-        | ProgramType::UInt8Pointer
-        | ProgramType::UInt32Pointer
-        | ProgramType::Int128Pointer
-        | ProgramType::Int64Pointer
-        | ProgramType::UInt128Pointer
-        | ProgramType::UInt64Pointer
-        | ProgramType::Int16PointerPointer
-        | ProgramType::UInt16PointerPointer
-        | ProgramType::Int32PointerPointer
-        | ProgramType::UInt8PointerPointer
-        | ProgramType::UInt32PointerPointer
-        | ProgramType::Int128PointerPointer
-        | ProgramType::Int64PointerPointer
-        | ProgramType::UInt128PointerPointer
-        | ProgramType::UInt64PointerPointer
-        | ProgramType::Float32Pointer
-        | ProgramType::Float64Pointer
-        | ProgramType::Float32PointerPointer
-        | ProgramType::Float64PointerPointer => {
-            ProgramValue::typed_pointer(Address::symbolic(variable), program_type)
-        }
-        ProgramType::FunctionPointer(_) => {
-            ProgramValue::typed_pointer(Address::symbolic_function(variable), program_type)
-        }
         // A slice named by one variable names its element count from it
         // (`design/rust-slice-values.md`, step 2b-iii-a): the thin part is the
         // variable's address, as for a thin pointer, and the count is the
         // variable's count, so the one name gives both components.
-        ProgramType::SlicePointer(element) => ProgramValue::Pointer(
-            Pointer::new(Address::symbolic(variable), element.thin_pointer_type())
-                .with_element_count_variable(variable.element_count())
-                .with_type(program_type),
-        ),
-        ProgramType::Int8Array(_) => {
-            unreachable!("C functions cannot return array values")
+        element @ ProgramType::Pointer(interned!(ProgramType::Slice(_) | ProgramType::Str)) => {
+            ProgramValue::Pointer(
+                Pointer::new(Address::symbolic(variable), element.slice_data_type())
+                    .with_element_count_variable(variable.element_count())
+                    .with_type(program_type),
+            )
         }
-        ProgramType::Int32Array(_)
-        | ProgramType::UInt8Array(_)
-        | ProgramType::Int16Array(_)
-        | ProgramType::UInt16Array(_)
-        | ProgramType::UInt32Array(_)
-        | ProgramType::Int128Array(_)
-        | ProgramType::Int64Array(_)
-        | ProgramType::UInt128Array(_)
-        | ProgramType::UInt64Array(_)
-        | ProgramType::Float32Array(_)
-        | ProgramType::Float64Array(_) => {
-            unreachable!("C functions cannot return array values")
+        ProgramType::Pointer(_) => {
+            let address = if program_type.is_function_pointer() {
+                Address::symbolic_function(variable)
+            } else {
+                Address::symbolic(variable)
+            };
+            ProgramValue::typed_pointer(address, program_type)
         }
-        ProgramType::PointerArray(_, _) => {
-            unreachable!("C functions cannot return array values")
+        ProgramType::Array(..)
+        | ProgramType::Opaque
+        | ProgramType::Function(_)
+        | ProgramType::Struct(_)
+        | ProgramType::Union(_)
+        | ProgramType::Slice(_)
+        | ProgramType::Str => {
+            unreachable!("a function cannot return an unsized or array value")
         }
     }
 }
@@ -893,7 +866,7 @@ pub(super) fn type_function_address_value(
         ProgramValue::Pointer(pointer)
             if pointer.base.is_function()
                 && pointer.program_type()
-                    == ProgramType::FunctionPointer(CallbackSignature::UNSPECIFIED) =>
+                    == ProgramType::Function(CallbackSignature::UNSPECIFIED).ptr() =>
         {
             // Return and parameter qualifications belong to the callback
             // signature, not to the function-pointer object's pointee view.
@@ -922,9 +895,9 @@ pub(super) fn contract_argument_binding_error(
         .any(|(parameter, value)| {
             matches!(
                 (parameter.program_type(), value),
-                (ProgramType::FunctionPointer(expected), ProgramValue::Pointer(actual))
+                (ProgramType::Pointer(interned!(ProgramType::Function(_))), ProgramValue::Pointer(actual))
                     if actual.base.is_function()
-                        && actual.program_type() != ProgramType::FunctionPointer(expected)
+                        && actual.program_type() != parameter.program_type()
             )
         })
     {
@@ -1058,7 +1031,7 @@ pub(in crate::kernel) fn prepare_external_aggregate_arguments(
             .locals
             .set_aggregate_object_at(name, layout.clone(), slot.clone());
         arguments[index] =
-            ProgramExpression::value(ProgramValue::typed_pointer(slot, ProgramType::UInt8Pointer));
+            ProgramExpression::value(ProgramValue::typed_pointer(slot, layout.address_type()));
     }
     (state, arguments)
 }
@@ -1131,7 +1104,7 @@ fn bind_program_function_arguments_impl(
         // the volatile event to name.
         .filter(|parameter| {
             (address_taken.contains(parameter.binding_name()) || parameter.is_volatile())
-                && (parameter.is_volatile() && parameter.program_type().is_pointer()
+                && (parameter.is_volatile() && parameter.program_type().is_thin_pointer()
                     || matches!(
                         parameter.program_type(),
                         ProgramType::Int8
@@ -1810,11 +1783,11 @@ mod pointer_argument_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = Pointer::new(
             Address::symbolic(Variable(1027100)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let root = KernelTerm::shared_pointer_call(
             KernelTerm::checked_call(
-                KernelType::Program(ProgramType::Int32Pointer),
+                KernelType::Program(ProgramType::Int32.ptr()),
                 "argument_source".into(),
                 vec![],
             ),
@@ -1824,7 +1797,7 @@ mod pointer_argument_tests {
         state.locals.set_retained_typed_with_all_qualifiers(
             "p",
             ExecutionValue::Shared(root.clone()),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
             false,
             false,
             false,
@@ -1842,9 +1815,9 @@ mod pointer_argument_tests {
         assert!(arguments[0].outcome.is_none());
         assert_eq!(arguments[0].values[0].shared(), Some(&root));
         let function = program_function(
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
             "identity",
-            vec![program_parameter("x", ProgramType::Int32Pointer)],
+            vec![program_parameter("x", ProgramType::Int32.ptr())],
             program_return(crate::kernel::program_expression::variable("x")),
         );
         let native = vec![ProgramValue::Pointer(pointer)];
@@ -1884,15 +1857,15 @@ mod pointer_argument_tests {
     fn a_contract_argument_view_keeps_the_arguments_origin() {
         let _session = crate::kernel::VerificationSession::enter();
         let function = ProgramFunction::new(
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
             "callee",
-            vec![program_parameter("old", ProgramType::Int32Pointer)],
+            vec![program_parameter("old", ProgramType::Int32.ptr())],
             program_return(crate::kernel::program_expression::variable("old")),
         );
         let owner = Address::symbolic(Variable(918_001));
         let spelling = Address::symbolic(Variable(918_002));
         let argument =
-            Pointer::new(owner.clone(), ProgramType::Int32Pointer).with_address(spelling.clone());
+            Pointer::new(owner.clone(), ProgramType::Int32.ptr()).with_address(spelling.clone());
         assert_eq!(argument.address(), &spelling);
         assert_eq!(argument.provenance(), &owner);
         let state = with_contract_argument_views(
@@ -1920,18 +1893,18 @@ mod pointer_return_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = Pointer::new(
             Address::symbolic(Variable(1027400)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let root = KernelTerm::shared_pointer_call(
             KernelTerm::checked_call(
-                KernelType::Program(ProgramType::Int32Pointer),
+                KernelType::Program(ProgramType::Int32.ptr()),
                 "source".into(),
                 vec![],
             ),
             pointer.shared().clone(),
         );
         let plain = program_function(
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
             "result",
             Vec::new(),
             program_return(crate::kernel::program_expression::int32_literal(0)),
@@ -1960,8 +1933,8 @@ mod pointer_return_tests {
         assert!(bound.shared().is_some());
         state.locals.set_typed(
             "mutable",
-            ProgramValue::typed_pointer(Address::null(), ProgramType::Int32Pointer),
-            ProgramType::Int32Pointer,
+            ProgramValue::typed_pointer(Address::null(), ProgramType::Int32.ptr()),
+            ProgramType::Int32.ptr(),
         );
         crate::kernel::loops::assign_call_result(
             &mut state,

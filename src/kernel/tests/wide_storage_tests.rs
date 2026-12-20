@@ -13,7 +13,7 @@ fn literal(value: ProgramExpression) -> ProgramValue {
 
 fn load(pointer: Address, ty: ProgramType) -> ProgramExpression {
     crate::kernel::program_expression::typed_load(
-        crate::kernel::program_expression::typed_pointer_value(pointer, ProgramType::VoidPointer),
+        crate::kernel::program_expression::typed_pointer_value(pointer, ProgramType::Void.ptr()),
         ty,
     )
 }
@@ -50,7 +50,7 @@ fn wide_storage_exact_typed_store_and_load_preserve_all_bits() {
         let statement = program_typed_store(
             crate::kernel::program_expression::typed_pointer_value(
                 address(0),
-                ProgramType::VoidPointer,
+                ProgramType::Void.ptr(),
             ),
             ProgramExpression::value(value.clone()),
             ty,
@@ -163,12 +163,12 @@ fn wide_storage_refuses_wrong_load_kind_and_typed_reinterpretation() {
         ));
     }
     assert_eq!(
-        ProgramType::Int128.pointer_to(),
-        Some(ProgramType::Int128Pointer)
+        ProgramType::Int128.ptr().pointee(),
+        Some(ProgramType::Int128)
     );
     assert_eq!(
-        ProgramType::UInt128.pointer_to(),
-        Some(ProgramType::UInt128Pointer)
+        ProgramType::UInt128.ptr().pointee(),
+        Some(ProgramType::UInt128)
     );
 }
 
@@ -324,7 +324,7 @@ fn wide_storage_external_access_needs_sixteen_bytes_of_authority() {
         let statement = program_typed_store(
             crate::kernel::program_expression::typed_pointer_value(
                 pointer.clone(),
-                ProgramType::VoidPointer,
+                ProgramType::Void.ptr(),
             ),
             crate::kernel::program_expression::uint128_literal(u128::MAX),
             ProgramType::UInt128,

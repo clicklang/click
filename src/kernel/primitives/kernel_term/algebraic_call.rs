@@ -51,7 +51,7 @@ mod tests {
         );
         let pointer = Pointer::new(
             Address::symbolic(Variable(999702)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let arguments = [
             PureFunctionArgument::Value(crate::kernel::int32(word.clone())),
@@ -164,13 +164,13 @@ mod tests {
     fn nested_equality_keeps_pointer_fields_and_mixed_call_arguments() {
         let _session = crate::kernel::VerificationSession::enter();
         let model = KernelMatch::test_scrutinee(vec![
-            AlgebraicValueType::Program(ProgramType::Int32Pointer),
+            AlgebraicValueType::Program(ProgramType::Int32.ptr()),
             AlgebraicValueType::Integer,
         ]);
         let pointers = [(); 2].map(|()| {
             Pointer::new(
                 Address::symbolic(Variable(999710)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )
         });
         assert_eq!(pointers[0], pointers[1]);
@@ -243,13 +243,13 @@ mod tests {
     fn algebraic_calls_keep_retained_match_argument_observation_types() {
         let _session = crate::kernel::VerificationSession::enter();
         let mut native = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         )]);
         let ty = native.algebraic_type.clone();
         let scrutinee = KernelTermImport::default().algebraic(&native);
         let pointer = Pointer::new(
             Address::symbolic(Variable(999703)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         native.node = AlgebraicTermNode::Constructor {
             variant: "Arm".into(),
@@ -264,7 +264,7 @@ mod tests {
                     bindings: vec![KernelTermImport::default().argument(
                         &PureFunctionArgument::Value(ProgramValue::Pointer(Pointer::new(
                             Address::symbolic(Variable(999704)),
-                            ProgramType::Int32Pointer,
+                            ProgramType::Int32.ptr(),
                         ))),
                     )],
                     binding_names: Default::default(),

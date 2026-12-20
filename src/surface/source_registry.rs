@@ -606,8 +606,7 @@ impl FunctionSourceRegistry {
 #[cfg(test)]
 mod tests {
     fn object_surface() -> ContractSegmentSurface {
-        ContractSegmentSurface::Object(std::sync::Arc::new(crate::surface::StructRangeLayout {
-            name: "p".to_string(),
+        ContractSegmentSurface::Object(std::sync::Arc::new(crate::surface::RecordRangeLayout {
             layout: crate::languages::interface::RecordLayout::from_explicit_fields(
                 vec![(
                     "value".to_string(),
@@ -618,7 +617,8 @@ mod tests {
                 4,
                 4,
             )
-            .unwrap(),
+            .unwrap()
+            .named("p"),
         }))
     }
 
@@ -641,7 +641,6 @@ mod tests {
             signature: FunctionSignature {
                 c_source: None,
                 return_type: InterfaceType::Int32,
-                return_struct_name: None,
                 return_pointee_constant: false,
                 return_reference: false,
                 name: name.to_string(),
@@ -650,8 +649,6 @@ mod tests {
                     .map(|name| FunctionParameter {
                         click_type: ClickType::Program(InterfaceType::Int32),
                         name: (*name).to_string(),
-                        struct_name: None,
-                        function_pointer_signature: None,
                         constant: false,
                         pointee_constant: false,
                         reference: false,
@@ -855,7 +852,6 @@ mod tests {
             &[crate::languages::interface::ImportedParameter::new(
                 InterfaceType::Int32,
                 "p".to_string(),
-                None,
             )],
             &facts,
             &origins,
@@ -910,7 +906,6 @@ mod tests {
                 &[crate::languages::interface::ImportedParameter::new(
                     InterfaceType::Int32,
                     "p".to_string(),
-                    None,
                 )],
                 &facts,
                 &origins,
@@ -961,7 +956,6 @@ mod tests {
             &[crate::languages::interface::ImportedParameter::new(
                 InterfaceType::Int32,
                 "p".to_string(),
-                None,
             )],
             &principal_facts(2),
             &entry_origins(&owner, 0..2),
@@ -986,7 +980,6 @@ mod tests {
             &[crate::languages::interface::ImportedParameter::new(
                 InterfaceType::Int32,
                 "p".to_string(),
-                None,
             )],
             &principal_facts(2),
             &[
@@ -1030,7 +1023,6 @@ mod tests {
             &[crate::languages::interface::ImportedParameter::new(
                 InterfaceType::Int32,
                 "p".to_string(),
-                None,
             )],
             &principal_facts(9),
             &entry_origins(&owner, 0..9),
@@ -1093,7 +1085,6 @@ mod tests {
             &[crate::languages::interface::ImportedParameter::new(
                 InterfaceType::Int32,
                 "p".to_string(),
-                None,
             )],
             &principal_facts(2),
             &entry_origins(&owner, 0..2),
@@ -1123,7 +1114,6 @@ mod tests {
             &[crate::languages::interface::ImportedParameter::new(
                 InterfaceType::Int32,
                 "p".to_string(),
-                None,
             )],
             &principal_facts(1),
             &entry_origins(&owner, [0]),

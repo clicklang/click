@@ -3712,7 +3712,7 @@ mod tests {
 
     #[test]
     fn legacy_pointer_equality_does_not_discard_auxiliary_qualifiers() {
-        let pointer = Pointer::new(Address::symbolic(Variable(76)), ProgramType::Int32Pointer);
+        let pointer = Pointer::new(Address::symbolic(Variable(76)), ProgramType::Int32.ptr());
         let constant = pointer.clone().with_declared_object_class(Some(
             crate::kernel::effective_type::CAccessClass::Scalar(
                 crate::kernel::effective_type::CScalarClass::Int,
@@ -3744,7 +3744,7 @@ mod tests {
     #[test]
     fn legacy_adapter_keeps_complete_pointers_and_scoped_integer_nodes() {
         let base = Address::symbolic(Variable(75));
-        let root = Pointer::new(base.clone(), ProgramType::Int32Pointer);
+        let root = Pointer::new(base.clone(), ProgramType::Int32.ptr());
         let member = root
             .clone()
             .with_bounds(Some(SubobjectBounds::new(base, 4u32.into())));

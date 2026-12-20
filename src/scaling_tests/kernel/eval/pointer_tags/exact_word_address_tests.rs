@@ -34,7 +34,7 @@ fn object_class_origin_lookup_is_independent_of_unrelated_facts() {
                 &word,
                 &context,
                 &mut obligations,
-                ProgramType::Float64Pointer,
+                ProgramType::Float64.ptr(),
             )
         });
         let decoded = decoded.unwrap().unwrap();
@@ -100,7 +100,7 @@ fn compound_word_address_lookup_skips_unrelated_equalities() {
                     &expression,
                     &assumptions,
                     &mut obligations,
-                    ProgramType::Int32Pointer
+                    ProgramType::Int32.ptr()
                 )
                 .unwrap()
                 .map(|value| value.address().clone()),

@@ -1406,7 +1406,6 @@ pub(in crate::surface) fn surface_program_point_selector(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn route_throw_to_handler(
     execution: &mut ExecutionProofState,
-    proof_context: &ExecutionProofContext<'_>,
     available_pure_facts: &mut PureFactList,
     introduced_facts: &mut Vec<Proposition>,
     function: &ProgramFunction,
@@ -1465,7 +1464,6 @@ pub(super) fn route_throw_to_handler(
             &facts,
             &statement,
             function_environment,
-            Some(proof_context.spec_definitions.predicates),
             ExecutionSemantics::APPLY_VERIFIED_RULES,
             &transition_label,
             &mut execution.core.next_opaque_call,
@@ -1752,7 +1750,6 @@ pub(super) fn prepare_call_outcome_split(
         available_pure_facts,
         &statement,
         proof_context.function_environment,
-        Some(proof_context.spec_definitions.predicates),
         ExecutionSemantics::APPLY_VERIFIED_RULES,
         &transition_label,
         &mut next_opaque_call,
@@ -1890,7 +1887,6 @@ pub(super) fn apply_prepared_call_outcome_transition(
         };
         if !route_throw_to_handler(
             execution,
-            proof_context,
             available_pure_facts,
             introduced_facts,
             function,
@@ -2418,7 +2414,6 @@ fn execute_step_from_frontier_position_selecting_path(
         available_pure_facts,
         &step_statement,
         function_environment,
-        Some(proof_context.spec_definitions.predicates),
         ExecutionSemantics::APPLY_VERIFIED_RULES,
         &transition_label,
         &mut execution.core.next_opaque_call,
@@ -3733,7 +3728,6 @@ fn apply_certified_statement_successor(
             let routed = if let StatementOutcome::Throw { value, state } = &outcome {
                 route_throw_to_handler(
                     execution,
-                    proof_context,
                     available_pure_facts,
                     &mut introduced_facts,
                     function,
@@ -4968,7 +4962,7 @@ fn word_store_source(
     let ProgramExpression::Variable(pointer) = base else {
         return None;
     };
-    if !stable(pointer, ProgramType::UInt32Pointer) {
+    if !stable(pointer, ProgramType::UInt32.ptr()) {
         return None;
     }
     let index = match index {

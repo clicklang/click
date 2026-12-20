@@ -120,8 +120,14 @@ fn same_block_offset_rewrite_work(
     ));
     let cursor = Address::symbolic(Variable(8_179_099));
     let state = ExecutionState::new()
-        .with_local("cursor", ProgramValue::pointer(cursor.clone()))
-        .with_local("base", ProgramValue::pointer(base.clone()))
+        .with_local(
+            "cursor",
+            crate::kernel::test_terms::int32_pointer(cursor.clone()),
+        )
+        .with_local(
+            "base",
+            crate::kernel::test_terms::int32_pointer(base.clone()),
+        )
         .with_local(
             "k",
             ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(remaining)),
@@ -908,7 +914,7 @@ fn cursor_execution_load_binding_work_is_deterministic_and_output_sized() {
     );
     let arguments = vec![
         ProgramExpression::value(crate::kernel::test_terms::int32_variable_value(60_002)),
-        ProgramExpression::value(ProgramValue::pointer(pointer.clone())),
+        ProgramExpression::value(crate::kernel::test_terms::int32_pointer(pointer.clone())),
     ];
     let function_environment = ExecutionEnvironment::new();
     let predicate_environment = PredicateEnvironment::new(&[]);
@@ -1351,7 +1357,7 @@ fn loop_entry_wide_span_guard_retains_its_own_source_and_scales() {
     let arguments = vec![
         ProgramExpression::value(ProgramValue::typed_pointer(
             pointer.clone(),
-            ProgramType::UInt8Pointer,
+            ProgramType::UInt8.ptr(),
         )),
         ProgramExpression::value(ProgramValue::UInt64(
             crate::kernel::RetainedUInt64::from_test_word(original.clone()),
@@ -1360,7 +1366,7 @@ fn loop_entry_wide_span_guard_retains_its_own_source_and_scales() {
     let entry = ExecutionState::new()
         .with_local(
             "buf",
-            ProgramValue::typed_pointer(pointer.clone(), ProgramType::UInt8Pointer),
+            ProgramValue::typed_pointer(pointer.clone(), ProgramType::UInt8.ptr()),
         )
         .with_local(
             "len",
@@ -1765,7 +1771,7 @@ fn mixed_entry_and_current_premise_spelling_ignores_unrelated_states() {
         .with_memory(SymbolicMemory::new().with_block("mixed-premise", 4))
         .with_local(
             "p",
-            ProgramValue::typed_pointer(pointer.clone(), ProgramType::UInt32Pointer),
+            ProgramValue::typed_pointer(pointer.clone(), ProgramType::UInt32.ptr()),
         )
         .with_local(
             "now",
@@ -1870,7 +1876,7 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
         let mut memory = crate::kernel::SymbolicMemory::new().with_block("rewrite_reads", 4096);
         let base_pointer = ProgramValue::typed_pointer(
             Address::new("rewrite_reads".into(), AddressOffset::constant(0)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let mut store_states = Vec::new();
         let mut facts = Vec::new();
@@ -1968,7 +1974,7 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
                 "p",
                 ProgramValue::typed_pointer(
                     Address::new("rewrite_reads".into(), AddressOffset::constant(0)),
-                    ProgramType::Int32Pointer,
+                    ProgramType::Int32.ptr(),
                 ),
             )
             .with_local("first", crate::kernel::int32(reads[0].clone()))
@@ -2899,7 +2905,7 @@ fn cold_theorem_application_ignores_declaration_proof_length() {
         // this same input, while complete explicit application must stay flat.
         let substitution = std::collections::BTreeMap::from([(
             "T".into(),
-            ClickType::Program(crate::languages::interface::InterfaceType::Int32).into(),
+            ClickType::Program(crate::languages::interface::InterfaceType::Int32),
         )]);
         let (declaration, proof_work) = crate::instrumentation::measure_deterministic_work(|| {
             crate::surface::generics::instantiate_theorem(
@@ -3096,7 +3102,7 @@ fn proof_binding_name_production_and_queries_follow_only_changed_bindings() {
     let binding = |variable| {
         SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::typed_pointer(
             Address::symbolic(Variable(variable)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         )))
     };
     let mut samples = Vec::new();

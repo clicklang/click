@@ -18,13 +18,13 @@ pub(super) fn prepare(
     receiver_calls: &BTreeMap<String, Vec<crate::languages::interface::CppReceiverCall>>,
     overload_paths: BTreeMap<String, String>,
 ) -> Result<PreparedExecution, String> {
-    let shared_layouts = std::sync::Arc::new(layouts.clone());
+    let layouts = std::sync::Arc::new(layouts);
     let shared_paths = std::sync::Arc::new(overload_paths.clone());
     let functions = prepare_functions(import, selected, reachable, &layouts)?
         .into_iter()
         .map(|mut function| {
             crate::instrumentation::record_deterministic_work(1);
-            function.prepared_record_layouts = shared_layouts.clone();
+            function.prepared_record_layouts = layouts.clone();
             function.cpp_overload_paths = Some(shared_paths.clone());
             if dispatches.contains(function.name()) {
                 function = function.with_cpp_virtual_call();
@@ -109,7 +109,6 @@ pub(super) fn prepare_layouts(
             .iter()
             .map(|field| {
                 crate::instrumentation::record_deterministic_work(1);
-                let mut struct_name = None;
                 let value_type = match &field.value_type {
                     value
                         if Scalar::mutable_kind(value).is_some_and(|kind| {
@@ -129,8 +128,7 @@ pub(super) fn prepare_layouts(
                         if let Some((_, name)) =
                             super::scalar::record_pointee(&field.value_type) =>
                     {
-                        struct_name = Some(name.to_owned());
-                        InterfaceType::Int32Pointer
+                        InterfaceType::struct_type(name).ptr()
                     }
                     CppType::Pointer { pointee }
                         if Scalar::pointer_element(pointee, true).is_some() =>
@@ -139,25 +137,22 @@ pub(super) fn prepare_layouts(
                         if element.is_const {
                             constant_pointees.push(field.name.clone());
                         }
-                        element.kind.pointer_proof_type().unwrap()
+                        element.kind.proof_type().ptr()
                     }
                     CppType::Record {
                         name,
                         is_const: false,
                         ..
-                    } => {
-                        struct_name = Some(name.clone());
-                        InterfaceType::Int32 // C's nominal embedded-record placeholder.
-                    }
+                    } => InterfaceType::struct_type(name),
                     CppType::Parameter {
                         name,
                         is_const: false,
                     } => InterfaceType::Parameter(crate::kernel::TypeParameterName::intern(name)),
                     CppType::Array { element, length } => {
                         match Scalar::pointer_element(element, false).map(|scalar| scalar.kind) {
-                            Some(ScalarKind::Int32) => InterfaceType::Int32Array(*length),
-                            Some(ScalarKind::UInt32) => InterfaceType::UInt32Array(*length),
-                            Some(ScalarKind::UInt8) => InterfaceType::UInt8Array(*length),
+                            Some(
+                                kind @ (ScalarKind::Int32 | ScalarKind::UInt32 | ScalarKind::UInt8),
+                            ) => kind.proof_type().array(*length),
                             _ => {
                                 return Err(format!(
                                     "C++ record field `{}.{}` has an unsupported array element",
@@ -176,7 +171,6 @@ pub(super) fn prepare_layouts(
                 Ok((
                     field.name.clone(),
                     value_type,
-                    struct_name,
                     field.offset_bytes,
                     field.size_bytes,
                 ))
@@ -191,8 +185,7 @@ pub(super) fn prepare_layouts(
                 0,
                 (
                     "base".into(),
-                    InterfaceType::Int32,
-                    Some(name.clone()),
+                    InterfaceType::struct_type(name),
                     base.offset_bytes,
                     base.size_bytes,
                 ),
@@ -207,12 +200,11 @@ pub(super) fn prepare_layouts(
         // an abstract type sizes or aligns keep their byte offsets (a base
         // subobject and the vtable pointer among them); only that field and
         // the ones after it are at terms.
-        let first_dependent = fields.iter().position(|(_, value_type, struct_name, ..)| {
+        let first_dependent = fields.iter().position(|(_, value_type, ..)| {
             matches!(value_type, InterfaceType::Parameter(parameter) if parameter.has_abstract_size())
-                || struct_name.as_ref().is_some_and(|name| {
-                    *value_type != InterfaceType::Int32Pointer
-                        && layouts
-                            .get(name)
+                || value_type.struct_name().is_some_and(|name| {
+                    layouts
+                        .get(name)
                             .is_some_and(|layout: &crate::languages::interface::RecordLayout| {
                                 layout.symbolic_layout().is_some()
                             })
@@ -221,8 +213,8 @@ pub(super) fn prepare_layouts(
         let mut layout = if let Some(first_dependent) = first_dependent {
             let mut prefix = fields;
             let suffix = prefix.split_off(first_dependent);
-            if let Some((name, ..)) = suffix.iter().find(|(_, value_type, struct_name, ..)| {
-                struct_name.is_some() && *value_type != InterfaceType::Int32Pointer
+            if let Some((name, ..)) = suffix.iter().find(|(_, value_type, ..)| {
+                matches!(value_type, InterfaceType::Struct(_))
             }) {
                 return Err(format!(
                     "C++ record `{}` embeds `{name}` after a value of an abstract type, which is outside the supported slice",
@@ -234,7 +226,7 @@ pub(super) fn prepare_layouts(
                 prefix,
                 suffix
                     .into_iter()
-                    .map(|(name, value_type, struct_name, _, _)| (name, value_type, struct_name))
+                    .map(|(name, value_type, _, _)| (name, value_type))
                     .collect(),
                 // A polymorphic class with no base starts with its own
                 // vtable pointer, which no field names.
@@ -256,6 +248,7 @@ pub(super) fn prepare_layouts(
             )
         }
         .map_err(|error| format!("invalid C++ record layout for `{}`: {error}", record.name))?;
+        layout = layout.named(&record.name);
         for name in &constant_pointees {
             layout.mark_pointee_constant(name)?;
         }
@@ -298,8 +291,6 @@ fn prepare_functions(
             let mut ambiguous = BTreeSet::new();
             // The declared type of each local bound by its spelling, and the
             // spellings two scopes declare at different types.
-            let mut spelled_local_types = BTreeMap::new();
-            let mut ambiguous_spellings = BTreeSet::new();
             let mut opaque_exception_constructor = None;
             let mut pending = vec![source.body.as_slice()];
             while let Some(body) = pending.pop() {
@@ -326,14 +317,6 @@ fn prepare_functions(
                                 }
                             } else {
                                 objects.insert(local.name.clone());
-                                if let Some(ty) =
-                                    super::lowering::spelled_local_type(local, layouts)
-                                    && spelled_local_types
-                                        .insert(local.name.clone(), ty)
-                                        .is_some_and(|known| known != ty)
-                                {
-                                    ambiguous_spellings.insert(local.name.clone());
-                                }
                             }
                             if let CppType::Record { name, .. } = &local.value_type {
                                 if locals.get(&local.name).is_some_and(|known| known != name) {
@@ -365,9 +348,6 @@ fn prepare_functions(
                         _ => {}
                     }
                 }
-            }
-            for name in &ambiguous_spellings {
-                spelled_local_types.remove(name);
             }
             for name in ambiguous {
                 locals.remove(&name);
@@ -426,14 +406,6 @@ fn prepare_functions(
                 .with_generic_instance(generic)
                 .with_trait_interface(interface)
                 .with_read_only_contract(observers.contains(&source.declaration_id))
-                .with_local_struct_values(
-                    locals
-                        .into_iter()
-                        .map(|(name, ty)| (name.into(), ty))
-                        .collect(),
-                )
-                .with_local_struct_pointers(record_references)
-                .with_spelled_local_types(spelled_local_types)
                 .with_local_references(
                     references
                         .difference(&objects)
@@ -459,20 +431,16 @@ fn function_interface(
     let return_type = if source.return_type == CppType::Void {
         InterfaceType::Void
     } else if let Some(element) = return_element {
-        element
-            .kind
-            .pointer_proof_type()
-            .ok_or("unsupported native reference return interface")?
-    } else if matches!(source.return_type, CppType::Record { .. })
-        || return_reference
-        || super::scalar::record_pointee(&source.return_type).is_some()
-    {
-        InterfaceType::Int32Pointer
+        element.kind.proof_type().ptr()
+    } else if let CppType::Record { name, .. } = &source.return_type {
+        InterfaceType::struct_type(name)
+    } else if let Some((_, name, _)) = super::scalar::record_referent(&source.return_type) {
+        InterfaceType::struct_type(name).ptr()
     } else if super::scalar::void_pointer(&source.return_type).is_some() {
-        InterfaceType::VoidPointer
+        InterfaceType::Void.ptr()
     } else if let CppType::Pointer { pointee } = &source.return_type {
         Scalar::pointer_element(pointee, true)
-            .and_then(|scalar| scalar.kind.pointer_proof_type())
+            .map(|scalar| scalar.kind.proof_type().ptr())
             .ok_or("unsupported native pointer return interface")?
     } else {
         Scalar::mutable_kind(&source.return_type)
@@ -493,25 +461,21 @@ fn function_interface(
             let carried_name = lowered_parameter.binding_name();
             let is_reference = carried_name.reference_referent().is_some();
             if let Some(kind) = Scalar::mutable_kind(&parameter.value_type) {
-                return Ok(crate::languages::interface::ImportedParameter::from_binding(kind.proof_type(), carried_name.clone(), None));
+                return Ok(crate::languages::interface::ImportedParameter::from_binding(kind.proof_type(), carried_name.clone()));
             }
             match &parameter.value_type {
             CppType::Record { name, is_const: false, .. } => {
                 let layout = layouts.get(name).ok_or("C++ record parameter has no checked layout")?;
-                Ok(crate::languages::interface::ImportedParameter::from_binding(InterfaceType::UInt8Pointer, carried_name.clone(), None)
-                    .with_struct_value(name.clone(), layout.clone()))
+                Ok(crate::languages::interface::ImportedParameter::from_binding(InterfaceType::struct_type(name), carried_name.clone())
+                    .with_struct_value( layout.clone()))
             }
             reference @ CppType::LvalueReference { .. }
                 if super::scalar::reference_element(reference).is_some() =>
             {
                 let element = super::scalar::reference_element(reference).unwrap();
                 Ok(crate::languages::interface::ImportedParameter::from_binding(
-                    element
-                        .kind
-                        .pointer_proof_type()
-                        .ok_or("unsupported native reference parameter interface")?,
+                    element.kind.proof_type().ptr(),
                     carried_name.clone(),
-                    None,
                 )
                 .with_pointee_constant(element.is_const)
                 .with_reference(is_reference))
@@ -520,9 +484,8 @@ fn function_interface(
                 if Scalar::is(pointee, ScalarKind::Int64, true) =>
             {
                 Ok(crate::languages::interface::ImportedParameter::from_binding(
-                    InterfaceType::Int64Pointer(LongRank::Long),
+                    InterfaceType::Int64(LongRank::Long).ptr(),
                     carried_name.clone(),
-                    None,
                 )
                 .with_pointee_constant(true)
                 .with_reference(is_reference))
@@ -534,21 +497,16 @@ fn function_interface(
                         source.declaration_id, parameter.name
                     ));
                 };
-                let carrier_type = if layouts.contains_key(name) {
-                    InterfaceType::Int32Pointer
-                } else {
-                    InterfaceType::VoidPointer
-                };
+                let carrier_type = InterfaceType::struct_type(name).ptr();
                 let carrier = crate::languages::interface::ImportedParameter::from_binding(
                     carrier_type,
                     carried_name.clone(),
-                    Some(name.clone()),
                 );
                 // The record's layout is what lets a diagnostic name a field
                 // of the referent, `c.first`, where it would print a cell.
                 let carrier = match layouts.get(name) {
                     Some(layout) => symbolic_reference_bounds(
-                        carrier.with_pointee_struct_layout(name.clone(), layout.clone()),
+                        carrier.with_pointee_struct_layout( layout.clone()),
                         layout,
                     ),
                     None => carrier,
@@ -559,40 +517,34 @@ fn function_interface(
             }
             pointer @ CppType::Pointer { .. } if super::scalar::record_pointee(pointer).is_some() => {
                 let (_, name) = super::scalar::record_pointee(pointer).unwrap();
-                let carrier_type = if layouts.contains_key(name) {
-                    InterfaceType::Int32Pointer
-                } else {
-                    InterfaceType::VoidPointer
-                };
+                let carrier_type = InterfaceType::struct_type(name).ptr();
                 let carrier = crate::languages::interface::ImportedParameter::from_binding(
                     carrier_type,
                     carried_name.clone(),
-                    Some(name.to_owned()),
                 );
                 Ok(match layouts.get(name) {
                     Some(layout) => symbolic_reference_bounds(
-                        carrier.with_pointee_struct_layout(name.to_owned(), layout.clone()),
+                        carrier.with_pointee_struct_layout( layout.clone()),
                         layout,
                     ),
                     None => carrier,
                 })
             }
-            CppType::FunctionPointer { .. } => Ok(crate::languages::interface::ImportedParameter::function_pointer(
+            pointer if pointer.is_function_pointer() => Ok(crate::languages::interface::ImportedParameter::function_pointer(
                 carried_name.clone(),
                 function_pointer_signature(&parameter.value_type)?,
             )),
             pointer if let Some(is_const) = super::scalar::void_pointer(pointer) =>
             {
                 Ok(crate::languages::interface::ImportedParameter::from_binding(
-                    InterfaceType::VoidPointer, carried_name.clone(), None,
+                    InterfaceType::Void.ptr(), carried_name.clone(),
                 ).with_pointee_constant(is_const))
             }
             CppType::Pointer { pointee } if Scalar::pointer_element(pointee, true).is_some() =>
             {
                 Ok(crate::languages::interface::ImportedParameter::from_binding(
-                    Scalar::pointer_element(pointee, true).unwrap().kind.pointer_proof_type().unwrap(),
+                    Scalar::pointer_element(pointee, true).unwrap().kind.proof_type().ptr(),
                     carried_name.clone(),
-                    None,
                 ).with_pointee_constant(super::scalar::returns_constant_element(&parameter.value_type)))
             }
             _ => Err(format!(
@@ -670,18 +622,14 @@ fn function_interface(
 pub(super) fn function_pointer_signature(
     value_type: &CppType,
 ) -> Result<crate::languages::interface::CallbackInterface, String> {
-    let CppType::FunctionPointer {
-        return_type,
-        parameters,
-        ..
-    } = value_type
-    else {
+    let Some((return_type, parameters)) = value_type.callback() else {
         return Err("C++ function-pointer signature requires a function-pointer type".into());
     };
     let proof_type = |value_type: &CppType| match value_type {
         CppType::Void => Some(InterfaceType::Void),
-        CppType::Pointer { pointee } => Scalar::pointer_element(pointee, true)
-            .and_then(|element| element.kind.pointer_proof_type()),
+        CppType::Pointer { pointee } => {
+            Scalar::pointer_element(pointee, true).map(|element| element.kind.proof_type().ptr())
+        }
         _ => Scalar::mutable_kind(value_type).map(ScalarKind::proof_type),
     };
     let unsupported = || "C++ function-pointer type is outside the proof interface".to_string();
@@ -696,7 +644,6 @@ pub(super) fn function_pointer_signature(
                 .map(|interface_type| {
                     crate::languages::interface::CallbackParameter::new(
                         interface_type,
-                        None,
                         super::scalar::returns_constant_element(parameter),
                     )
                 })
@@ -705,7 +652,6 @@ pub(super) fn function_pointer_signature(
         .collect::<Result<Vec<_>, _>>()?;
     Ok(crate::languages::interface::CallbackInterface::new(
         return_type,
-        None,
         parameters,
         return_constant,
     ))

@@ -92,7 +92,7 @@ fn completion_literal_keys_keep_the_carrier_bits_and_complete_pointer_tag() {
 
     let pointer = Box::new(Pointer::new(
         Address::symbolic(Variable(998909)),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     ));
     let key = |kind| {
         literal_completion_key(&returned(ProgramValue::PointerInteger(

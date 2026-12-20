@@ -3433,13 +3433,20 @@ fn representation_copy_initialization(
     effect: RepresentationCopyEffect,
     inputs: &[CheckedResourceFact],
     assumptions: &PureFactContext,
-) -> Result<Option<RepresentationCopyRange>, &'static str> {
-    let refusal = "memcpy with a possibly uninitialized source requires exact offsets and length and an automatic or heap destination";
+) -> Result<Option<RepresentationCopyRange>, RuntimeError> {
+    let refusal = || {
+        RuntimeError::FunctionContract("memcpy with a possibly uninitialized source requires exact offsets and length and an automatic or heap destination".into())
+    };
     let (destination, source, count) =
-        representation_copy_arguments(values, effect).ok_or(refusal)?;
+        representation_copy_arguments(values, effect).ok_or_else(refusal)?;
     let bytes = constant_representation_copy_count(count);
     if bytes == Some(0) {
         return Ok(None);
+    }
+    // A representation copy cannot establish that arbitrary source
+    // bytes represent a valid Boolean. A zero-byte copy above writes none.
+    if memory.has_boolean_cell_type(destination) {
+        return Err(RuntimeError::TypeMismatch);
     }
     // The recognized library declaration has exactly one source view. Use
     // its checked range (including the index kind selected when lending it).
@@ -3447,7 +3454,7 @@ fn representation_copy_initialization(
         .iter()
         .filter(|input| input.fact.is_view())
         .find_map(|input| input.fact.memory_range())
-        .ok_or(refusal)?;
+        .ok_or_else(refusal)?;
     if call_initialization::representation_copy_source_is_initialized(
         memory,
         point,
@@ -3457,17 +3464,17 @@ fn representation_copy_initialization(
         return Ok(None);
     }
     if !destination.base.is_local_block() && !matches!(destination.base, AddressBase::Heap(_)) {
-        return Err(refusal);
+        return Err(refusal());
     }
     let bytes = bytes
         .and_then(|bytes| u32::try_from(bytes).ok())
-        .ok_or(refusal)?;
+        .ok_or_else(refusal)?;
     for address in [source, destination] {
         address
             .offset
             .as_const()
             .and_then(|start| start.checked_add(i64::from(bytes)))
-            .ok_or(refusal)?;
+            .ok_or_else(refusal)?;
     }
     Ok(Some(RepresentationCopyRange {
         destination: destination.clone(),
@@ -4124,11 +4131,9 @@ fn execute_verified_function_applications_with_suspension(
                 &effective_assumptions,
             ) {
                 Ok(copy) => copy,
-                Err(message) => {
+                Err(error) => {
                     paths.push(FunctionPath::new(
-                        FunctionOutcome::RuntimeError(RuntimeError::FunctionContract(
-                            message.into(),
-                        )),
+                        FunctionOutcome::RuntimeError(error),
                         facts,
                         obligations,
                     ));
@@ -8761,7 +8766,10 @@ fn function_contract_requirement_is_proven(
                     offset,
                     ..
                 } if matches!(offset.view(), OffsetView::Constant(0))
-                    && matches!(pointer.program_type(), ProgramType::FunctionPointer(_)) =>
+                    && matches!(
+                        pointer.program_type(),
+                        ProgramType::Pointer(interned!(ProgramType::Function(_)))
+                    ) =>
                 {
                     None
                 }
@@ -18976,10 +18984,7 @@ fn view_range_concretely_loadable(memory: &SymbolicMemory, range: &MemoryRange) 
     if end <= start || end - start > 64 {
         return false;
     }
-    let width = match range.base().offset.view() {
-        OffsetView::Int32Scaled { byte_width, .. } => u32::try_from(byte_width).unwrap_or(4),
-        _ => 4,
-    };
+    let width = range.element_width();
     (start..end).all(|index| {
         let pointer = range.base().with_offset(AddressOffset::add(
             range.base().offset.clone(),
@@ -21176,21 +21181,7 @@ fn resolve_retained_aggregate_fields(
         && let Some((parameter, pointer)) = projection(pointer)
         && let Some(LocalBinding::AggregateObject { slot, .. }) = entry.locals.binding(parameter)
         && !state.memory().has_block(&slot.base)
-        && !matches!(
-            value_type,
-            ProgramType::Int32Array(_)
-                | ProgramType::UInt8Array(_)
-                | ProgramType::Int8Array(_)
-                | ProgramType::Int16Array(_)
-                | ProgramType::UInt16Array(_)
-                | ProgramType::UInt32Array(_)
-                | ProgramType::Int128Array(_)
-                | ProgramType::Int64Array(_)
-                | ProgramType::UInt128Array(_)
-                | ProgramType::UInt64Array(_)
-                | ProgramType::Float32Array(_)
-                | ProgramType::Float64Array(_)
-        )
+        && !matches!(value_type, ProgramType::Array(..))
     {
         let field = SpecExpression::AggregateFieldValue {
             parameter: parameter.clone(),

@@ -124,7 +124,9 @@ pub(in crate::surface) fn verify_theorem_definition(
         .parameters()
         .iter()
         .filter_map(|parameter| match parameter.click_type() {
-            ClickType::Program(InterfaceType::ParameterPointer(element)) => Some(element.name()),
+            ClickType::Program(InterfaceType::Pointer(
+                interned!(InterfaceType::Parameter(element)),
+            )) => Some(element.name()),
             _ => None,
         })
         .collect::<BTreeSet<_>>();
@@ -134,7 +136,7 @@ pub(in crate::surface) fn verify_theorem_definition(
         .map(|name| {
             (
                 name.clone(),
-                generics::TypeArgument::from(if pointer_elements.contains(name.as_str()) {
+                if pointer_elements.contains(name.as_str()) {
                     ClickType::Program(InterfaceType::Parameter(
                         crate::kernel::TypeParameterName::intern(name),
                     ))
@@ -144,7 +146,7 @@ pub(in crate::surface) fn verify_theorem_definition(
                         name: name.clone(),
                         arguments: Vec::new(),
                     })
-                }),
+                },
             )
         })
         .collect();
@@ -165,10 +167,7 @@ pub(in crate::surface) fn verify_theorem_definition(
     let mut verified = Vec::new();
     for index_type in index_types {
         let mut instance = substitution.clone();
-        instance.insert(
-            index_parameter.to_string(),
-            generics::TypeArgument::from(ClickType::Program(index_type)),
-        );
+        instance.insert(index_parameter.to_string(), ClickType::Program(index_type));
         verified.extend(instantiate(&instance)?);
     }
     Ok(verified)
@@ -320,13 +319,12 @@ impl PureTheoremContext {
                     (SyntaxTerm::Binding(name.clone()), witness)
                 }
                 Some(crate::surface::lowering::ContractLetKind::Native(Some(
-                    ref declared @ (ClickType::Program(_) | ClickType::CObjectPointer { .. }),
+                    ref declared @ ClickType::Program(_),
                 ))) => {
                     let interface_type = declared
                         .interface_type()
-                        .expect("a program type has an interface type")
-                        .clone();
-                    let sort = let_value_sort(name, interface_type.clone().to_kernel_type())?;
+                        .expect("a program type has an interface type");
+                    let sort = let_value_sort(name, interface_type.to_kernel_type())?;
                     let witness = issue_let_witness(name, sort)?;
                     let variable = witness.variable();
                     context.values.insert(
@@ -437,7 +435,7 @@ fn let_value_sort(name: &str, ty: ProgramType) -> Result<crate::kernel::Sort, Cl
         Ok(crate::kernel::Sort::machine_integer(integer))
     } else if ty == ProgramType::Bool {
         Ok(crate::kernel::Sort::Condition)
-    } else if ty.is_pointer() || ty.is_slice_pointer() {
+    } else if ty.is_pointer() {
         Ok(crate::kernel::Sort::ProgramPointer(ty))
     } else {
         Err(ClickError::new(format!(
@@ -1001,27 +999,29 @@ fn theorem_symbolic_value(
         InterfaceType::Parameter(name) => {
             crate::kernel::symbolic_call_result(ProgramType::Parameter(name), variable)
         }
-        InterfaceType::ParameterPointer(name) => {
-            crate::kernel::symbolic_call_result(ProgramType::ParameterPointer(name), variable)
+        InterfaceType::Pointer(interned!(InterfaceType::Parameter(_))) => {
+            crate::kernel::symbolic_call_result(interface_type.to_kernel_type(), variable)
         }
         // A slice parameter is one value named by its binder
         // (`design/rust-slice-values.md`).
-        InterfaceType::Slice(element) => {
-            crate::kernel::symbolic_call_result(ProgramType::SlicePointer(element), variable)
+        ty if ty.is_slice_pointer() => {
+            crate::kernel::symbolic_call_result(ty.to_kernel_type(), variable)
         }
         InterfaceType::Void => unreachable!("pure theorem parameters cannot be void"),
         // A `Bool` parameter is a binder of the kernel sort (Stage 5),
         // carried as its cast to `uint8` (rule C1).
         InterfaceType::Bool => ProgramValue::bool_variable(variable),
-        InterfaceType::VoidPointer | InterfaceType::VoidPointerPointer | InterfaceType::Pointer => {
-            ProgramValue::typed_pointer(
-                Address::new(
-                    AddressBase::ExternalArgument,
-                    scale_int32_offset(OldMachineTerm::var(pointer_variable), 1),
-                ),
-                interface_type.to_kernel_type(),
-            )
-        }
+        InterfaceType::Pointer(interned!(InterfaceType::Void))
+        | InterfaceType::Pointer(
+            interned!(InterfaceType::Pointer(interned!(InterfaceType::Void))),
+        )
+        | InterfaceType::Pointer(interned!(InterfaceType::Opaque)) => ProgramValue::typed_pointer(
+            Address::new(
+                AddressBase::ExternalArgument,
+                scale_int32_offset(OldMachineTerm::var(pointer_variable), 1),
+            ),
+            interface_type.to_kernel_type(),
+        ),
         InterfaceType::Int8 => MachineIntegerType::Int8.symbolic_value(variable),
         InterfaceType::Int16 => MachineIntegerType::Int16.symbolic_value(variable),
         InterfaceType::Int32 => MachineIntegerType::Int32.symbolic_value(variable),
@@ -1038,165 +1038,31 @@ fn theorem_symbolic_value(
         InterfaceType::UInt64(_) => MachineIntegerType::UInt64.symbolic_value(variable),
         InterfaceType::Float32 => crate::kernel::float32(OldMachineTerm::var(variable)),
         InterfaceType::Float64 => crate::kernel::float64(OldMachineTerm::var(variable)),
-        InterfaceType::Int8Pointer | InterfaceType::Int8Array(_) => ProgramValue::typed_pointer(
-            Address::new(
-                AddressBase::ExternalArgument,
-                scale_int32_offset(OldMachineTerm::var(pointer_variable), 1),
-            ),
-            ProgramType::Int8Pointer,
-        ),
-        InterfaceType::Int16Pointer | InterfaceType::Int16Array(_) => ProgramValue::typed_pointer(
-            Address::new(
-                AddressBase::ExternalArgument,
-                scale_int32_offset(OldMachineTerm::var(pointer_variable), 2),
-            ),
-            ProgramType::Int16Pointer,
-        ),
-        InterfaceType::UInt16Pointer | InterfaceType::UInt16Array(_) => {
+        InterfaceType::Pointer(interned!(InterfaceType::Function(_))) => {
             ProgramValue::typed_pointer(
-                Address::new(
-                    AddressBase::ExternalArgument,
-                    scale_int32_offset(OldMachineTerm::var(pointer_variable), 2),
-                ),
-                ProgramType::UInt16Pointer,
+                Address::symbolic_function(variable),
+                interface_type.to_kernel_type(),
             )
         }
-        InterfaceType::Int32Pointer | InterfaceType::Int32Array(_) => ProgramValue::typed_pointer(
-            Address::new(
-                AddressBase::ExternalArgument,
-                scale_int32_offset(OldMachineTerm::var(pointer_variable), 4),
-            ),
-            ProgramType::Int32Pointer,
-        ),
-        InterfaceType::CharPointer(_)
-        | InterfaceType::CharArray(_, _)
-        | InterfaceType::UInt8Pointer
-        | InterfaceType::UInt8Array(_) => ProgramValue::typed_pointer(
-            Address::new(
-                AddressBase::ExternalArgument,
-                scale_int32_offset(OldMachineTerm::var(pointer_variable), 1),
-            ),
-            ProgramType::UInt8Pointer,
-        ),
-        InterfaceType::UInt32Pointer | InterfaceType::UInt32Array(_) => {
-            ProgramValue::typed_pointer(
-                Address::new(
-                    AddressBase::ExternalArgument,
-                    scale_int32_offset(OldMachineTerm::var(pointer_variable), 4),
-                ),
-                ProgramType::UInt32Pointer,
-            )
-        }
-        InterfaceType::Int64Pointer(_) | InterfaceType::Int64Array(_, _) => {
-            ProgramValue::typed_pointer(
-                Address::new(
-                    AddressBase::ExternalArgument,
-                    scale_int32_offset(OldMachineTerm::var(pointer_variable), 8),
-                ),
-                ProgramType::Int64Pointer,
-            )
-        }
-        InterfaceType::Int128Pointer | InterfaceType::Int128Array(_) => {
-            ProgramValue::typed_pointer(
-                Address::new(
-                    AddressBase::ExternalArgument,
-                    scale_int32_offset(OldMachineTerm::var(pointer_variable), 16),
-                ),
-                ProgramType::Int128Pointer,
-            )
-        }
-        InterfaceType::UInt64Pointer(_) | InterfaceType::UInt64Array(_, _) => {
-            ProgramValue::typed_pointer(
-                Address::new(
-                    AddressBase::ExternalArgument,
-                    scale_int32_offset(OldMachineTerm::var(pointer_variable), 8),
-                ),
-                ProgramType::UInt64Pointer,
-            )
-        }
-        InterfaceType::UInt128Pointer | InterfaceType::UInt128Array(_) => {
-            ProgramValue::typed_pointer(
-                Address::new(
-                    AddressBase::ExternalArgument,
-                    scale_int32_offset(OldMachineTerm::var(pointer_variable), 16),
-                ),
-                ProgramType::UInt128Pointer,
-            )
-        }
-        InterfaceType::Float32Pointer | InterfaceType::Float32Array(_) => {
-            ProgramValue::typed_pointer(
-                Address::new(
-                    AddressBase::ExternalArgument,
-                    scale_int32_offset(OldMachineTerm::var(pointer_variable), 4),
-                ),
-                ProgramType::Float32Pointer,
-            )
-        }
-        InterfaceType::Float64Pointer | InterfaceType::Float64Array(_) => {
-            ProgramValue::typed_pointer(
-                Address::new(
-                    AddressBase::ExternalArgument,
-                    scale_int32_offset(OldMachineTerm::var(pointer_variable), 8),
-                ),
-                ProgramType::Float64Pointer,
-            )
-        }
-        InterfaceType::Int8PointerPointer => {
-            let element_width = interface_type
-                .pointee_type()
-                .expect("pointer-to-pointer parameter has a pointee")
-                .to_kernel_type()
-                .byte_width();
+        InterfaceType::Pointer(t) | InterfaceType::Array(t, _) => {
+            let element = t.get().to_kernel_type();
             ProgramValue::typed_pointer(
                 Address::new(
                     AddressBase::ExternalArgument,
                     scale_int32_offset(
                         OldMachineTerm::var(pointer_variable),
-                        i64::from(element_width),
+                        i64::from(element.byte_width().max(1)),
                     ),
                 ),
-                interface_type.to_kernel_type(),
+                element.ptr(),
             )
         }
-        InterfaceType::Int32PointerPointer
-        | InterfaceType::CharPointerPointer(_)
-        | InterfaceType::UInt8PointerPointer
-        | InterfaceType::Int16PointerPointer
-        | InterfaceType::UInt16PointerPointer
-        | InterfaceType::UInt32PointerPointer
-        | InterfaceType::Int128PointerPointer
-        | InterfaceType::Int64PointerPointer(_)
-        | InterfaceType::UInt128PointerPointer
-        | InterfaceType::UInt64PointerPointer(_)
-        | InterfaceType::Float32PointerPointer
-        | InterfaceType::Float64PointerPointer => {
-            let element_width = interface_type
-                .pointee_type()
-                .expect("pointer-to-pointer parameter has a pointee")
-                .to_kernel_type()
-                .byte_width();
-            ProgramValue::typed_pointer(
-                Address::new(
-                    AddressBase::ExternalArgument,
-                    scale_int32_offset(
-                        OldMachineTerm::var(pointer_variable),
-                        i64::from(element_width),
-                    ),
-                ),
-                interface_type.to_kernel_type(),
-            )
-        }
-        InterfaceType::FunctionPointer(_) => ProgramValue::typed_pointer(
-            Address::symbolic_function(variable),
-            interface_type.to_kernel_type(),
-        ),
-        InterfaceType::PointerArray(_, _, _) => ProgramValue::typed_pointer(
-            Address::new(
-                AddressBase::ExternalArgument,
-                scale_int32_offset(OldMachineTerm::var(pointer_variable), 8),
-            ),
-            interface_type.to_kernel_type(),
-        ),
+        InterfaceType::Struct(_)
+        | InterfaceType::Union(_)
+        | InterfaceType::Slice(_)
+        | InterfaceType::Str
+        | InterfaceType::Opaque
+        | InterfaceType::Function(_) => unreachable!("not a value type"),
     }
 }
 
@@ -1238,7 +1104,7 @@ pub(in crate::surface) fn pure_theorem_array_refs(
         .iter()
         .filter_map(|parameter| {
             let interface_type = parameter.click_type().interface_type()?;
-            let element_type = click_array_element_type(interface_type)?;
+            let element_type = interface_type.to_kernel_type().subscript_type()?;
             let pointer = values.get_retained(parameter.name())?.pointer_address()?;
             Some((
                 parameter.name().to_string(),
@@ -1261,26 +1127,9 @@ pub(super) fn theorem_native_parameter_types(
         .parameters()
         .iter()
         .filter_map(|parameter| {
-            // A pointer to a declared struct is an object of that struct.
-            let click_type = match (
-                parameter.click_type_with_object_class(),
-                parameter.struct_name(),
-            ) {
-                (ClickType::Program(interface_type), Some(struct_name))
-                    if interface_type.is_pointer() =>
-                {
-                    ClickType::CObjectPointer {
-                        interface_type,
-                        struct_name: struct_name.to_string(),
-                    }
-                }
-                (click_type, _) => click_type,
-            };
-            matches!(
-                click_type,
-                ClickType::Program(_) | ClickType::CObjectPointer { .. }
-            )
-            .then(|| (parameter.name().to_string(), click_type))
+            let click_type = parameter.click_type().clone();
+            matches!(click_type, ClickType::Program(_))
+                .then(|| (parameter.name().to_string(), click_type))
         })
         .collect()
 }
@@ -1773,7 +1622,7 @@ fn verify_contract_refinement_theorem(
         if parameter.name() != binding
             || !matches!(
                 parameter.interface_type(),
-                InterfaceType::FunctionPointer(_)
+                InterfaceType::Pointer(interned!(InterfaceType::Function(_)))
             )
         {
             return Err(ClickError::new(format!(
@@ -1969,7 +1818,6 @@ fn verify_contract_refinement_theorem(
             crate::languages::interface::ImportedParameter::new(
                 parameter.interface_type(),
                 parameter.name().to_string(),
-                parameter.struct_name().map(str::to_string),
             )
         })
         .collect::<Vec<_>>();
@@ -3436,7 +3284,7 @@ mod tests {
         let selected_point = state.program_point();
         let pointer_address =
             Address::loaded_value_at(&selected_point, &Address::symbolic(Variable(997_108)));
-        let pointer = Pointer::new(pointer_address.clone(), ProgramType::Int32Pointer);
+        let pointer = Pointer::new(pointer_address.clone(), ProgramType::Int32.ptr());
         let root = KernelTerm::retained_pointer_read(&pointer).expect("selected pointer read");
         let mut values = ProgramValueBindings::new();
         values.insert_retained("a".into(), ExecutionValue::Shared(root.clone()));
@@ -4859,8 +4707,8 @@ fn constant_integer(expression: &SyntaxTerm) -> Option<(i128, Option<ConstantTyp
             }
             let pointer = base.pointer_literal()?;
             let signed = match pointer.program_type() {
-                ProgramType::UInt8Pointer => false,
-                ProgramType::Int8Pointer => true,
+                ProgramType::Pointer(interned!(ProgramType::UInt8)) => false,
+                ProgramType::Pointer(interned!(ProgramType::Int8)) => true,
                 _ => return None,
             };
             let address = pointer.address();

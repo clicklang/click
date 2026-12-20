@@ -3814,7 +3814,7 @@ mod tests {
         let pointer = Address::symbolic(Variable(942_001));
         let width = OldMachineTerm::var(Variable(942_002));
         let bounded = |width| {
-            Pointer::new(pointer.clone(), ProgramType::Int32Pointer)
+            Pointer::new(pointer.clone(), ProgramType::Int32.ptr())
                 .with_bounds(Some(SubobjectBounds::new(pointer.clone(), width)))
         };
         let dynamic = bounded(width.clone());

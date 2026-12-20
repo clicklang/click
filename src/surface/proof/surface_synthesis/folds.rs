@@ -38,9 +38,11 @@ pub(in crate::surface::proof) fn binder_name(
 /// it names one.
 pub(in crate::surface::proof) fn slice_binder_element(
     variable: Variable,
-) -> Option<crate::kernel::SliceElement> {
+) -> Option<crate::kernel::ProgramType> {
     match pointer_binder_type(variable)? {
-        ProgramType::SlicePointer(element) => Some(element),
+        element @ ProgramType::Pointer(interned!(ProgramType::Slice(_) | ProgramType::Str)) => {
+            Some(element)
+        }
         _ => None,
     }
 }

@@ -119,26 +119,6 @@ impl DeclaredScope<'_> {
             .c_variable_type(resolved.clone())
             .or_else(|| self.point_local_type(resolved.named()?))
     }
-
-    fn declared_struct_of(
-        &self,
-        name: &dyn crate::surface::binders::BinderKey,
-        resolved: crate::kernel::BindingName,
-    ) -> Option<String> {
-        let spelling = match name.binder_key()? {
-            crate::surface::binders::BinderKeyRef::Written(spelling) => spelling,
-            _ => return None,
-        };
-        let name = resolved;
-        name.local_id()
-            .and_then(|id| id.struct_name())
-            .or_else(|| name.static_id().and_then(|id| id.struct_name()))
-            .or_else(|| {
-                self.declarations
-                    .declared_pointer_struct(spelling, self.contract_result_in_scope)
-            })
-            .map(str::to_owned)
-    }
 }
 
 impl TypeScope for DeclaredScope<'_> {
@@ -196,7 +176,7 @@ impl TypeScope for DeclaredScope<'_> {
             return super::bound_value_pointee_type(value);
         }
         self.declared_type(name)
-            .filter(|ty| ty.is_pointer())?
+            .filter(|ty| ty.is_thin_pointer())?
             .pointee_type()
     }
     fn bound_enum_value_type(
@@ -258,45 +238,29 @@ impl TypeScope for DeclaredScope<'_> {
                 _ => None,
             };
         };
-        let struct_name = self.declared_struct_of(name, resolved.clone());
-        if declared.is_pointer() {
-            let interface_type = generics::interface_type_from_program_type(declared);
-            return Some(match struct_name {
-                Some(struct_name) => ClickType::CObjectPointer {
-                    interface_type,
-                    struct_name,
-                },
-                None => ClickType::Program(interface_type),
-            });
-        }
-        // A struct-valued local has no scalar value; a struct-valued
-        // parameter's value is the pointer to its storage.
-        let parameter = resolved
-            .local_id()
-            .map(|id| id.is_parameter())
-            .unwrap_or(false);
-        if struct_name.is_some() && !parameter {
-            return None;
-        }
-        // In an expression an array names a pointer to its first element.
-        let ty = match declared.array_element_type() {
-            Some(element) => element.pointer_to()?,
-            None => declared,
+        let ty = match declared {
+            ProgramType::Array(element, _) => element.get().ptr(),
+            ProgramType::Struct(_) if resolved.local_id().is_some_and(|id| id.is_parameter()) => {
+                declared.ptr()
+            }
+            ProgramType::Struct(_) => return None,
+            _ => declared,
         };
-        Some(ClickType::Program(
-            generics::interface_type_from_program_type(ty),
-        ))
+        Some(ClickType::Program(InterfaceType::from(ty)))
     }
-    fn bound_pointer_element(&self, name: &crate::kernel::BindingName) -> Option<PointerElement> {
+    fn bound_pointer_type(&self, name: &crate::kernel::BindingName) -> Option<ProgramType> {
         if let Some(SpecExpression::Value(value)) = name.named_in(self.proof_local_values) {
-            return value.value().pointer().map(PointerElement::of);
+            return value
+                .value()
+                .pointer()
+                .map(|pointer| pointer.program_type());
         }
         let name = self.declarations.source_binding(name.clone());
         // A name with no C declaration of its own steps as its value does:
         // a theorem's parameter by the pointer it is bound to, and a
         // parameter or `result` a function's contract spells by what the
         // function declares, its struct or its declared type's pointee.
-        PointerElement::of_name(
+        binding_pointer_type(
             &name,
             || self.declarations.c_variable_type(name.clone()),
             || {
@@ -305,21 +269,13 @@ impl TypeScope for DeclaredScope<'_> {
                     .and_then(|name| self.declarations.entry_values.get_retained(name))
                     .and_then(|value| value.value().pointer())
                 {
-                    return Some(PointerElement::of(pointer));
+                    return Some(pointer.program_type());
                 }
                 let ty = self
                     .declarations
                     .c_variable_type(name.clone())
-                    .filter(|ty| ty.is_pointer())?;
-                Some(
-                    match name.named().and_then(|spelling| {
-                        self.declarations
-                            .declared_pointer_struct(spelling, self.contract_result_in_scope)
-                    }) {
-                        Some(struct_name) => PointerElement::Struct(struct_name.to_owned()),
-                        None => PointerElement::Pointee(ty.pointee_type()),
-                    },
-                )
+                    .filter(|ty| ty.is_thin_pointer())?;
+                Some(ty)
             },
         )
     }

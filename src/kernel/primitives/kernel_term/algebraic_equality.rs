@@ -208,7 +208,7 @@ mod tests {
 
     fn constructor(pointer: Pointer) -> AlgebraicTerm {
         let mut value = KernelMatch::test_scrutinee(vec![
-            AlgebraicValueType::Program(ProgramType::Int32Pointer),
+            AlgebraicValueType::Program(ProgramType::Int32.ptr()),
             AlgebraicValueType::Program(ProgramType::Int32),
         ]);
         value.node = AlgebraicTermNode::Constructor {
@@ -231,7 +231,7 @@ mod tests {
         let pointer = || {
             Pointer::new(
                 Address::symbolic(Variable(999670)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )
         };
         let a = constructor(pointer());
@@ -472,7 +472,7 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = Pointer::new(
             Address::symbolic(Variable(999672)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let native = crate::kernel::StoredConditionTerm::algebraic_equal(
             &constructor(pointer.clone()),

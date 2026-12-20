@@ -94,11 +94,11 @@ fn comparing_loads_is_flat_in_cell_depth() {
 /// came before.
 #[test]
 fn one_load_per_cell_regardless_of_exactness_or_type() {
-    const TYPES: [ProgramType; 4] = [
-        ProgramType::Int32Pointer,
-        ProgramType::UInt8Pointer,
-        ProgramType::Pointer,
-        ProgramType::FunctionPointer(CallbackSignature::UNSPECIFIED),
+    let types: [ProgramType; 4] = [
+        ProgramType::Int32.ptr(),
+        ProgramType::UInt8.ptr(),
+        ProgramType::Opaque.ptr(),
+        ProgramType::Function(CallbackSignature::UNSPECIFIED).ptr(),
     ];
     let slot = Address::new(
         AddressBase::Concrete("local:load-slot".into()),
@@ -113,12 +113,12 @@ fn one_load_per_cell_regardless_of_exactness_or_type() {
             slot.clone(),
             ProgramValue::Pointer(Pointer::new(
                 Address::symbolic(Variable(984_001)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )),
         ));
         let point = written.program_point();
         let indexed = point
-            .indexed_typed_version(&slot, ProgramType::Int32Pointer)
+            .indexed_typed_version(&slot, ProgramType::Int32.ptr())
             .expect("the store's version");
         assert_eq!(
             indexed.read_key(),
@@ -132,7 +132,7 @@ fn one_load_per_cell_regardless_of_exactness_or_type() {
             } else {
                 indexed.clone()
             };
-            let ty = TYPES[read % TYPES.len()];
+            let ty = types[read % types.len()];
             let value = Pointer::from_point_read(selection, ty, &slot);
             assert_eq!(value.address(), &first.address(), "read {read} at {ty:?}");
             assert_eq!(value.program_type(), ty, "the term keeps its own type");

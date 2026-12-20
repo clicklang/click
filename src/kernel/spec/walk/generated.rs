@@ -168,9 +168,7 @@ impl Gen {
             3 => SpecExpression::Add(Box::new(self.expr(d)), Box::new(self.expr(d))),
             20 => SpecExpression::Negate(Box::new(self.expr(d))),
             4 => SpecExpression::BitwiseNot(Box::new(self.expr(d))),
-            19 => {
-                SpecExpression::PointerCoercion(Box::new(self.expr(d)), ProgramType::UInt8Pointer)
-            }
+            19 => SpecExpression::PointerCoercion(Box::new(self.expr(d)), ProgramType::UInt8.ptr()),
             5 => SpecExpression::Cast(Box::new(self.expr(d)), ProgramType::Int32),
             6 => SpecExpression::LoopEntryState(Box::new(self.expr(d))),
             7 => SpecExpression::If {

@@ -279,8 +279,8 @@ fn seeded_scalar_loads_frame_unknown_cells_with_constant_work() {
     let assumptions = PureFactContext::new();
     for (element_type, width) in [
         (ProgramType::Int32, 4),
-        (ProgramType::Int32Pointer, 8),
-        (ProgramType::Int32Pointer, 16),
+        (ProgramType::Int32.ptr(), 8),
+        (ProgramType::Int32.ptr(), 16),
     ] {
         let mut previous_work = None;
         for size in [16, 256, 4096, 65536] {
@@ -429,7 +429,7 @@ fn aliased_store_byte_frame_checks_width_context_and_scales() {
     let read = right.offset_by_bytes(16);
     let value = ProgramValue::typed_pointer(
         Address::symbolic(Variable(106_004)),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     );
     let memory = intern_memory(SymbolicMemory::new());
     let classify = |write: Address, bytes, context: &PureFactContext| {
@@ -907,7 +907,7 @@ fn an_unrelated_view_does_not_walk_pointer_read_history() {
         let target = Address::symbolic(Variable(995_600));
         let mut memory = SymbolicMemory::new().store(
             field.clone(),
-            ProgramValue::typed_pointer(target, ProgramType::Int32Pointer),
+            ProgramValue::typed_pointer(target, ProgramType::Int32.ptr()),
         );
         for index in 0..size {
             memory = memory.store(

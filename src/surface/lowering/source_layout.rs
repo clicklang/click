@@ -211,9 +211,6 @@ struct SourceExecutionLayoutData {
     /// The unannotated kernel function shared by the source indexes and loop
     /// annotation. Loop clauses are kept on separate functions.
     kernel_source_function: std::sync::OnceLock<crate::kernel::ProgramFunction>,
-    /// The pointee type of each local pointer and array, indexed once for
-    /// every loop's re-annotation of the function rather than once per loop.
-    local_pointer_element_types: std::sync::OnceLock<BTreeMap<String, crate::kernel::ProgramType>>,
     /// The function's loop regions, counted once for every loop's clause
     /// validation rather than once per loop.
     loop_region_count: std::sync::OnceLock<usize>,
@@ -847,11 +844,19 @@ impl SourceExecutionLayout {
             }
         }
 
+        // A step's type identifies its pointee. Materialize the index of
+        // result fields at most once per referenced record in this body.
+        struct ResultObjects<'a> {
+            imported: &'a crate::languages::interface::ImportedFunction,
+            declared: BTreeMap<crate::kernel::BindingName, AggregateResultFields>,
+            pointees: BTreeMap<crate::NominalId, AggregateResultFields>,
+        }
+
         fn visit(
             statement: &ProgramStatement,
             next_statement_index: &mut usize,
             layout: &mut SourceExecutionLayoutData,
-            aggregate_objects: &mut BTreeMap<crate::kernel::BindingName, AggregateResultFields>,
+            objects: &mut ResultObjects<'_>,
         ) -> Result<usize, ClickError> {
             if kernel_statement_reads(statement) {
                 layout.reads.push(*next_statement_index);
@@ -866,13 +871,13 @@ impl SourceExecutionLayout {
                 ProgramStatement::Seq(statements) => {
                     let last = statements.len() - 1;
                     for statement in statements.iter().take(last) {
-                        visit(statement, next_statement_index, layout, aggregate_objects)?;
+                        visit(statement, next_statement_index, layout, objects)?;
                     }
                     visit(
                         statements.get(last).expect("a last statement"),
                         next_statement_index,
                         layout,
-                        aggregate_objects,
+                        objects,
                     )
                 }
                 ProgramStatement::If {
@@ -893,11 +898,9 @@ impl SourceExecutionLayout {
                         }
                     }
                     let then_statement_index = *next_statement_index;
-                    let then_last =
-                        visit(then_branch, next_statement_index, layout, aggregate_objects)?;
+                    let then_last = visit(then_branch, next_statement_index, layout, objects)?;
                     let else_statement_index = *next_statement_index;
-                    let else_last =
-                        visit(else_branch, next_statement_index, layout, aggregate_objects)?;
+                    let else_last = visit(else_branch, next_statement_index, layout, objects)?;
                     let continuation_node = *next_statement_index;
                     layout.statements.insert(
                         statement_index,
@@ -943,19 +946,14 @@ impl SourceExecutionLayout {
                         .as_ref()
                         .filter(|test| test.position == crate::kernel::LoopTestPosition::BeforeBody)
                     {
-                        visit(
-                            &test.statement,
-                            next_statement_index,
-                            layout,
-                            aggregate_objects,
-                        )?;
+                        visit(&test.statement, next_statement_index, layout, objects)?;
                     }
-                    visit(body, next_statement_index, layout, aggregate_objects)?;
+                    visit(body, next_statement_index, layout, objects)?;
                     if let Some(update) = update {
                         layout
                             .loop_updates
                             .insert(loop_index, *next_statement_index);
-                        visit(update, next_statement_index, layout, aggregate_objects)?;
+                        visit(update, next_statement_index, layout, objects)?;
                     }
                     if let Some(test) = test
                         .as_ref()
@@ -965,12 +963,7 @@ impl SourceExecutionLayout {
                             .loop_updates
                             .entry(loop_index)
                             .or_insert(*next_statement_index);
-                        visit(
-                            &test.statement,
-                            next_statement_index,
-                            layout,
-                            aggregate_objects,
-                        )?;
+                        visit(&test.statement, next_statement_index, layout, objects)?;
                     }
                     if let Some((_, _, end)) = layout.loop_test_phases.get_mut(&loop_index) {
                         *end = *next_statement_index;
@@ -1008,11 +1001,9 @@ impl SourceExecutionLayout {
                     let statement_index = *next_statement_index;
                     *next_statement_index += 1;
                     let try_statement_index = *next_statement_index;
-                    let try_last =
-                        visit(try_body, next_statement_index, layout, aggregate_objects)?;
+                    let try_last = visit(try_body, next_statement_index, layout, objects)?;
                     let handler_statement_index = *next_statement_index;
-                    let handler_last =
-                        visit(handler, next_statement_index, layout, aggregate_objects)?;
+                    let handler_last = visit(handler, next_statement_index, layout, objects)?;
                     let continuation_node = *next_statement_index;
                     layout.statements.insert(
                         statement_index,
@@ -1047,7 +1038,8 @@ impl SourceExecutionLayout {
                         ..
                     } = statement
                     {
-                        aggregate_objects
+                        objects
+                            .declared
                             .insert(name.binding().clone(), aggregate_result_fields(declared));
                         if name
                             .binding()
@@ -1069,7 +1061,7 @@ impl SourceExecutionLayout {
                         }
                     }
                     if let ProgramStatement::CallConstruct { target, .. } = statement {
-                        let fields = aggregate_objects.get(target).ok_or_else(|| {
+                        let fields = objects.declared.get(target).ok_or_else(|| {
                             ClickError::new(format!(
                                 "construction result `{target}` has no declared aggregate layout"
                             ))
@@ -1128,25 +1120,41 @@ impl SourceExecutionLayout {
                             .insert(statement_index, arguments.len());
                     }
                     if let ProgramStatement::StepValue {
-                        steps, expression, ..
+                        steps,
+                        expression,
+                        value_type,
+                        ..
                     } = statement
                     {
                         if let ProgramExpression::Variable(name) = expression
                             && name
                                 .local_id()
                                 .is_some_and(crate::kernel::LocalBindingId::is_temporary)
-                            && let Some(fields) = aggregate_objects.get(name)
+                            && let Some(fields) = objects.declared.get(name)
                         {
                             layout
                                 .aggregate_results
                                 .insert(statement_index, fields.clone());
                         }
+                        let fields = if let Some(crate::kernel::ProgramType::Struct(tag)) =
+                            value_type.and_then(crate::kernel::ProgramType::pointee)
+                            && let Some(record) = objects.imported.record_layout(tag.name())
+                        {
+                            Some(objects.pointees.entry(tag).or_insert_with(|| {
+                                aggregate_result_fields(&record.to_kernel_aggregate_layout())
+                            }))
+                        } else {
+                            None
+                        };
                         for step in steps {
-                            if let std::collections::btree_map::Entry::Vacant(entry) =
-                                layout.step_regions.entry(*step)
-                            {
-                                entry.insert(statement_index);
+                            let region = *layout.step_regions.entry(*step).or_insert_with(|| {
                                 layout.call_numbers.entry(statement_index).or_insert(*step);
+                                statement_index
+                            });
+                            if let Some(fields) = &fields {
+                                layout
+                                    .pointee_results
+                                    .insert(region, std::sync::Arc::clone(fields));
                             }
                         }
                     }
@@ -1236,7 +1244,7 @@ impl SourceExecutionLayout {
                             .is_some_and(crate::kernel::LocalBindingId::is_return_place)
                         && name.program_type().is_some_and(|ty| {
                             ty == ProgramType::Bool
-                                || ty.is_pointer()
+                                || ty.is_thin_pointer()
                                 || crate::kernel::MachineIntegerType::from_program_type(ty)
                                     .is_some()
                         })
@@ -1275,17 +1283,21 @@ impl SourceExecutionLayout {
                 }
             }
         }
-        let mut aggregate_objects = BTreeMap::new();
+        let mut objects = ResultObjects {
+            imported,
+            declared: BTreeMap::new(),
+            pointees: BTreeMap::new(),
+        };
         for parameter in function.parameters() {
             if let Some(value) = parameter.aggregate_layout() {
-                aggregate_objects.insert(
+                objects.declared.insert(
                     parameter.binding_name().clone(),
                     aggregate_result_fields(value),
                 );
             }
         }
         if let Some(value) = function.return_aggregate_layout() {
-            aggregate_objects.insert(
+            objects.declared.insert(
                 crate::kernel::CONTRACT_RESULT,
                 aggregate_result_fields(value),
             );
@@ -1294,17 +1306,9 @@ impl SourceExecutionLayout {
             function.body(),
             &mut next_statement_index,
             &mut layout,
-            &mut aggregate_objects,
+            &mut objects,
         )?;
         layout.snapshot_step_results |= !layout.call_numbers.is_empty();
-        for (step, pointee) in imported.step_pointee_layouts() {
-            crate::instrumentation::record_deterministic_work(1);
-            if let Some(region) = layout.step_regions.get(step) {
-                layout
-                    .pointee_results
-                    .insert(*region, aggregate_result_fields(pointee));
-            }
-        }
         // The statements as written its front end says each region comes
         // from, which name them as C's do.
         if let Some(sites) = imported.source_sites() {
@@ -2128,14 +2132,6 @@ impl SourceExecutionLayout {
         self.data
             .kernel_source_function
             .get_or_init(|| parsed_function.to_kernel_function())
-    }
-
-    /// The function's pointer element types, built by `build` on first use.
-    pub(in crate::surface) fn local_pointer_element_types(
-        &self,
-        build: impl FnOnce() -> BTreeMap<String, crate::kernel::ProgramType>,
-    ) -> &BTreeMap<String, crate::kernel::ProgramType> {
-        self.data.local_pointer_element_types.get_or_init(build)
     }
 
     /// The function's loop regions, counted by `count` on first use.
@@ -3913,7 +3909,6 @@ mod source_execution_layout_tests {
                 loop_paths: BTreeMap::new(),
                 diagnostic_places: std::sync::OnceLock::new(),
                 kernel_source_function: std::sync::OnceLock::new(),
-                local_pointer_element_types: std::sync::OnceLock::new(),
                 loop_region_count: std::sync::OnceLock::new(),
             }),
         };
@@ -3986,11 +3981,11 @@ mod source_execution_layout_tests {
             .map(|index| {
                 program_parameter_with_aggregate_layout(
                     format!("arg_{index}"),
-                    ProgramType::VoidPointer,
+                    ProgramType::Void.ptr(),
                     record.clone(),
                 )
             })
-            .chain([program_parameter("raw", ProgramType::Int32Pointer)])
+            .chain([program_parameter("raw", ProgramType::Int32.ptr())])
             .collect();
         let body = program_seq(
             ProgramStatement::Goto {
@@ -3999,7 +3994,7 @@ mod source_execution_layout_tests {
             },
             program_return(crate::kernel::program_expression::variable(CONTRACT_RESULT)),
         );
-        let function = program_function(ProgramType::VoidPointer, "source", arguments, body);
+        let function = program_function(ProgramType::Void.ptr(), "source", arguments, body);
         let function = if construction {
             function.with_construction_return(record)
         } else {

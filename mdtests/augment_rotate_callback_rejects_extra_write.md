@@ -82,12 +82,12 @@ void clobber(struct node* old, struct node* new) {
     apply(click::separation::separate_restrict(memory(old->left), shape(new), memory(old->left), memory(new->left)));
     apply(click::separation::separate_restrict(memory(old->left), shape(new), memory(old->left), memory(new->right)));
     apply(click::separation::separate_star(memory(new->left), memory(new->right), memory(old->left)));
-    apply(click::separation::contains_joined_ranges(new as (int32 *), 0, 2, 4));
-    have contains(memory(new->left) * memory(new->right), memory((new as (int32 *))[0..4])) by { close(); }
-    apply(click::separation::separate_restrict(memory(new->left) * memory(new->right), memory(old->left), memory((new as (int32 *))[0..4]), memory(old->left)));
-    apply(click::separation::separate_star(memory((new as (int32 *))[0..4]), memory(new->left), memory(old->left)));
-    apply(click::separation::separate_star(memory((new as (int32 *))[0..4]) * memory(new->left), memory(new->right), memory(old->left)));
-    apply(click::separation::separate_symm(memory((new as (int32 *))[0..4]) * memory(new->left) * memory(new->right), memory(old->left)));
+    apply(click::separation::contains_joined_ranges(new as (struct node**), 0, 1, 2));
+    have contains(memory(new->left) * memory(new->right), memory((new as (struct node**))[0..2])) by { close(); }
+    apply(click::separation::separate_restrict(memory(new->left) * memory(new->right), memory(old->left), memory((new as (struct node**))[0..2]), memory(old->left)));
+    apply(click::separation::separate_star(memory((new as (struct node**))[0..2]), memory(new->left), memory(old->left)));
+    apply(click::separation::separate_star(memory((new as (struct node**))[0..2]) * memory(new->left), memory(new->right), memory(old->left)));
+    apply(click::separation::separate_symm(memory((new as (struct node**))[0..2]) * memory(new->left) * memory(new->right), memory(old->left)));
     step_until(function.exit);
     close();
 }
@@ -225,7 +225,7 @@ struct node* rotate_left(
     // whose offsets are not affine, so the ownership boundary of the
     // callback's view is stated explicitly: its two links against the frame.
     have separate(
-        memory((pivot as (int32 *))[0..4]),
+        memory((pivot as (struct node**))[0..2]),
         memory(node->augmented) * memory(pivot->augmented)
             * memory((&pivot as (uint8*))[0..8]) * memory((&middle as (uint8*))[0..8])
     ) by close();

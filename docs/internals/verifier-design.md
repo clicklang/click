@@ -391,9 +391,12 @@ owned under another form, state the alias and separation explicitly and
 use `preserve` and `rewrite` to carry the required read across the write, as in
 `mdtests/do_while_restored_field_frame_remains_separate.md`. Build-boundary
 checks reject the removed evidence and alias enumeration routes. Automatic
-store preservation selects at most one owned member per written base from the
-persistent base index; a crowded bucket declines without visiting its members.
-The parameter partition uses the same singleton rule for cached reads. Without
+store preservation selects at most one owned member per written base. For
+a base with several members, one predecessor lookup in the byte interval
+index selects the member containing the first byte. The lookup needs a
+concrete displacement and an unambiguous entry at the same base. The entire
+access must fit in that member, including all eight bytes of a pointer field.
+The parameter partition still requires a singleton for cached reads. Without
 current store owners, historical selection reads the root and at most one
 composition per written base; it does not enumerate crowded historical buckets.
 A miss may forget the cached value. State separation and use explicit transport

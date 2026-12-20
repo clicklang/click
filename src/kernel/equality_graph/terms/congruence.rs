@@ -2414,7 +2414,7 @@ impl TermClasses {
         let node = self.intern_node(Node::OpaqueArgument(SharedPureApplication::intern(
             "<pointer-bounds-origin>".into(),
             vec![A::Value(ProgramValue::Pointer(
-                crate::kernel::Pointer::new(origin.clone(), ProgramType::VoidPointer),
+                crate::kernel::Pointer::new(origin.clone(), ProgramType::Void.ptr()),
             ))],
         )));
         self.bounds_origin_nodes.insert(origin, node);
@@ -2542,7 +2542,7 @@ impl TermClasses {
             return node;
         }
         self.opaque_argument(&A::Value(ProgramValue::Pointer(
-            crate::kernel::Pointer::new(origin.clone(), ProgramType::VoidPointer),
+            crate::kernel::Pointer::new(origin.clone(), ProgramType::Void.ptr()),
         )))
     }
 
@@ -3552,7 +3552,7 @@ mod root_bool_call_tests {
         let pointer = KernelTerm::shared_pointer_value(
             Pointer::new(
                 Address::symbolic(Variable(base + 2)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )
             .shared()
             .clone(),

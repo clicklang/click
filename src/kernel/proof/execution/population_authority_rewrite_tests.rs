@@ -64,7 +64,7 @@ fn source_state() -> (ExecutionState, ResourceFact) {
     state.record_population_storage_creation(pointer.base.clone());
     let description = crate::kernel::ResourceDescription::new(
         "reference".into(),
-        vec![ProgramValue::pointer(pointer).into()].into(),
+        vec![crate::kernel::test_terms::int32_pointer(pointer).into()].into(),
         crate::kernel::ResourceFieldSchema::new(vec![]).unwrap(),
     );
     (
@@ -252,13 +252,15 @@ fn member_exchange_requires_both_external_body_ownership_and_checked_span() {
         "reference",
         vec![crate::kernel::program_parameter(
             "p",
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         )],
         None,
         false,
         vec![ResourceSpec::owned_memory(
             crate::kernel::MemorySegment::new(
-                ProgramExpression::value(ProgramValue::pointer(external.clone())),
+                ProgramExpression::value(crate::kernel::test_terms::int32_pointer(
+                    external.clone(),
+                )),
                 crate::kernel::program_expression::int32_literal(0),
                 crate::kernel::program_expression::int32_literal(1),
             ),
@@ -376,7 +378,7 @@ fn checked_member_exchange_transfers_exact_contained_resource() {
                     crate::kernel::ResourceAccessMode::Own,
                     "payload".into(),
                     vec![crate::kernel::program_expression::variable("p")],
-                    vec![ProgramType::Int32Pointer],
+                    vec![ProgramType::Int32.ptr()],
                 ),
             )
         };
@@ -384,7 +386,7 @@ fn checked_member_exchange_transfers_exact_contained_resource() {
             "reference",
             vec![crate::kernel::program_parameter(
                 "p",
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )],
             None,
             false,
@@ -495,7 +497,7 @@ fn member_body_facts_require_checked_birth_and_reject_forged_consumption_facts()
             "reference",
             vec![crate::kernel::program_parameter(
                 "p",
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )],
             None,
             false,
@@ -595,7 +597,7 @@ fn consuming_private_member_publishes_definedness_at_the_current_point() {
         .unwrap();
     let definition = CompositeResourceDefinition::new(
         "reference",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         None,
         false,
         vec![ResourceSpec::owned_memory(MemorySegment::new(
@@ -685,7 +687,7 @@ fn checked_member_events_exchange_private_memory_and_reject_duplicate_birth() {
     ));
     let definition = CompositeResourceDefinition::new(
         "reference",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         None,
         false,
         vec![ResourceSpec::owned_memory(MemorySegment::new(

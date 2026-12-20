@@ -97,7 +97,6 @@ fn substitute_program_expression_variables(
             expression: body,
             target_type,
             integer_mode,
-            pointee_struct,
             pointee_struct_size,
             pointee_volatile,
             pointee_constant,
@@ -106,7 +105,6 @@ fn substitute_program_expression_variables(
             expression: unary(body),
             target_type: *target_type,
             integer_mode: *integer_mode,
-            pointee_struct: pointee_struct.clone(),
             pointee_struct_size: *pointee_struct_size,
             pointee_volatile: *pointee_volatile,
             pointee_constant: *pointee_constant,
@@ -793,7 +791,7 @@ fn call_passes_witness_child(
     let mut parameter_state = ExecutionState::new();
     for (index, parameter) in function.parameters().iter().enumerate() {
         let variable = Variable::produced(Producer::TerminationParameter, index as u64);
-        let value = if parameter.program_type().is_pointer() {
+        let value = if parameter.program_type().is_thin_pointer() {
             ProgramValue::typed_pointer(
                 Address::new(
                     AddressBase::ExternalArgument,
@@ -5390,7 +5388,7 @@ mod address_escape_tests {
                 }),
                 width: 8,
             }),
-            value_type: ProgramType::Int32Pointer,
+            value_type: ProgramType::Int32.ptr(),
             volatile: false,
             pointee_constant: false,
             access_class: None,
@@ -5688,7 +5686,7 @@ mod ranking_member_tests {
             point: SpecPoint::Current,
             pointer: Box::new(SpecExpression::value(ProgramValue::Pointer(Pointer::new(
                 cell.clone(),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )))),
             value_type: ProgramType::Int32,
             exact: false,
@@ -6589,7 +6587,7 @@ mod local_descent_tests {
                 );
                 vec![crate::kernel::program_parameter(
                     object,
-                    ProgramType::FunctionPointer(CallbackSignature::UNSPECIFIED),
+                    ProgramType::Function(CallbackSignature::UNSPECIFIED).ptr(),
                 )]
             }
             None => Vec::new(),

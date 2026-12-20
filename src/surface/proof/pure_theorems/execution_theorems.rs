@@ -400,7 +400,6 @@ pub(super) fn verify_execution_theorem(
                     origin: crate::kernel::StepOrigin::Call(call_name.to_string()),
                     interface_type: Some(block.signature().return_type()),
                     pointee_constant: false,
-                    struct_name: None,
                 },
                 crate::languages::c::syntax::CSite::NONE,
             )),

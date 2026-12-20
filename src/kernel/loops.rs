@@ -258,7 +258,7 @@ pub(super) fn execute_program_call_paths(
     }
     if !matches!(
         state.locals.object_type(function_name),
-        Some(ProgramType::FunctionPointer(_))
+        Some(ProgramType::Pointer(interned!(ProgramType::Function(_))))
     ) && execution_context
         .environment
         .get_verified_function_rule(function_name)
@@ -297,12 +297,14 @@ pub(super) fn execute_program_call_paths(
             budget,
         );
     }
-    if let Some(ProgramType::FunctionPointer(signature)) = state.locals.object_type(function_name) {
+    if let Some(ty @ ProgramType::Pointer(interned!(ProgramType::Function(_)))) =
+        state.locals.object_type(function_name)
+    {
         let paths = indirect_call_statement_paths(execute_program_indirect_call_paths(
             state,
             function_name,
             &crate::kernel::program_expression::variable(function_name.to_string()),
-            ProgramType::FunctionPointer(signature),
+            ty,
             arguments,
             assumptions,
             execution_context,
@@ -480,7 +482,7 @@ fn execute_program_indirect_call_paths(
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<FunctionPath>> {
     budget.install_program_byte_order(execution_context.environment.byte_order());
-    if function_type == ProgramType::FunctionPointer(CallbackSignature::UNSPECIFIED) {
+    if function_type == ProgramType::Function(CallbackSignature::UNSPECIFIED).ptr() {
         return Ok(vec![FunctionPath::new(
             FunctionOutcome::RuntimeError(RuntimeError::FunctionContract(
                 "indirect calls require a supported callback signature".into(),
@@ -515,7 +517,10 @@ fn execute_program_indirect_call_paths(
                     AddressBase::FunctionSymbolic(_)
                     | AddressBase::Function(_)
                     | AddressBase::Load(_)
-                        if matches!(pointer.program_type(), ProgramType::FunctionPointer(_)) =>
+                        if matches!(
+                            pointer.program_type(),
+                            ProgramType::Pointer(interned!(ProgramType::Function(_)))
+                        ) =>
                     {
                         let target_assumptions =
                             assumptions_with_path_context(assumptions, &facts, &obligations);
@@ -3302,19 +3307,7 @@ fn fresh_loop_local_value(
     // an array object rather than a scalar one, and `void` has no value, so
     // neither type takes an identity from the counter at all.
     match program_type {
-        ProgramType::Int8Array(_) => return Ok(None),
-        ProgramType::Void
-        | ProgramType::Int32Array(_)
-        | ProgramType::UInt8Array(_)
-        | ProgramType::Int16Array(_)
-        | ProgramType::UInt16Array(_)
-        | ProgramType::UInt32Array(_)
-        | ProgramType::Int128Array(_)
-        | ProgramType::Int64Array(_)
-        | ProgramType::UInt128Array(_)
-        | ProgramType::UInt64Array(_)
-        | ProgramType::Float32Array(_)
-        | ProgramType::Float64Array(_) => return Ok(None),
+        ProgramType::Void | ProgramType::Array(..) => return Ok(None),
         _ => {}
     }
     let variable = variables.next_in(budget)?;
@@ -3334,7 +3327,7 @@ fn fresh_loop_local_value(
             .complete_word(Address::symbolic(variable)),
         ProgramType::Float32 => crate::kernel::float32(OldMachineTerm::var(variable)),
         ProgramType::Float64 => crate::kernel::float64(OldMachineTerm::var(variable)),
-        ProgramType::FunctionPointer(_) => {
+        ProgramType::Pointer(interned!(ProgramType::Function(_))) => {
             ProgramValue::typed_pointer(Address::symbolic_function(variable), program_type)
         }
         // A local holding a spec value, a Rust enum, a `Vec` or a library
@@ -3345,7 +3338,9 @@ fn fresh_loop_local_value(
         })),
         // A slice local reassigned in the body is a fresh slice, its data
         // pointer and count named by the one variable.
-        ProgramType::SlicePointer(_) => crate::kernel::symbolic_call_result(program_type, variable),
+        ProgramType::Pointer(interned!(ProgramType::Slice(_) | ProgramType::Str)) => {
+            crate::kernel::symbolic_call_result(program_type, variable)
+        }
         // A pointer local reassigned in the body (`p = p + 1`) must not keep
         // its entry value across the abstract iteration, exactly as the join
         // abstraction treats it; an invariant must relate it.
@@ -8693,7 +8688,7 @@ pub(super) fn address_escaped_locals(
     // pointers holds a pointer to visit.
     for run in state.memory().cells.runs() {
         crate::instrumentation::record_deterministic_work(1);
-        if run.element_type().is_pointer() {
+        if run.element_type().is_thin_pointer() {
             for index in run.live_indexes() {
                 record_pointer(&run.value(index), &mut escaped);
             }
@@ -8730,12 +8725,13 @@ fn loop_written_automatic_objects(
                     constant: false,
                     ..
                 } => (slot, layout.size_bytes()),
+                // Use the actual allocation extent. A nominal element has
+                // no layout-independent byte width.
                 LocalBinding::ArrayObject {
-                    element_type,
-                    length,
                     slot,
                     constant: false,
-                } => (slot, length.saturating_mul(element_type.byte_width())),
+                    ..
+                } => (slot, state.memory().block_size(&slot.base)?.as_const()?),
                 _ => return None,
             };
             Some(MemoryRange::new_with_element_width(
@@ -9323,7 +9319,7 @@ mod pointer_domain_clause_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let base = Pointer::new(
             Address::symbolic(Variable(1013200)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let selected = base.clone().with_bounds(Some(SubobjectBounds::new(
             base.address().clone(),

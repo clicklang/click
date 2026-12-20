@@ -6,7 +6,7 @@
       "lock": {
         "envelope": 1,
         "frontend": {
-          "identity": "df7480f0d0ff533c4239edccb00ca77727d5743387aaa485ac5aff933eabca9c",
+          "identity": "f05741721185af4fd7c0a3de38c4d1c6c289652eff909c4b7a2d8a99d0e050a8",
           "name": "charon"
         },
         "rust": {
@@ -15,7 +15,7 @@
             "compiler_commit": "923c95cdf5ba65cea505aa2ea829f578e1506ed8",
             "extractor_revision": "5d6b812e5f77dbf3d7f66c21b9b57091f0e084cb",
             "extractor_version": "0.1.279",
-            "profile": "cd1ca7859f005e20d5211850322a37059b3c50e734584f64d53d513b0210fe76"
+            "profile": "cb500cb9b084542e0d034cde8112f921611fad8feaac4d84490631925567d737"
           },
           "schema": 9,
           "source": "1eeb86173e0eb14ef276fc210ba5340a89a749a77a2894fbb12851167856bc98"
@@ -27,7 +27,7 @@
               "path": ".click/captures/adler2/src/lib.rs.ullbc",
               "sha256": "ba226119c1aca0f07ee1c720f8b57d325a361854577c9f8fdc8ff9d9c232f23a"
             },
-            "identity": "4e62d74a138efe4454e869745d9f5f16003add1380ebb1c8cf9ba9fbac5b86bf",
+            "identity": "ba147063687b1fb1190ca8b253ff16ed20054ecf4e12873eae17191e457e1d98",
             "inputs": {
               "src/algo.rs": "932c2bc591d13fe4470185125617b5aaa660a3898f23b553acc85df0bf49dded",
               "src/lib.rs": "4acd41668fe30daffa37084e7e223f268957b816afc1864ffb3f5d6d7adf0890"
@@ -42,7 +42,7 @@
       "lock": {
         "envelope": 1,
         "frontend": {
-          "identity": "df7480f0d0ff533c4239edccb00ca77727d5743387aaa485ac5aff933eabca9c",
+          "identity": "f05741721185af4fd7c0a3de38c4d1c6c289652eff909c4b7a2d8a99d0e050a8",
           "name": "charon"
         },
         "rust": {
@@ -51,7 +51,7 @@
             "compiler_commit": "923c95cdf5ba65cea505aa2ea829f578e1506ed8",
             "extractor_revision": "5d6b812e5f77dbf3d7f66c21b9b57091f0e084cb",
             "extractor_version": "0.1.279",
-            "profile": "cd1ca7859f005e20d5211850322a37059b3c50e734584f64d53d513b0210fe76"
+            "profile": "cb500cb9b084542e0d034cde8112f921611fad8feaac4d84490631925567d737"
           },
           "schema": 9,
           "source": "ab006d7472d6a85bc6fb50763a8e6fbc1c8a83243c220012d39e1006623f2297"
@@ -63,7 +63,7 @@
               "path": ".click/captures/adler_incremental/project/adler2/incremental.rs.ullbc",
               "sha256": "f8cedbd3f3e174bf5fc4bacadd222e3d89ceb30cf110d6b257358a66f026a078"
             },
-            "identity": "1826c351b63bf32bb58c799739a5445d707c3863528cce37a667e5a750240672",
+            "identity": "92f1f74cced76f71ef642e80ff9f74c2dd819fc26bd05fb574f7b0751a76fda9",
             "inputs": {
               "project/adler2/incremental.rs": "a024a7a3063b1903bec0e77c0453f7cc31692cbf23b160f44c01ae19453b8650",
               "vendor/adler2-2.0.1/src/algo.rs": "932c2bc591d13fe4470185125617b5aaa660a3898f23b553acc85df0bf49dded",
@@ -79,7 +79,7 @@
       "lock": {
         "envelope": 1,
         "frontend": {
-          "identity": "df7480f0d0ff533c4239edccb00ca77727d5743387aaa485ac5aff933eabca9c",
+          "identity": "f05741721185af4fd7c0a3de38c4d1c6c289652eff909c4b7a2d8a99d0e050a8",
           "name": "charon"
         },
         "rust": {
@@ -88,7 +88,7 @@
             "compiler_commit": "923c95cdf5ba65cea505aa2ea829f578e1506ed8",
             "extractor_revision": "5d6b812e5f77dbf3d7f66c21b9b57091f0e084cb",
             "extractor_version": "0.1.279",
-            "profile": "cd1ca7859f005e20d5211850322a37059b3c50e734584f64d53d513b0210fe76"
+            "profile": "cb500cb9b084542e0d034cde8112f921611fad8feaac4d84490631925567d737"
           },
           "schema": 9,
           "source": "2dc86a278c75b122409b0690e7ef1a7a85b88c1596d1ee70acd2cb8ff7e8db12"
@@ -100,7 +100,7 @@
               "path": ".click/captures/adler_resumed/project/adler2/resumed.rs.ullbc",
               "sha256": "1856567f8363b942ed21f4ccf5bffae14cca998ba150b62b6031a1f3692fc810"
             },
-            "identity": "9bdb345ffec14a4ad6f77620a1583fc25e967b3fb251a87ee41697d2e49950c6",
+            "identity": "96635f0bfb5fdbdf08e5f688cc7b8a74c49370191dfa5d8a839064e4e33390f8",
             "inputs": {
               "project/adler2/resumed.rs": "7a6dc9715eb70d29a658d1b06b441a436e1c6a5a2ff00a2e718817d2c5583030",
               "vendor/adler2-2.0.1/src/algo.rs": "932c2bc591d13fe4470185125617b5aaa660a3898f23b553acc85df0bf49dded",

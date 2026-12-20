@@ -37,7 +37,7 @@ impl Adapter<'_> {
         let Some(result) = super::super::standard_library::str_method_result(method) else {
             return Ok(None);
         };
-        let shared = Type::ByteSlice { mutable: false };
+        let shared = Type::str_ref();
         if callee.signature.is_unsafe
             || callee.signature.is_variadic
             || callee.signature.abi != a::Abi::Rust
@@ -62,7 +62,7 @@ impl Adapter<'_> {
                 return_type: result,
                 parameters: vec![out::Place {
                     name: "s".into(),
-                    value_type: Type::StrSlice,
+                    value_type: shared,
                     span: span(callee.item_meta.span),
                 }],
                 body: vec![],

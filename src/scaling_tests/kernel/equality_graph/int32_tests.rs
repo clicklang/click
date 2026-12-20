@@ -657,7 +657,7 @@ fn complete_pointer_scalar_evidence_ignores_unrelated_inputs() {
                     AddressBase::ExternalArgument,
                     AddressOffset::scale_int32(var(id), 4),
                 ),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )
         };
         for (a, b) in [(941_010, 941_011), (941_011, 941_012)] {

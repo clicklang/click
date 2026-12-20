@@ -110,7 +110,7 @@ fn joining_one_of_many_shared_readers_touches_only_its_share_branch() {
     let function = program_function(
         ProgramType::Int32,
         "thread_reader",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         program_return(crate::kernel::program_expression::load(
             crate::kernel::program_expression::variable("p"),
         )),

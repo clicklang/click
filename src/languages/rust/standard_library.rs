@@ -124,14 +124,15 @@ fn integer_contract(name: &str) -> Option<&'static str> {
 const STR_LIBRARY: &str = include_str!("../../../library/rust/str.interface.click");
 
 /// The `str` core methods [`STR_LIBRARY`] states, with each one's result.
-const STR_METHODS: &[(&str, super::schema::Type)] = &[
-    ("len", super::schema::Type::Usize),
-    ("is_empty", super::schema::Type::Bool),
-    (
-        "as_bytes",
-        super::schema::Type::ByteSlice { mutable: false },
-    ),
-];
+static STR_METHODS: std::sync::LazyLock<[(&str, super::schema::Type); 3]> =
+    std::sync::LazyLock::new(|| {
+        use super::schema::Type;
+        [
+            ("len", Type::Usize),
+            ("is_empty", Type::Bool),
+            ("as_bytes", Type::slice_ref(Type::U8, false)),
+        ]
+    });
 
 /// The result type of the `str` core method `method`, when the library
 /// states it.

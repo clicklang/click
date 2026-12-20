@@ -104,8 +104,8 @@ mod tests {
         let first = SymbolicMemory::global_pointer("first");
         let second = SymbolicMemory::global_pointer("second");
         let first_value =
-            ProgramValue::Pointer(Pointer::new(first.clone(), ProgramType::UInt8Pointer));
-        let second_value = ProgramValue::typed_pointer(second.clone(), ProgramType::UInt8Pointer);
+            ProgramValue::Pointer(Pointer::new(first.clone(), ProgramType::UInt8.ptr()));
+        let second_value = ProgramValue::typed_pointer(second.clone(), ProgramType::UInt8.ptr());
         let memory = SymbolicMemory::new()
             .with_block(first.base.clone(), 24)
             .with_block(second.base.clone(), 24);
@@ -113,7 +113,7 @@ mod tests {
         old.locals.set_typed_with_all_qualifiers(
             "p",
             first_value.clone(),
-            ProgramType::UInt8Pointer,
+            ProgramType::UInt8.ptr(),
             false,
             true,
             false,

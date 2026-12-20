@@ -599,7 +599,7 @@ fn pointer_call_producers_retain_nested_arguments_and_native_metadata() {
             } else {
                 Address::symbolic(Variable(1025100))
             },
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         )
         .with_object_class(Some(class.clone()));
         let call = |argument| SpecExpression::PureFunctionApplication {
@@ -623,7 +623,7 @@ fn pointer_call_producers_retain_nested_arguments_and_native_metadata() {
                     argument
                 }
             }],
-            result_type: ProgramType::Int32Pointer,
+            result_type: ProgramType::Int32.ptr(),
             pointer_result: Some(std::sync::Arc::new(PurePointerResult {
                 classes: BTreeSet::new(),
                 arguments: BTreeSet::from([0]),
@@ -891,7 +891,7 @@ fn cold_native_array_argument_retains_the_entry_point_across_local_stores() {
         point: Some(SpecPoint::Current),
         pointer: SpecExpression::value(ProgramValue::typed_pointer(
             pointer,
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         )),
         element_type: ProgramType::Int32,
     };
@@ -953,7 +953,7 @@ fn external_array_entry_crosses_checked_local_calls_with_bounded_cold_work() {
         "local:other-callee-write".into(),
         AddressOffset::constant(0),
     );
-    let argument = ProgramValue::typed_pointer(array.clone(), ProgramType::Int32Pointer).into();
+    let argument = ProgramValue::typed_pointer(array.clone(), ProgramType::Int32.ptr()).into();
     let entry = ExecutionState::new().begin_function_entry_memory();
     let expected = array_ref_argument_point(&entry.program_point(), &argument);
     assert_eq!(expected.read_version_id(), entry.observation_point_id());
@@ -1047,7 +1047,7 @@ fn static_array_versions_select_their_own_write_across_disjoint_calls() {
     let _session = VerificationSession::enter();
     let g = SymbolicMemory::global_pointer("g");
     let h = SymbolicMemory::global_pointer("h");
-    let pointer = |address| ProgramValue::typed_pointer(address, ProgramType::Int32Pointer);
+    let pointer = |address| ProgramValue::typed_pointer(address, ProgramType::Int32.ptr());
     let g_argument = pointer(g.clone()).into();
     let h_argument = pointer(h.clone()).into();
     let entry = ExecutionState::new()
@@ -1131,7 +1131,7 @@ fn heap_array_versions_ignore_disjoint_local_stores() {
     let written = allocated
         .clone()
         .with_memory(allocated.memory().clone().store(array.clone(), int32(7)));
-    let argument = ProgramValue::typed_pointer(array.clone(), ProgramType::Int32Pointer).into();
+    let argument = ProgramValue::typed_pointer(array.clone(), ProgramType::Int32.ptr()).into();
     let expected = written.observation_point_id();
     let samples = [1, 8, 64, 256].map(|count| {
         let mut state = written.clone();
@@ -1180,7 +1180,7 @@ fn automatic_array_versions_select_writes_across_disjoint_local_effects() {
     let _session = VerificationSession::enter();
     let array = SymbolicMemory::local_pointer("array");
     let other = SymbolicMemory::local_pointer("other");
-    let argument = ProgramValue::typed_pointer(array.clone(), ProgramType::Int32Pointer).into();
+    let argument = ProgramValue::typed_pointer(array.clone(), ProgramType::Int32.ptr()).into();
     let entry = ExecutionState::new().begin_function_entry_memory();
     let declared = entry.clone().with_memory(
         entry
@@ -1254,7 +1254,7 @@ fn pure_function_array_keeps_its_selected_point_without_an_indexed_version() {
     let array = Address::symbolic(Variable(1013811));
     let pointer = SpecValue::retain_formed_pointer(ProgramValue::typed_pointer(
         array.clone(),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     ));
     let argument = SpecPureFunctionArgument::ArrayRef {
         point: Some(SpecPoint::Current),
@@ -1323,7 +1323,7 @@ fn declared_predicate_array_keeps_its_selected_point_without_an_indexed_version(
         point: SpecPoint::Current,
         pointer: SpecExpression::value(ProgramValue::typed_pointer(
             array.clone(),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         )),
     }];
     let first = ExecutionState::new().begin_function_entry_memory();
@@ -1370,7 +1370,7 @@ fn declared_predicate_array_names_its_entry_point_after_local_calls() {
         point: SpecPoint::Current,
         pointer: SpecExpression::value(ProgramValue::typed_pointer(
             array.clone(),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         )),
     }];
     let assumptions = PureFactContext::new();

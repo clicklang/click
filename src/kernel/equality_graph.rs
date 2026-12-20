@@ -4147,7 +4147,7 @@ mod tests {
         let cell = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
         let read = || {
             let point = crate::kernel::ProgramPoint::starting_at(&memory).for_exact_read();
-            Pointer::from_point_read(point, crate::kernel::ProgramType::Int32Pointer, &cell)
+            Pointer::from_point_read(point, crate::kernel::ProgramType::Int32.ptr(), &cell)
         };
         let left = read();
         let right = read();
@@ -4168,7 +4168,7 @@ mod tests {
     fn pointer_fact_search_uses_admission_order_across_allocations_and_rebuilds() {
         let domain = crate::kernel::Pointer::new(
             Address::symbolic(Variable(985_000)),
-            crate::kernel::ProgramType::Int32Pointer,
+            crate::kernel::ProgramType::Int32.ptr(),
         );
         let origin = domain
             .bounds_owner()
@@ -4724,8 +4724,8 @@ mod tests {
         );
         assert_eq!(definition.defining_address, p);
         assert_eq!(definition.point.seen_memory().arena_id(), memory.arena_id());
-        let byte_view = Pointer::new(from_p.clone(), ProgramType::Int32Pointer)
-            .with_type(ProgramType::UInt8Pointer);
+        let byte_view = Pointer::new(from_p.clone(), ProgramType::Int32.ptr())
+            .with_type(ProgramType::UInt8.ptr());
         assert_eq!(byte_view.address(), &from_p);
         let displaced = from_p.offset_by_bytes(8);
         assert_eq!(
@@ -4751,7 +4751,7 @@ mod tests {
         assert_ne!(scalar_indexed_address, from_p);
         let ProgramValue::Pointer(execution_value) = memory
             .memory()
-            .symbolic_pointer_load_here(&p, ProgramType::Int64Pointer)
+            .symbolic_pointer_load_here(&p, ProgramType::Int64.ptr())
         else {
             panic!("pointer-typed load must produce a pointer value");
         };
@@ -5136,7 +5136,7 @@ mod tests {
         let memory = crate::kernel::intern_memory(SymbolicMemory::new());
         let ProgramValue::Pointer(raw) = memory
             .memory()
-            .symbolic_pointer_load_here(&address, ProgramType::Int32Pointer)
+            .symbolic_pointer_load_here(&address, ProgramType::Int32.ptr())
         else {
             panic!("typed pointer read");
         };
@@ -5182,7 +5182,7 @@ mod tests {
         ));
         let ProgramValue::Pointer(changed) = later
             .memory()
-            .symbolic_pointer_load_here(&address, ProgramType::Int32Pointer)
+            .symbolic_pointer_load_here(&address, ProgramType::Int32.ptr())
         else {
             panic!("typed pointer read");
         };
@@ -5252,7 +5252,7 @@ mod tests {
         let memory = crate::kernel::intern_memory(SymbolicMemory::new());
         let ProgramValue::Pointer(raw) = memory
             .memory()
-            .symbolic_pointer_load_here(&address, ProgramType::Int32Pointer)
+            .symbolic_pointer_load_here(&address, ProgramType::Int32.ptr())
         else {
             panic!("typed pointer read");
         };

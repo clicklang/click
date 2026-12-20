@@ -187,8 +187,8 @@ change.
    `memory_history.rs:3055-3531`, the loaders in `memory_loads.rs`). A
    wide pointer is a 16-byte cell whose load rebuilds both words.
 7. Certification (`retained_syntax/pointers.rs`) and printing
-   (`rust_spelling.rs:65-119`, which today re-pairs two arguments into
-   `slice::from_raw_parts(p, n)`, and `surface_synthesis.rs`).
+   (`rust_spelling.rs` and `surface_synthesis.rs`) preserve a single
+   wide value. The data and length are explicit projections.
 
 **Sites that must refuse a wide pointer (R):** pointer arithmetic
 (`operators.rs` `pointer_offset_by_elements_paths`,
@@ -197,24 +197,24 @@ change.
 bitwise tag operations, pointer-to-integer and integer-to-pointer casts
 (`expression.rs:980-1129`), and the retyping builders `with_type`,
 `retag_pointer` and `with_binding_type` (thin to wide must carry a length).
-The type alone does not refuse them: `is_pointer` derives from
-`pointee_type()`, but the operators take their step width from the
-expression, not the value's type, and default to 4 without one, so a
-slice would be stepped as an `int *`. Step 2b-i therefore refuses a wide
-operand explicitly at each operator's entry (`RuntimeError::
-ThinPointerRequired`), and the ~100 `PointerInteger` sites are only
-reachable after a cast that refuses.
+`is_pointer()` includes both thin and wide pointers. Ordinary object
+access uses `pointee_type()`, which excludes unsized targets. Each
+thin-only operator rejects a wide operand explicitly with
+`RuntimeError::ThinPointerRequired`. Integer conversions therefore
+cannot discard a slice's element count. Indexing projects the thin
+data pointer explicitly and uses the element type for its stride.
 
 **Sites that take the thin part (T):** ranges, resources, aliases,
 mutexes and borrows match on `AddressBase` only; the range base at
 `contract_certification.rs:1624`; most of the ~70 construction callers,
 which build thin pointers.
 
-**`ProgramType`** is a `Copy` enum with 29 pointer variants.
-`PointerArray(PointerArrayElement, u32)` is the pattern for a
-`SlicePointer(element, kind)` variant that stays `Copy`. About 20 files
-match `Float64PointerPointer` by name; which of them are exhaustive is to
-be checked when the variant is added.
+**Declared types.** Both `ProgramType` and `InterfaceType` use interned
+children and remain `Copy`. `T.slice().ptr()` is a wide pointer to `[T]`.
+`Str.ptr()` is a wide pointer to UTF-8 text. A further pointer to either
+value is one word. The element can itself be a pointer, an array, a
+nominal type or a type parameter. The importer separately determines
+which operations and layouts it supports.
 
 **Today's pair.** Parameters: `rust/lowering.rs:975-1023` (pointer
 parameter with `slice_length_parameter`, plus a `UInt64`
@@ -358,7 +358,7 @@ unmerged slice-return prototype). The kernel inventory is
 [above](#inventory-of-pointer-consumers).
 
 - **Rust front end:** about 100 sites in 12 files, `src/languages/rust/`:
-  - parameter lowering (`lowering.rs`, `ByteSlice`/`ScalarSlice` arms);
+  - parameter lowering (`lowering.rs`, references to slices and strings);
   - slice locals (`declare_slice_length`, the `slices` and
     `shared_scalar_slices` maps, `moves.rs` declarations);
   - `slice_parts` and `indexed_parts` (about 20 callers);
@@ -465,9 +465,9 @@ construct.
      and today the Surface `Slice<T>` is the library's enum. Memory cells
      are their own subsystem, with their own scaling tests. So:
    - **2b-i. Slice pointer types and consumers.** Done.
-     `ProgramType::SlicePointer(SliceElement)` is the type of every wide
-     pointer and of no thin one: `with_element_count` widens `T *` to
-     `[T]` (or `str`, by retyping), `as_ptr` narrows it back, and
+     `Pointer(Slice(T))` and `Pointer(Str)` are the wide pointer types.
+     `with_element_count` widens `T *` to a pointer to `[T]` (or to
+     `str` by retyping), `as_ptr` narrows it back, and
      `Pointer::new` at a slice type, or a `with_type`/`with_binding_type`
      between a thin and a slice type, is an internal error. `&`/`&mut`,
      raw and `Box` slices are one kernel type, told apart by the
@@ -680,9 +680,8 @@ construct.
    - **2b-iii-c-ii. Surface slice type and raising.** Done. `spec enum
      Slice<T>`, `slice::subslice_len` and `Slice::Slice(p, n)` are removed
      in the same step as the built-in type arrives.
-     `InterfaceType::Slice(SliceElement)` is the Surface type of
-     `ProgramType::SlicePointer` (`interface_type_from_program_type` maps
-     it); `Slice<T>`, `Str`, and a Rust sidecar's `&[T]`, `&mut [T]` and
+     `InterfaceType` and `ProgramType` both represent a slice value as
+     `Pointer(Slice(T))` and a string value as `Pointer(Str)`. `Slice<T>`, `Str`, and a Rust sidecar's `&[T]`, `&mut [T]` and
      `&str` in a value position parse to it, and `Slice<T>` unifies and
      instantiates its element like `T*`. `library/rust/slice.click` declares
      `len`, `as_ptr`, `from_raw_parts` and `subslice` without bodies, for
@@ -810,7 +809,7 @@ construct.
      and `nested_program_slice_constructions_grow_linearly`.
    - **3b. Wide parameters and locals.** Done. A Rust `fn`'s `&[T]`,
      `&mut [T]` and `&str` parameter is one parameter of slice type
-     (`ProgramType::SlicePointer`, `InterfaceType::Slice`). At a proof's
+     (`Pointer(Slice(T))` or `Pointer(Str)`). At a proof's
      entry its argument's data pointer is the external argument a thin
      parameter of its element type receives, and its count is the counted
      variable of the same input variable, so one name gives both; the
@@ -825,7 +824,7 @@ construct.
      the callee's parameter is now one value, a call passes one wide
      argument built from the captured data pointer and count; this much of
      3c lands here, returns do not. Charon marks a `&str` parameter
-     `Type::StrSlice`, lowered at `SlicePointer(Str)` while its body reads
+     as a reference to `Type::Str`, lowered at `Pointer(Str)` while its body reads
      it as bytes, and a `&str` argument is cast to `str`, so a `fn`'s
      `&str` parameter passed to a pure function's `&str` parameter is a
      `Str`. In a sidecar, `s.len()` and `s.as_ptr()` of a slice parameter or
@@ -862,8 +861,8 @@ construct.
      (2b-iii-d-ii). In two parts:
    - **3c-i. Slice results.** Done, with one known limit. A Rust `fn`
      that returns `&[T]`, `&mut [T]` or `&str` returns one value of slice
-     type (`InterfaceType::Slice`, `ProgramType::SlicePointer`); Charon
-     marks a `&str` result `Type::StrSlice`, which the body, reading it as
+     type (`Pointer(Slice(T))` or `Pointer(Str)`). Charon
+     marks a `&str` result as a reference to `Type::Str`, which the body, reading it as
      bytes, returns cast to `str`. A return place, a `ReturnValue` and a
      call result are one wide value (`slice_operand` in
      `rust/lowering.rs`); a call's slice result is a call step

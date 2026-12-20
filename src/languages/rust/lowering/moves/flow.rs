@@ -83,11 +83,8 @@ fn header_condition(
             E::SliceLength { slice } => E::SliceLength {
                 slice: Box::new(substitute(slice, definitions, scalar, remaining)?),
             },
-            E::Borrow {
-                place,
-                value_type:
-                    Type::ByteSlice { mutable: false } | Type::ScalarSlice { mutable: false, .. },
-            } => substitute(place, definitions, scalar, remaining)?,
+        E::Borrow { place, value_type } if value_type.is_shared_slice() =>
+            substitute(place, definitions, scalar, remaining)?,
             E::ChunkHasNext { .. }
             | E::SharedArrayHasNext { .. }
             | E::RangeHasNext { .. }
@@ -192,12 +189,7 @@ impl Flow {
             .chain(&mir.locals)
             // A slice's length is fixed whatever its mutability, so a
             // guard may read it from either.
-            .filter(|p| {
-                matches!(
-                    p.value_type,
-                    Type::ByteSlice { .. } | Type::ScalarSlice { .. }
-                )
-            })
+            .filter(|p| p.value_type.as_slice_ref().is_some())
             .map(|p| p.name.clone())
             .collect();
         let mut latches: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
@@ -654,7 +646,7 @@ mod tests {
                             target: local("alias"),
                             value: E::Borrow {
                                 place: Box::new(local("bytes")),
-                                value_type: Type::ByteSlice { mutable: false },
+                                value_type: Type::slice_ref(Type::U8, false),
                             },
                         },
                         S::Assign {

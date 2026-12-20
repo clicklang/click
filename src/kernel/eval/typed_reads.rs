@@ -118,7 +118,7 @@ pub(in crate::kernel) fn record_execution_at(
 
 fn record_read(point: ReadKey, address: &Address, value: RetainedProgramValue) {
     let kind = match value.program_type() {
-        ty if ty.is_pointer() => ReadType::Pointer(ty),
+        ty if ty.is_thin_pointer() => ReadType::Pointer(ty),
         ProgramType::Parameter(_) => ReadType::Abstract,
         ProgramType::Bool => ReadType::Boolean,
         ty => match MachineIntegerType::from_program_type(ty) {

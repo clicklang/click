@@ -41,7 +41,7 @@ fn charon_split_at_preserves_both_shared_slices_and_original_proofs() {
     assert_eq!(
         split_at.return_type,
         Type::Tuple {
-            components: vec![Type::ByteSlice { mutable: false }; 2]
+            components: vec![Type::slice_ref(Type::U8, false); 2]
         }
     );
     for f in export.functions.iter().filter(|f| !f.external) {
@@ -54,8 +54,9 @@ fn charon_split_at_preserves_both_shared_slices_and_original_proofs() {
         );
         for name in ["left", "right"] {
             assert!(
-                mir.locals.iter().any(|p| p.name == name
-                    && p.value_type == (Type::ByteSlice { mutable: false })),
+                mir.locals
+                    .iter()
+                    .any(|p| p.name == name && p.value_type == (Type::slice_ref(Type::U8, false))),
                 "{}: {name}",
                 f.name
             );
@@ -189,7 +190,7 @@ fn charon_split_at_mut_calls_the_library_split() {
         .find(|f| f.core_method.as_deref() == Some("slice::split_at_mut"))
         .unwrap();
     assert!(split_at_mut.external);
-    let half = Type::ByteSlice { mutable: true };
+    let half = Type::slice_ref(Type::U8, true);
     assert_eq!(
         split_at_mut.return_type,
         Type::Tuple {
@@ -310,10 +311,7 @@ fn charon_split_at_splits_slices_of_other_widths() {
         ("slice::split_at", Type::U32, false),
         ("slice::split_at_mut", Type::I64, true),
     ] {
-        let half = Type::ScalarSlice {
-            element: Box::new(element),
-            mutable,
-        };
+        let half = Type::slice_ref(element, mutable);
         let split = export
             .functions
             .iter()

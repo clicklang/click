@@ -355,10 +355,11 @@ through two calls to a pointer-taking helper without resetting the state.
 - Pointer-to-pointer forms for all modeled scalar widths, such as `int32**`
   and `uint64**`, including `float**` and `double**`.
 - Pointer-to-pointer forms for named struct pointers, such as `struct node**`.
-  The Click's C front end retains the struct tag alongside the existing eight-byte
-  pointer-cell ABI, so assignments through the cell reject pointers to a
-  different struct type. File-scope struct pointers and pointer-valued
-  function returns retain the same tag metadata.
+  Reading the eight-byte cell through a `struct node **` produces a
+  `struct node *`. The pointee type includes the tag even if the definition
+  is still incomplete. Assigning a pointer to another struct through this
+  cell fails type checking. A global, a field or a function result preserves
+  the same type.
 - Function parameters written as a modeled scalar array, such as `int16 p[]`,
   `uint32 p[3]`, `uint64 p[]`, or `double p[]`, plus pointer arrays such as
   `int64* p[]`, lowered like C array parameters to pointers.
@@ -1043,8 +1044,14 @@ Supported C surface includes:
   row's own bounds. Row offsets use modeled integers up to 32 bits
 <!-- verified-example: mdtests/c_local_row_pointer.md -->
 <!-- verified-example: mdtests/c_local_row_pointer_offset.md -->
-- one-dimensional array parameters of supported structs, with `items[i].field`
-  accesses using the complete ABI struct stride
+- one-dimensional array parameters of supported structs. Both
+  `items[i].field` and `(items + i)->field` use the record's full ABI
+  stride, including padding. In a contract, select a field to read a
+  scalar. A bare `items[i]` denotes the record and cannot supply its first
+  field implicitly.
+<!-- verified-example: mdtests/struct_array_offset_pointee.md -->
+<!-- verified-example: mdtests/struct_subscript_value.md -->
+<!-- verified-example: mdtests/struct_subscript_first_word.md -->
 - heap arrays of supported structs, allocated with `malloc` or `calloc` using
   `count * sizeof(struct T)` and resized with bounded `realloc`; indexed
   `items[i].field` accesses use the complete ABI struct stride
@@ -1633,9 +1640,11 @@ scalar arrays use nested positional initializer groups, preserve their
 declared shape, and flatten indexes row-major into the same stable element
 block. Extern and tentative definitions must agree on every complete
 dimension; an omitted outer dimension must retain compatible inner bounds.
-All
-scalar arrays expose their array-to-pointer address for indexed expressions and
-contract footprints; contract ranges refer to the flattened storage block.
+For `int32 matrix[2][3]`, the array name decays to a pointer to the first
+three-element row. Moving by one row advances twelve bytes. A complete
+subscript `matrix[i][j]` selects the cell at offset `3*i + j` in units of
+four bytes. A contract range over the same array also counts cells, so
+`owns matrix[0..6]` covers both rows.
 Fixed-size one-dimensional arrays of supported scalar-field structs use the
 same stable linkage and ABI-sized element stride; incomplete, non-literal,
 or dynamically initialized arrays are not supported. An external
@@ -3070,7 +3079,7 @@ Direct whole-union values and union-member writes are not supported;
 union-containing struct copies preserve the overlapping member views. The [C ABI documentation](../../internals/kernel.md#c-abi-and-memory-layout)
 describes the layout assumptions. Fixed multidimensional arrays of embedded
 structs are supported through indexed leaf-field access and retain their
-row-major shape in Click's C metadata. Local arrays of those structs also accept
+bounds in the nested array type. Local arrays of those structs also accept
 `[literal] = {...}` element designators, including nested designators for
 multidimensional arrays; omitted elements remain zero-filled.
 

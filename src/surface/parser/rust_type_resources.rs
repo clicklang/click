@@ -303,11 +303,9 @@ impl Types<'_> {
                 // A struct holding a box, a list's node, owns what its box
                 // owns in turn, a recursive resource that is not derived
                 // yet: its sidecar states it.
-                if generic
-                    .fields()
-                    .values()
-                    .any(|field| field.boxed().is_some() || field.interface_type().is_pointer())
-                {
+                if generic.fields().values().any(|field| {
+                    field.boxed().is_some() || field.interface_type().is_thin_pointer()
+                }) {
                     return Some(Owned::Nothing);
                 }
                 let mut fields = Vec::new();

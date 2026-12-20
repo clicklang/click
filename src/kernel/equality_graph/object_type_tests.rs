@@ -9,7 +9,8 @@ fn pointer(id: u64) -> Address {
     Address::symbolic(Variable(870_000 + id))
 }
 fn value(pointer: &Address, checked: bool) -> ProgramValue {
-    let value = ProgramValue::typed_pointer(pointer.clone(), ProgramType::Int32Pointer);
+    let value =
+        ProgramValue::typed_pointer(pointer.clone(), ProgramType::struct_type("node").ptr());
     if checked {
         value.with_pointer_object_class(Some(class()))
     } else {
@@ -39,7 +40,7 @@ fn can_type(context: &PureFactContext, pointer: &Address) -> bool {
 fn model_source(pointer: &Address, condition: bool) -> Proposition {
     let ty = super::algebraic_tests::model_type(
         "Ref",
-        AlgebraicValueType::ObjectPointer(ProgramType::Int32Pointer, class()),
+        AlgebraicValueType::ObjectPointer(ProgramType::struct_type("node").ptr(), class()),
     );
     let variable = super::algebraic_tests::variable(&ty, 880_001);
     let constructor = AlgebraicTerm {
@@ -171,7 +172,7 @@ fn goals_alternatives_and_weak_cast_metadata_do_not_admit_type_evidence() {
         Box::new(source("other", &p)),
     ));
     assert!(!can_type(&alternatives, &p));
-    let weak = ProgramValue::typed_pointer(p.clone(), ProgramType::Int32Pointer)
+    let weak = ProgramValue::typed_pointer(p.clone(), ProgramType::struct_type("node").ptr())
         .with_contract_pointer_object_class(Some(class()), None, 0, 91);
     let weak = context.assume_proposition(Proposition::Predicate {
         name: "weak".into(),
@@ -217,7 +218,7 @@ fn opaque_call_interning_cannot_supply_another_scopes_type_annotations() {
     assert!(!can_type(&context, &p));
     let ty = super::algebraic_tests::model_type(
         "OpaqueRef",
-        AlgebraicValueType::ObjectPointer(ProgramType::Int32Pointer, class()),
+        AlgebraicValueType::ObjectPointer(ProgramType::struct_type("node").ptr(), class()),
     );
     let model = AlgebraicTerm {
         algebraic_type: ty,
@@ -243,8 +244,8 @@ fn proved(pointer: &Address, class: &CAccessClass) -> Proposition {
 fn same_pointer(a: &Address, b: &Address) -> Proposition {
     Proposition::condition_is(
         StoredConditionTerm::pointer_equal(
-            &crate::kernel::Pointer::new(a.clone(), ProgramType::Int32Pointer),
-            &crate::kernel::Pointer::new(b.clone(), ProgramType::Int32Pointer),
+            &crate::kernel::Pointer::new(a.clone(), ProgramType::struct_type("node").ptr()),
+            &crate::kernel::Pointer::new(b.clone(), ProgramType::struct_type("node").ptr()),
         ),
         true,
     )

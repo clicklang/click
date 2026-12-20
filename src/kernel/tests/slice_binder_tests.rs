@@ -7,7 +7,7 @@ use crate::kernel::VerificationSession;
 use crate::kernel::quantifiers::{close_forall, open_quantifier, rename_quantified_variable};
 
 fn bytes() -> ProgramType {
-    ProgramType::SlicePointer(SliceElement::UInt8)
+    ProgramType::UInt8.slice().ptr()
 }
 
 fn slice_sort() -> Sort {
@@ -96,7 +96,7 @@ fn renaming_a_slice_binder_renames_its_count() {
     let renamed = rename_quantified_variable(&body, from, to, &slice_sort()).expect("renames");
     assert_eq!(renamed, body_over(&named(to), other));
 
-    let thin = Sort::ProgramPointer(ProgramType::UInt8Pointer);
+    let thin = Sort::ProgramPointer(ProgramType::UInt8.ptr());
     let count_only = Proposition::condition_is(
         StoredConditionTerm::uint64_equal(count_of(from), OldMachineTerm::uint64_constant(7)),
         true,
@@ -118,7 +118,7 @@ fn instantiating_a_slice_binder_takes_the_value_count() {
     let (var, body) = quantifier_parts(&closed);
     let value = Pointer::new(
         Address::symbolic(Variable(966_022)),
-        ProgramType::UInt8Pointer,
+        ProgramType::UInt8.ptr(),
     )
     .with_element_count(OldMachineTerm::var(Variable(966_023)));
     let instantiated =

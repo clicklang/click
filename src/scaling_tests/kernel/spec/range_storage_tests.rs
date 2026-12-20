@@ -15,7 +15,7 @@ fn retained_range_and_allocation_handoffs_ignore_growing_operand_dags() {
             }
             let pointer = Pointer::new(
                 Address::symbolic(Variable(10993615)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             );
             let exports = KernelTermExport::machine_export_count();
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {

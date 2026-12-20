@@ -2,7 +2,7 @@ use super::*;
 
 fn subslice(length: u64) -> Pointer {
     let ProgramValue::Pointer(data) =
-        ProgramValue::typed_pointer(Address::null(), ProgramType::UInt8Pointer)
+        ProgramValue::typed_pointer(Address::null(), ProgramType::UInt8.ptr())
     else {
         unreachable!("a typed pointer is a pointer")
     };

@@ -758,7 +758,7 @@ mod tests {
         let point = ProgramPoint::starting_at(&SymbolicMemory::new());
         let pointer = ProgramValue::Pointer(Pointer::new(
             Address::symbolic(Variable(1_008_017)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         ));
         let make = |point| {
             let observation = SharedMachineIntegerTerm::intern(

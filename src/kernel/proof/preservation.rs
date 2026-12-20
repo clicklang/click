@@ -797,7 +797,7 @@ mod tests {
             ProgramType::UInt8,
             ProgramType::Int32,
             ProgramType::UInt64,
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         ] {
             let (mut preservation, separation, old, goal) = definedness_fixture(4, ty);
             let available = |p: &Proposition| p == &separation || p == &old;
@@ -1093,7 +1093,7 @@ mod tests {
                 address.clone(),
                 ProgramValue::typed_pointer(
                     Address::symbolic(Variable(8_310_002)),
-                    ProgramType::Int32Pointer,
+                    ProgramType::Int32.ptr(),
                 ),
             );
         }
@@ -1121,12 +1121,12 @@ mod tests {
             right: resource(address.clone(), C_POINTER_BYTE_WIDTH),
         };
         let ProgramValue::Pointer(before_value) =
-            observe_point(&entry.program_point(), &address, ProgramType::Int32Pointer)
+            observe_point(&entry.program_point(), &address, ProgramType::Int32.ptr())
         else {
             unreachable!()
         };
         let ProgramValue::Pointer(after_value) =
-            observe_point(&exit.program_point(), &address, ProgramType::Int32Pointer)
+            observe_point(&exit.program_point(), &address, ProgramType::Int32.ptr())
         else {
             unreachable!()
         };

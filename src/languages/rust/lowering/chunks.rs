@@ -77,7 +77,7 @@ impl Context<'_> {
         }
         if !option {
             let [remaining, remainder, size] =
-                LocalBindingId::chunk_iterator_fields(owner.clone(), ordinal, BYTE_SLICE)
+                LocalBindingId::chunk_iterator_fields(owner.clone(), ordinal, byte_slice())
                     .map(BindingName::from);
             let fields = ChunkIteratorFields {
                 remaining,
@@ -95,7 +95,7 @@ impl Context<'_> {
                         false,
                         false,
                         false,
-                        ty.is_pointer() || ty.is_slice_pointer(),
+                        ty.is_pointer(),
                     ),
                 );
             }
@@ -105,7 +105,9 @@ impl Context<'_> {
 
         let tag = BindingName::from(LocalBindingId::iterator_option_tag(owner, ordinal));
         let slice = BindingName::from(LocalBindingId::iterator_option_slice(
-            owner, ordinal, BYTE_SLICE,
+            owner,
+            ordinal,
+            byte_slice(),
         ));
         let mut result = program_skip();
         for binding in [&tag, &slice] {
@@ -118,7 +120,7 @@ impl Context<'_> {
                     false,
                     false,
                     false,
-                    ty.is_pointer() || ty.is_slice_pointer(),
+                    ty.is_pointer(),
                 ),
             );
         }
@@ -147,9 +149,11 @@ impl Context<'_> {
             return Err("chunks_exact requires a shared byte-slice local".into());
         }
         let fields = self.chunk_iterator(iterator)?.clone();
-        // The slice is a local, so its parts are its own locals, read
-        // before anything here writes.
-        let (pointer, length) = self.slice_parts(slice)?;
+        // Splitting the input range is where the two parts are needed.
+        let (pointer, length, element) = self.indexed_parts(slice)?;
+        if element != ProgramType::UInt8 {
+            return Err("chunks_exact requires a byte slice".into());
+        }
         let (size_prefix, size) = self.prepared_expr(size)?;
         use crate::kernel::program_expression::{
             add, not_equal, remainder, subtract, uint64_literal,
@@ -165,7 +169,7 @@ impl Context<'_> {
                 fields.remaining.clone(),
                 slice_value(
                     pointer.clone(),
-                    ProgramType::UInt8Pointer,
+                    ProgramType::UInt8.ptr(),
                     subtract(
                         length.clone(),
                         remainder(length.clone(), variable(&fields.size)),
@@ -177,7 +181,7 @@ impl Context<'_> {
                 fields.remainder.clone(),
                 slice_value(
                     add(pointer, count(&fields.remaining)),
-                    ProgramType::UInt8Pointer,
+                    ProgramType::UInt8.ptr(),
                     remainder(length, variable(&fields.size)),
                     true,
                 ),
@@ -236,14 +240,17 @@ impl Context<'_> {
             }
             let mut some = program_skip();
             if let Some(payload) = payload {
-                let Some(constant) = self.slices.get(payload).copied() else {
+                let Some((_, constant)) = self
+                    .slice_reference(payload)
+                    .filter(|(ty, _)| *ty == byte_slice())
+                else {
                     return Err("chunk payload requires a byte-slice local".into());
                 };
                 some = program_assign(
                     self.binding(payload)?,
                     slice_value(
                         data(&fields.remaining),
-                        ProgramType::UInt8Pointer,
+                        ProgramType::UInt8.ptr(),
                         variable(&fields.size),
                         constant,
                     ),

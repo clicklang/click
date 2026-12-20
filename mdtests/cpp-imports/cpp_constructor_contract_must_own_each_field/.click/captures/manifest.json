@@ -50,7 +50,7 @@
         },
         "envelope": 1,
         "frontend": {
-          "identity": "abcba821f53be0cf6eaca36f7cf965760fe3ab3912c356ee9682523fe41cb90d",
+          "identity": "669271dfe3fabc88891b619e53e1a04b5139d0e99ca9144bd06f085047055fec",
           "name": "clang"
         },
         "sources": {
@@ -58,9 +58,9 @@
             "artifact": {
               "bytes": 13221,
               "path": ".click/captures/fixture/ctor_unowned_field.cpp.click-cpp.json",
-              "sha256": "0b004ba56204f2b4b2417f0de864ae7816ed73c471a2ba5be95a347fcd8c35b0"
+              "sha256": "5b54a82b0832b49123d8c7b39042f9513b857364d99c113d6c0ba6c949475373"
             },
-            "identity": "591054d8cb538ac4a183d29f198f0b7c71bd844db0ed5eee5058b24c5700fe2a",
+            "identity": "934e1547702c9faf7c0629371724fd5a85fa8705d4dfd19ce6c41b6c1f635a6c",
             "inputs": {
               "$unit/ctor_unowned_field.cpp": "f1ce40a41e34ff285b932da3b2ab7915bb9459e4a140b6d37f70df55eeaca8a7"
             }

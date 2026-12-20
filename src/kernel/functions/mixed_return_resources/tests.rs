@@ -201,7 +201,7 @@ pub(super) fn scalar_transfer_contract(output: MemorySegment) -> ProgramFunction
     program_function(
         ProgramType::Void,
         "scalar_transfer",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         program_skip(),
     )
     .with_resource_summary(
@@ -229,7 +229,7 @@ pub(super) fn prepare_scalar_transfer(
 ) -> FunctionResourceTransfer {
     let state = ExecutionState::new()
         .with_memory(SymbolicMemory::new().with_block(pointer.base.clone(), 1024))
-        .with_local("p", ProgramValue::pointer(pointer))
+        .with_local("p", crate::kernel::test_terms::int32_pointer(pointer))
         .with_resource_context(caller);
     prepare_contract_resource_transfer(
         &state,
@@ -552,9 +552,9 @@ pub(super) fn mixed_scalar_contract(duplicate: bool, overlap: bool) -> ProgramFu
         ProgramType::Void,
         "mixed_scalar_transfers",
         vec![
-            program_parameter("p", ProgramType::Int32Pointer),
-            program_parameter("q", ProgramType::Int32Pointer),
-            program_parameter("r", ProgramType::Int32Pointer),
+            program_parameter("p", ProgramType::Int32.ptr()),
+            program_parameter("q", ProgramType::Int32.ptr()),
+            program_parameter("r", ProgramType::Int32.ptr()),
         ],
         program_skip(),
     )
@@ -575,7 +575,10 @@ pub(super) fn mixed_scalar_state() -> ExecutionState {
         let pointer = Address::symbolic(Variable(8_880_000 + index as u64));
         let memory = state.memory().clone().with_block(pointer.base.clone(), 8);
         state = state
-            .with_local(name, ProgramValue::pointer(pointer.clone()))
+            .with_local(
+                name,
+                crate::kernel::test_terms::int32_pointer(pointer.clone()),
+            )
             .with_memory(memory);
         resources = resources.unchecked_with_fact(owner(pointer, 0, 1));
     }
@@ -763,8 +766,8 @@ fn single_source_origin_stays_aligned_after_a_joined_borrow() {
         ProgramType::Void,
         "joined_borrow",
         vec![
-            program_parameter("p", ProgramType::Int32Pointer),
-            program_parameter("q", ProgramType::Int32Pointer),
+            program_parameter("p", ProgramType::Int32.ptr()),
+            program_parameter("q", ProgramType::Int32.ptr()),
         ],
         program_skip(),
     )
@@ -802,13 +805,13 @@ fn a_borrowed_composites_post_footprint_cannot_overlap_a_transferred_cell() {
     .consumed_cell_returns
     .get(0)
     .unwrap();
-    let field_value = ProgramValue::typed_pointer(field.clone(), ProgramType::Int32PointerPointer);
+    let field_value = ProgramValue::typed_pointer(field.clone(), ProgramType::Int32.ptr().ptr());
     let borrowed_spec = ResourceSpec::declared(
         ResourceFamily::Composite,
         ResourceAccessMode::Own,
         "moving_return".into(),
         vec![ProgramExpression::value(field_value.clone())],
-        vec![ProgramType::Int32PointerPointer],
+        vec![ProgramType::Int32.ptr().ptr()],
         ResourceTransferRole::Borrow,
         ResourceStateSource::Entry,
     )
@@ -835,7 +838,7 @@ fn a_borrowed_composites_post_footprint_cannot_overlap_a_transferred_cell() {
     checked.push(checked_borrow.clone());
     let child = ProgramExpression::TypedLoad {
         pointer: Box::new(variable("link")),
-        value_type: ProgramType::Int32Pointer,
+        value_type: ProgramType::Int32.ptr(),
         volatile: false,
         pointee_constant: false,
         access_class: None,
@@ -844,7 +847,7 @@ fn a_borrowed_composites_post_footprint_cannot_overlap_a_transferred_cell() {
     let function = program_function(
         ProgramType::Void,
         "moving_return",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         program_skip(),
     )
     .with_resource_summary(
@@ -859,7 +862,7 @@ fn a_borrowed_composites_post_footprint_cannot_overlap_a_transferred_cell() {
     )
     .with_composite_resource_definitions(vec![CompositeResourceDefinition::new(
         "moving_return",
-        vec![program_parameter("link", ProgramType::Int32PointerPointer)],
+        vec![program_parameter("link", ProgramType::Int32.ptr().ptr())],
         None,
         false,
         vec![
@@ -879,16 +882,19 @@ fn a_borrowed_composites_post_footprint_cannot_overlap_a_transferred_cell() {
         .with_block(field.base.clone(), C_POINTER_BYTE_WIDTH)
         .with_block(old_child.base.clone(), 4)
         .with_block(cell.base.clone(), 4)
-        .store(field.clone(), ProgramValue::pointer(old_child));
+        .store(
+            field.clone(),
+            crate::kernel::test_terms::int32_pointer(old_child),
+        );
     let entry = ExecutionState::new()
-        .with_local("p", ProgramValue::pointer(cell.clone()))
+        .with_local("p", crate::kernel::test_terms::int32_pointer(cell.clone()))
         .with_memory(memory.clone())
         .with_resource_context(
             ResourceContext::new_with_equalities(&facts).unchecked_with_facts([owner, borrowed]),
         );
     let post = entry
         .clone()
-        .with_memory(memory.store(field, ProgramValue::pointer(cell)))
+        .with_memory(memory.store(field, crate::kernel::test_terms::int32_pointer(cell)))
         .with_resource_context(ResourceContext::new_with_equalities(&facts));
     let transfers = ConsumedCellReturns {
         direct: BTreeMap::from([(1, selected)]),
@@ -944,10 +950,10 @@ pub(super) fn fixed_range_contract(
 fn fixed_range_transfers_preserve_typed_widths_and_partial_frames() {
     use crate::kernel::program_expression::{int32_literal, int64_literal, variable};
     for (pointer_type, width, start, end) in [
-        (ProgramType::UInt8Pointer, 1, 2, 7),
-        (ProgramType::Int16Pointer, 2, 1, 4),
-        (ProgramType::Int64Pointer, 8, 2, 5),
-        (ProgramType::Int32Pointer, 16, 1, 3),
+        (ProgramType::UInt8.ptr(), 1, 2, 7),
+        (ProgramType::Int16.ptr(), 2, 1, 4),
+        (ProgramType::Int64.ptr(), 8, 2, 5),
+        (ProgramType::Int32.ptr(), 16, 1, 3),
     ] {
         let _session = crate::kernel::VerificationSession::enter();
         let facts = PureFactContext::new();
@@ -1025,12 +1031,11 @@ fn fixed_range_matching_retains_bound_types_width_and_single_use() {
     let pointer = Address::symbolic(Variable(8_910_001));
     let segment =
         MemorySegment::new(variable("p"), int32_literal(2), int32_literal(5)).with_element_width(8);
-    let function =
-        fixed_range_contract(ProgramType::Int64Pointer, segment.clone(), segment.clone());
+    let function = fixed_range_contract(ProgramType::Int64.ptr(), segment.clone(), segment.clone());
     let state = ExecutionState::new()
         .with_local(
             "p",
-            ProgramValue::typed_pointer(pointer.clone(), ProgramType::Int64Pointer),
+            ProgramValue::typed_pointer(pointer.clone(), ProgramType::Int64.ptr()),
         )
         .with_memory(SymbolicMemory::new().with_block(pointer.base.clone(), 1024))
         .with_resource_context(
@@ -1130,7 +1135,7 @@ fn fixed_wide_range_returns_keep_their_original_index_kind() {
     let state = ExecutionState::new()
         .with_local(
             "p",
-            ProgramValue::typed_pointer(pointer.clone(), ProgramType::Int64Pointer),
+            ProgramValue::typed_pointer(pointer.clone(), ProgramType::Int64.ptr()),
         )
         .with_memory(SymbolicMemory::new().with_block(pointer.base.clone(), 1024))
         .with_resource_context(
@@ -1138,7 +1143,7 @@ fn fixed_wide_range_returns_keep_their_original_index_kind() {
         );
     let segment = MemorySegment::new(variable("p"), uint64_literal(2), uint64_literal(5))
         .with_element_width(8);
-    let function = fixed_range_contract(ProgramType::Int64Pointer, segment.clone(), segment);
+    let function = fixed_range_contract(ProgramType::Int64.ptr(), segment.clone(), segment);
     let transfer = prepare_mixed_scalar(&function, &state, &facts);
     assert!(transfer.consumed_cell_returns.get(0).is_some());
     let evaluated = evaluate_mixed_scalar(&function, &state, &transfer, &facts).unwrap();
@@ -1169,7 +1174,7 @@ pub(super) fn flat_body_definition(
     count: u32,
 ) -> CompositeResourceDefinition {
     use crate::kernel::program_expression::int32_literal;
-    let base = ProgramExpression::value(ProgramValue::pointer(pointer.clone()));
+    let base = ProgramExpression::value(crate::kernel::test_terms::int32_pointer(pointer.clone()));
     let mut children = (0..count)
         .map(|index| {
             ResourceSpec::owned_memory(MemorySegment::new(
@@ -1469,7 +1474,7 @@ fn opaque_instances_keep_the_actual_fields_without_opening_unhandled_children() 
     let (head, mut definition) = super::specialized_return_tests::named(p.clone(), 8_819_006);
     definition.contains.push(composite_spec(
         "unopened_child",
-        ProgramExpression::value(ProgramValue::pointer(p)),
+        ProgramExpression::value(crate::kernel::test_terms::int32_pointer(p)),
         ResourceTransferRole::Borrow,
     ));
     let evaluated = EvaluatedReturnResources::new(&facts)
@@ -1640,7 +1645,7 @@ pub(super) fn composite_spec(
         ResourceAccessMode::Own,
         name.into(),
         vec![base],
-        vec![ProgramType::Int32Pointer],
+        vec![ProgramType::Int32.ptr()],
         role,
         ResourceStateSource::Post,
     )
@@ -1651,7 +1656,7 @@ pub(super) fn nested_transfer_function(depth: usize) -> ProgramFunction {
     use crate::kernel::program_expression::{int32_literal, variable};
     let mut definitions = vec![CompositeResourceDefinition::new(
         "layer_0000",
-        vec![program_parameter("cell", ProgramType::Int32Pointer)],
+        vec![program_parameter("cell", ProgramType::Int32.ptr())],
         None,
         false,
         vec![ResourceSpec::owned_memory(MemorySegment::new(
@@ -1664,7 +1669,7 @@ pub(super) fn nested_transfer_function(depth: usize) -> ProgramFunction {
     for index in 1..depth {
         definitions.push(CompositeResourceDefinition::new(
             format!("layer_{index:04}"),
-            vec![program_parameter("cell", ProgramType::Int32Pointer)],
+            vec![program_parameter("cell", ProgramType::Int32.ptr())],
             None,
             false,
             vec![composite_spec(
@@ -1684,7 +1689,7 @@ pub(super) fn nested_transfer_function(depth: usize) -> ProgramFunction {
     program_function(
         ProgramType::Void,
         "nested_transfer",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         program_skip(),
     )
     .with_resource_summary(
@@ -1713,7 +1718,8 @@ fn composite_children_carry_consumed_sources_selected_before_return_lowering() {
         let path = std::iter::repeat_n(0, depth + 1).collect::<Vec<_>>();
         assert_eq!(transfer.consumed_cell_returns.children.len(), 1);
         let selected = transfer.consumed_cell_returns.children[&path];
-        let state = ExecutionState::new().with_local("p", ProgramValue::pointer(pointer));
+        let state = ExecutionState::new()
+            .with_local("p", crate::kernel::test_terms::int32_pointer(pointer));
         let evaluated = evaluate_mixed_scalar(&function, &state, &transfer, &facts).unwrap();
         let bodies = ConstructedReturnBodies::try_construct(
             &evaluated,
@@ -1764,8 +1770,10 @@ fn invariant_borrowed_children_retain_origin_without_granting_it_to_descriptions
     let facts = PureFactContext::new();
     let pointer = Address::symbolic(Variable(8_819_201));
     let function = nested_transfer_function(3);
-    let head =
-        ResourceFact::own_composite("layer_0002".into(), vec![ProgramValue::pointer(pointer)]);
+    let head = ResourceFact::own_composite(
+        "layer_0002".into(),
+        vec![crate::kernel::test_terms::int32_pointer(pointer)],
+    );
     let evaluated = EvaluatedReturnResources::new(&facts)
         .admit(head, ReturnOwnershipOrigin::EntryBorrow, &facts)
         .unwrap();
@@ -1849,7 +1857,7 @@ fn nested_body_normalization_keeps_distinct_child_identities_and_checks_internal
         .admit(
             ResourceFact::own_composite(
                 "layer_0002".into(),
-                vec![ProgramValue::pointer(pointer.clone())],
+                vec![crate::kernel::test_terms::int32_pointer(pointer.clone())],
             ),
             ReturnOwnershipOrigin::Description,
             &facts,
@@ -1916,7 +1924,7 @@ pub(super) fn viewed_child_definitions(
     use crate::kernel::program_expression::{int32_literal, variable};
     let mut definitions = vec![CompositeResourceDefinition::new(
         "view_level_0000",
-        vec![program_parameter("v", ProgramType::Int32Pointer)],
+        vec![program_parameter("v", ProgramType::Int32.ptr())],
         None,
         false,
         vec![ResourceSpec::owned_memory(MemorySegment::new(
@@ -1929,7 +1937,7 @@ pub(super) fn viewed_child_definitions(
     for index in 1..depth {
         definitions.push(CompositeResourceDefinition::new(
             format!("view_level_{index:04}"),
-            vec![program_parameter("v", ProgramType::Int32Pointer)],
+            vec![program_parameter("v", ProgramType::Int32.ptr())],
             None,
             false,
             vec![composite_spec(
@@ -1944,15 +1952,17 @@ pub(super) fn viewed_child_definitions(
         ResourceFamily::Composite,
         ResourceAccessMode::View,
         format!("view_level_{:04}", depth - 1),
-        vec![ProgramExpression::value(ProgramValue::pointer(data))],
-        vec![ProgramType::Int32Pointer],
+        vec![ProgramExpression::value(
+            crate::kernel::test_terms::int32_pointer(data),
+        )],
+        vec![ProgramType::Int32.ptr()],
         ResourceTransferRole::Borrow,
         ResourceStateSource::Current,
     )
     .unwrap();
     definitions.push(CompositeResourceDefinition::new(
         "viewed_return",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         None,
         false,
         vec![
@@ -1978,7 +1988,7 @@ fn viewed_children_keep_ownership_incremental_without_acquiring_ownership_origin
         let definitions = viewed_child_definitions(data.clone(), depth);
         let head = ResourceFact::own_composite(
             "viewed_return".into(),
-            vec![ProgramValue::pointer(own.clone())],
+            vec![crate::kernel::test_terms::int32_pointer(own.clone())],
         );
         let evaluated = EvaluatedReturnResources::new(&facts)
             .admit(head, ReturnOwnershipOrigin::EntryBorrow, &facts)
@@ -2083,11 +2093,11 @@ fn selected_view_expansion_fixture_with_cells(
     let pointer = Address::symbolic(Variable(8_819_401));
     let head = ResourceFact::view_composite(
         "selected_view".into(),
-        vec![ProgramValue::pointer(pointer.clone())],
+        vec![crate::kernel::test_terms::int32_pointer(pointer.clone())],
     );
     let owner = ResourceFact::own_composite(
         "selected_view".into(),
-        vec![ProgramValue::pointer(pointer.clone())],
+        vec![crate::kernel::test_terms::int32_pointer(pointer.clone())],
     );
     let ledger = BorrowLedger::new();
     let caller = ledger.fresh_participant().unwrap();
@@ -2140,7 +2150,7 @@ fn selected_view_expansion_fixture_with_cells(
         .with_borrow_dependency(source, binding.clone());
     let definitions = vec![CompositeResourceDefinition::new(
         "selected_view",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         None,
         false,
         (0..cells)
@@ -2293,7 +2303,7 @@ fn packaged_views_keep_normalized_descriptions_and_the_raw_source_group() {
     let pointer = Address::symbolic(Variable(8_819_403));
     let definition = CompositeResourceDefinition::new(
         "adjacent_views",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         None,
         false,
         vec![
@@ -2312,7 +2322,7 @@ fn packaged_views_keep_normalized_descriptions_and_the_raw_source_group() {
     );
     let head = ResourceFact::own_composite(
         "adjacent_views".into(),
-        vec![ProgramValue::pointer(pointer.clone())],
+        vec![crate::kernel::test_terms::int32_pointer(pointer.clone())],
     );
     let evaluated = EvaluatedReturnResources::new(&facts)
         .admit(head, ReturnOwnershipOrigin::Description, &facts)

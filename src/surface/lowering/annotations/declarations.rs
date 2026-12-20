@@ -21,19 +21,10 @@ pub(super) struct Declarations<'a> {
     #[cfg_attr(not(debug_assertions), allow(dead_code))]
     pub(super) global_declarations: Option<crate::languages::interface::GlobalDeclarations>,
     pub(super) program_parameter_types: Arc<BTreeMap<String, ProgramType>>,
-    /// The struct each struct-pointer parameter points to, by name.
-    pub(super) parameter_pointer_structs: Arc<BTreeMap<String, String>>,
-    /// The struct the result points to, for a struct-pointer result.
-    pub(super) result_pointer_struct: Option<String>,
     /// The declared types of a theorem's native parameters, by name.
     pub(super) click_parameter_types: Arc<BTreeMap<String, ClickType>>,
-    pub(super) pointer_element_types: Arc<BTreeMap<String, ProgramType>>,
-    /// The width each pointer parameter's element has, struct layouts
-    /// included, as the function declares it.
-    pub(super) parameter_pointer_element_widths: Arc<BTreeMap<String, u32>>,
-    /// The declared type of each local the front end binds by its spelling
-    /// alone (`ImportedFunction::spelled_local_types`).
-    pub(super) spelled_local_types: Arc<BTreeMap<String, ProgramType>>,
+    /// Typed local declarations, shared with the importing frontend.
+    pub(super) local_types: Arc<BTreeMap<crate::kernel::BindingName, InterfaceType>>,
     /// The parameters the function takes by value as aggregates: an access
     /// through one projects its entry value rather than reading memory.
     pub(super) aggregate_parameters: Arc<BTreeSet<String>>,
@@ -96,12 +87,8 @@ impl<'a> AnnotationLowerer<'a> {
             local_type_state: self.local_type_state,
             global_declarations: self.global_declarations.clone(),
             program_parameter_types: self.program_parameter_types.clone(),
-            parameter_pointer_structs: self.parameter_pointer_structs.clone(),
-            result_pointer_struct: self.result_pointer_struct.clone(),
             click_parameter_types: self.click_parameter_types.clone(),
-            pointer_element_types: self.pointer_element_types.clone(),
-            parameter_pointer_element_widths: self.parameter_pointer_element_widths.clone(),
-            spelled_local_types: self.spelled_local_types.clone(),
+            local_types: self.local_types.clone(),
             aggregate_parameters: self.aggregate_parameters.clone(),
             statement_declarations: None,
         }
@@ -126,11 +113,7 @@ impl<'a> Declarations<'a> {
             entry_state: None,
             // A struct result is the pointer to its storage, as the
             // function's contract lowering types it.
-            result_type: if function.return_struct_name().is_some() {
-                ProgramType::UInt8Pointer
-            } else {
-                function.return_type().to_kernel_type()
-            },
+            result_type: function.return_type().kernel_result_type(),
             entry_values: Default::default(),
             local_type_state: None,
             program_parameter_types: function
@@ -144,31 +127,9 @@ impl<'a> Declarations<'a> {
                 })
                 .collect::<BTreeMap<_, _>>()
                 .into(),
-            parameter_pointer_structs: super::parameter_pointer_structs(function.parameters())
-                .into(),
-            result_pointer_struct: function.return_pointer_struct_name().map(str::to_owned),
             click_parameter_types: Default::default(),
-            pointer_element_types: function
-                .parameters()
-                .iter()
-                .filter_map(|parameter| {
-                    Some((
-                        parameter.name().to_string(),
-                        click_array_element_type(parameter.interface_type())?,
-                    ))
-                })
-                .collect::<BTreeMap<_, _>>()
-                .into(),
-            parameter_pointer_element_widths: parameter_pointer_element_widths(
-                function.parameters(),
-            )
-            .into(),
             global_declarations: Some(function.global_declarations()),
-            spelled_local_types: function
-                .spelled_local_types()
-                .cloned()
-                .unwrap_or_default()
-                .into(),
+            local_types: function.shared_local_types(),
             aggregate_parameters: function
                 .parameters()
                 .iter()
@@ -185,22 +146,6 @@ impl<'a> Declarations<'a> {
 }
 
 impl Declarations<'_> {
-    /// The struct the parameter, or the result where it is in scope, spelled
-    /// `spelling` points to, as the function declares it: what no source
-    /// binding carries.
-    pub(super) fn declared_pointer_struct(
-        &self,
-        spelling: &str,
-        result_in_scope: bool,
-    ) -> Option<&str> {
-        if spelling == "result" && result_in_scope {
-            return self.result_pointer_struct.as_deref();
-        }
-        self.parameter_pointer_structs
-            .get(spelling)
-            .map(String::as_str)
-    }
-
     pub(super) fn source_binding(
         &self,
         name: crate::kernel::BindingName,
@@ -217,18 +162,13 @@ impl Declarations<'_> {
     ) -> Option<ProgramType> {
         let name = self.source_binding(name.into());
         if name == crate::kernel::CONTRACT_RESULT {
-            return self
-                .result_type
-                .pointee_type()
-                .or_else(|| self.result_type.array_element_type());
+            return self.result_type.subscript_type();
         }
         // A resolved local carries its declared type when lowering recorded
         // one; a local named by selector (`f.statement(3).local(word)`) may
         // not, and then reads its type from the state that declares it.
         if name.unresolved_name().is_none()
-            && let Some(element) = name
-                .program_type()
-                .and_then(|ty| ty.pointee_type().or_else(|| ty.array_element_type()))
+            && let Some(element) = name.program_type().and_then(ProgramType::subscript_type)
         {
             return Some(element);
         }
@@ -242,11 +182,11 @@ impl Declarations<'_> {
                     .or_else(|| state.locals().array_object_element_type(&name))
             })
             .or_else(|| {
-                name.metadata_in(self.pointer_element_types.as_ref())
+                name.metadata_in(self.program_parameter_types.as_ref())
                     .copied()
+                    .and_then(ProgramType::subscript_type)
             })
-            // A theorem's native pointer parameter reads at its declared
-            // type's pointee; a struct pointer's carrier is its element.
+            // Theorem parameters retain the complete pointer type too.
             .or_else(|| {
                 name.metadata_in(self.click_parameter_types.as_ref())
                     .and_then(ClickType::interface_type)
@@ -256,8 +196,10 @@ impl Declarations<'_> {
             // such as a Rust reference `byte: &u8` or fixed array `a: [u32; 4]`,
             // steps by its element type where no state at hand holds it.
             .or_else(|| {
-                name.metadata_in(self.spelled_local_types.as_ref())
-                    .and_then(|ty| ty.pointee_type().or_else(|| ty.array_element_type()))
+                self.local_types
+                    .get(&name)
+                    .map(|ty| ty.to_kernel_type())
+                    .and_then(ProgramType::subscript_type)
             })
     }
 
@@ -276,7 +218,7 @@ impl Declarations<'_> {
         }
         name.metadata_in(self.program_parameter_types.as_ref())
             .copied()
-            .or_else(|| name.metadata_in(self.spelled_local_types.as_ref()).copied())
+            .or_else(|| self.local_types.get(&name).map(|ty| ty.to_kernel_type()))
             .or_else(|| {
                 name.metadata_name()
                     .and_then(|name| self.entry_values.get_retained(name))
@@ -375,7 +317,7 @@ impl Declarations<'_> {
         } else {
             name.metadata_in(self.program_parameter_types.as_ref())
                 .copied()
-                .or_else(|| name.metadata_in(self.spelled_local_types.as_ref()).copied())
+                .or_else(|| self.local_types.get(&name).map(|ty| ty.to_kernel_type()))
                 .or_else(|| {
                     name.metadata_name()
                         .and_then(|name| self.entry_values.get_retained(name))
@@ -397,8 +339,8 @@ impl Declarations<'_> {
                         .or_else(|| {
                             self.global_declarations
                                 .as_ref()?
-                                .array_element_type(&name)?
-                                .pointer_to()
+                                .array_element_type(&name)
+                                .map(ProgramType::ptr)
                         })
                 })
         }
@@ -489,11 +431,8 @@ impl Declarations<'_> {
             ProgramExpression::AddressOf(target)
             | ProgramExpression::CheckedObjectAddress(target) => match target.as_ref() {
                 ProgramExpression::TypedLoad { value_type, .. } => Some(*value_type),
-                // A struct object's address is its pointer carrier, whose
-                // element its fields are read through.
                 ProgramExpression::Variable(name) => self
                     .c_variable_type(name)
-                    .or_else(|| self.is_struct_object(name).then(struct_carrier_element))
                     // A local the scope's state declares, such as one in
                     // scope in its own initializer.
                     .or_else(|| typing.point_local_type(name.named()?)),
@@ -507,12 +446,14 @@ impl Declarations<'_> {
             ProgramExpression::Cast { target_type, .. } => target_type.pointee_type(),
             // A slice's data pointer, `s.as_ptr()`, points at its element
             // (`design/rust-slice-values.md`, step 3b).
-            ProgramExpression::SliceData(slice) => match self
-                .slice_expression_type(slice, typing)?
-            {
-                ProgramType::SlicePointer(element) => element.thin_pointer_type().pointee_type(),
-                _ => None,
-            },
+            ProgramExpression::SliceData(slice) => {
+                match self.slice_expression_type(slice, typing)? {
+                    element @ ProgramType::Pointer(
+                        interned!(ProgramType::Slice(_) | ProgramType::Str),
+                    ) => element.slice_element(),
+                    _ => None,
+                }
+            }
             ProgramExpression::Variable(name) => typing
                 .bound_array_element_type(name)
                 .or_else(|| self.declared_pointer_element_type(name))
@@ -564,9 +505,7 @@ impl Declarations<'_> {
                     from_state.and_then(ProgramType::pointee_type)
                 })
                 .or_else(|| typing.bound_pointer_pointee_type(name)),
-            ProgramExpression::TypedLoad { value_type, .. } => {
-                typed_load_array_element_type(*value_type)
-            }
+            ProgramExpression::TypedLoad { value_type, .. } => value_type.subscript_type(),
             ProgramExpression::PointerOffsetBytes { pointer, .. }
             | ProgramExpression::Subobject { pointer, .. } => {
                 self.program_expression_array_element_type(pointer, typing)
@@ -637,7 +576,7 @@ impl Declarations<'_> {
                 .is_some_and(|spelling| map.contains_key(spelling))
         };
         spelled(&self.program_parameter_types)
-            || spelled(&self.spelled_local_types)
+            || self.local_types.contains_key(&name)
             || [self.entry_state, self.local_type_state]
                 .into_iter()
                 .flatten()
@@ -651,10 +590,8 @@ impl Declarations<'_> {
     /// Whether `name` is a global or static aggregate, which a C name reads
     /// as a `uint8` pointer to its storage, as evaluation reads any
     /// aggregate object.
-    pub(super) fn is_global_aggregate(&self, name: &str) -> bool {
-        self.global_declarations
-            .as_ref()
-            .is_some_and(|globals| globals.is_aggregate(&name.into()))
+    pub(super) fn global_record_type(&self, name: &str) -> Option<ProgramType> {
+        self.global_declarations.as_ref()?.record_type(&name.into())
     }
 
     pub(super) fn global_object_type(
@@ -720,18 +657,8 @@ impl Declarations<'_> {
         };
         self.program_parameter_types
             .get(referent)
-            .is_some_and(|ty| ty.pointee_type().is_some())
-            && !self.parameter_pointer_structs.contains_key(referent)
-    }
-
-    /// Whether the resolved C declaration `name` is a struct object, local
-    /// or static.
-    fn is_struct_object(&self, name: &crate::kernel::BindingName) -> bool {
-        let name = self.source_binding(name.clone());
-        name.local_id()
-            .and_then(|id| id.struct_name())
-            .or_else(|| name.static_id().and_then(|id| id.struct_name()))
-            .is_some()
+            .and_then(|ty| ty.pointee_type())
+            .is_some_and(|ty| ty.struct_name().is_none())
     }
 
     /// The element type of the global or static array `name`: the entry
@@ -756,47 +683,17 @@ impl Declarations<'_> {
 /// struct-valued local has no scalar value.
 fn declared_value_type(name: &crate::kernel::BindingName) -> Option<ProgramType> {
     if let Some(referent) = name.reference_referent() {
-        return referent.program_type().filter(|ty| ty.is_pointer());
+        return referent.program_type().filter(|ty| ty.is_thin_pointer());
     }
     let ty = name.program_type()?;
-    if ty.is_pointer() {
+    if ty.is_thin_pointer() {
         return Some(ty);
     }
-    let struct_local = match name.local_id() {
-        Some(id) => id.struct_name().is_some() && !id.is_parameter(),
-        None => name.static_id().and_then(|id| id.struct_name()).is_some(),
-    };
-    if struct_local {
-        return None;
+    if let ProgramType::Struct(_) = ty {
+        return name.local_id()?.is_parameter().then(|| ty.ptr());
     }
     match ty.array_element_type() {
-        Some(element) => element.pointer_to(),
+        Some(element) => Some(element.ptr()),
         None => Some(ty),
-    }
-}
-
-/// The element of a struct's pointer carrier: a struct type is carried as an
-/// `int32 *`, whose fields come from the struct's declared layout.
-fn struct_carrier_element() -> ProgramType {
-    ProgramType::Int32
-}
-
-/// The element a typed load of a `value_type` cell is indexed by: an
-/// array's element, or a pointer's pointee.
-pub(in crate::surface) fn typed_load_array_element_type(
-    value_type: ProgramType,
-) -> Option<ProgramType> {
-    match value_type {
-        ProgramType::Int32Array(_) => Some(ProgramType::Int32),
-        ProgramType::UInt32Array(_) => Some(ProgramType::UInt32),
-        ProgramType::Int64Array(_) => Some(ProgramType::Int64),
-        ProgramType::Int128Array(_) => Some(ProgramType::Int128),
-        ProgramType::UInt64Array(_) => Some(ProgramType::UInt64),
-        ProgramType::UInt128Array(_) => Some(ProgramType::UInt128),
-        ProgramType::Int8Array(_) => Some(ProgramType::Int8),
-        ProgramType::UInt8Array(_) => Some(ProgramType::UInt8),
-        ProgramType::Float32Array(_) => Some(ProgramType::Float32),
-        ProgramType::Float64Array(_) => Some(ProgramType::Float64),
-        value_type => value_type.pointee_type(),
     }
 }

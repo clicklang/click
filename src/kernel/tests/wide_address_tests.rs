@@ -53,14 +53,14 @@ fn wide_address_scalar_address_and_pointer_slot_preserve_type_and_payload() {
     for (ty, pointer_ty, slot_ty, literal) in [
         (
             ProgramType::Int128,
-            ProgramType::Int128Pointer,
-            ProgramType::Int128PointerPointer,
+            ProgramType::Int128.ptr(),
+            ProgramType::Int128.ptr().ptr(),
             crate::kernel::program_expression::int128_literal(i128::MIN),
         ),
         (
             ProgramType::UInt128,
-            ProgramType::UInt128Pointer,
-            ProgramType::UInt128PointerPointer,
+            ProgramType::UInt128.ptr(),
+            ProgramType::UInt128.ptr().ptr(),
             crate::kernel::program_expression::uint128_literal(u128::MAX),
         ),
     ] {
@@ -102,19 +102,19 @@ fn wide_address_scalar_address_and_pointer_slot_preserve_type_and_payload() {
             ),
             pointer
         );
-        assert_eq!(pointer_ty.pointer_to(), Some(slot_ty));
-        assert_eq!(slot_ty.pointer_to(), None);
-        assert_eq!(ty.pointer_to(), Some(pointer_ty));
+        assert_eq!(pointer_ty.ptr(), slot_ty);
+        assert_eq!(slot_ty.ptr().pointee(), Some(slot_ty));
+        assert_eq!(ty.ptr(), pointer_ty);
         assert_eq!(ty.abi_alignment(), 16);
         assert_eq!(pointer_ty.abi_alignment(), 8);
         assert_eq!(slot_ty.abi_alignment(), 8);
         let other = if ty == ProgramType::Int128 {
-            ProgramType::UInt128Pointer
+            ProgramType::UInt128.ptr()
         } else {
-            ProgramType::Int128Pointer
+            ProgramType::Int128.ptr()
         };
         assert!(!other.accepts(&pointer));
-        assert!(ProgramType::VoidPointer.accepts(&pointer));
+        assert!(ProgramType::Void.ptr().accepts(&pointer));
         assert_eq!(
             ProgramType::function_pointer_signature(ty, &[pointer_ty]),
             CallbackSignature::UNSPECIFIED
@@ -126,12 +126,12 @@ fn wide_address_scalar_address_and_pointer_slot_preserve_type_and_payload() {
 fn wide_address_arrays_use_sixteen_byte_stride_and_preserve_endpoint_values() {
     for (array_ty, ty, literal) in [
         (
-            ProgramType::Int128Array(3),
+            ProgramType::Int128.array(3),
             ProgramType::Int128,
             crate::kernel::program_expression::int128_literal(i128::MIN),
         ),
         (
-            ProgramType::UInt128Array(3),
+            ProgramType::UInt128.array(3),
             ProgramType::UInt128,
             crate::kernel::program_expression::uint128_literal(u128::MAX),
         ),
@@ -139,7 +139,7 @@ fn wide_address_arrays_use_sixteen_byte_stride_and_preserve_endpoint_values() {
         let state = normal(ExecutionState::new(), program_declare("items", array_ty));
         let expected = value(&ExecutionState::new(), literal.clone());
         let base = value(&state, crate::kernel::program_expression::variable("items"));
-        assert_eq!(base.program_type(), ty.pointer_to().unwrap());
+        assert_eq!(base.program_type(), ty.ptr());
         let ProgramValue::Pointer(base) = base else {
             unreachable!()
         };
@@ -206,16 +206,14 @@ fn wide_address_arrays_use_sixteen_byte_stride_and_preserve_endpoint_values() {
 
 #[test]
 fn wide_address_pointer_arrays_scale_slots_by_eight_and_pointees_by_sixteen() {
-    for (element, pointer_ty, ty, literal) in [
+    for (pointer_ty, ty, literal) in [
         (
-            PointerArrayElement::Int128,
-            ProgramType::Int128Pointer,
+            ProgramType::Int128.ptr(),
             ProgramType::Int128,
             crate::kernel::program_expression::int128_literal(i128::MAX),
         ),
         (
-            PointerArrayElement::UInt128,
-            ProgramType::UInt128Pointer,
+            ProgramType::UInt128.ptr(),
             ProgramType::UInt128,
             crate::kernel::program_expression::uint128_literal(1u128 << 100),
         ),
@@ -226,7 +224,7 @@ fn wide_address_pointer_arrays_scale_slots_by_eight_and_pointees_by_sixteen() {
                 program_declare("wide", ty),
                 program_seq(
                     program_assign("wide", literal.clone()),
-                    program_declare("items", ProgramType::PointerArray(element, 2)),
+                    program_declare("items", pointer_ty.array(2)),
                 ),
             ),
         );
@@ -241,7 +239,7 @@ fn wide_address_pointer_arrays_scale_slots_by_eight_and_pointees_by_sixteen() {
         let ProgramValue::Pointer(slot) = value(&state, element_address(1)) else {
             unreachable!()
         };
-        assert_eq!(slot.program_type(), pointer_ty.pointer_to().unwrap());
+        assert_eq!(slot.program_type(), pointer_ty.ptr());
         assert_eq!(slot.offset, AddressOffset::constant(8));
         assert_eq!(
             value(
@@ -253,12 +251,8 @@ fn wide_address_pointer_arrays_scale_slots_by_eight_and_pointees_by_sixteen() {
             ),
             value(&ExecutionState::new(), literal)
         );
-        assert_eq!(
-            PointerArrayElement::from_pointer_type(pointer_ty),
-            Some(element)
-        );
-        assert_eq!(element.pointer_type(), pointer_ty);
-        assert_eq!(ProgramType::PointerArray(element, 2).byte_width(), 16);
+        assert_eq!(pointer_ty.array(2).array_element_type(), Some(pointer_ty));
+        assert_eq!(pointer_ty.array(2).byte_width(), 16);
     }
 }
 
@@ -271,7 +265,7 @@ fn wide_address_pointer_slot_read_needs_eight_bytes_but_pointee_read_needs_sixte
         .with_block(pointee.base.clone(), 16)
         .store(
             slot.clone(),
-            ProgramValue::typed_pointer(pointee.clone(), ProgramType::UInt128Pointer),
+            ProgramValue::typed_pointer(pointee.clone(), ProgramType::UInt128.ptr()),
         )
         .store(
             pointee.clone(),
@@ -298,12 +292,12 @@ fn wide_address_pointer_slot_read_needs_eight_bytes_but_pointee_read_needs_sixte
             crate::kernel::program_expression::typed_load(
                 crate::kernel::program_expression::typed_pointer_value(
                     slot.clone(),
-                    ProgramType::UInt128PointerPointer,
+                    ProgramType::UInt128.ptr().ptr(),
                 ),
-                ProgramType::UInt128Pointer,
+                ProgramType::UInt128.ptr(),
             ),
         );
-        assert_eq!(pointer.program_type(), ProgramType::UInt128Pointer);
+        assert_eq!(pointer.program_type(), ProgramType::UInt128.ptr());
         let read = outcome(
             &state,
             crate::kernel::program_expression::typed_load(
@@ -323,7 +317,7 @@ fn wide_address_pointer_slot_read_needs_eight_bytes_but_pointee_read_needs_sixte
 
 #[test]
 fn wide_address_symbolic_pointer_slot_reads_keep_eight_byte_access_identity() {
-    for pointer_ty in [ProgramType::Int128Pointer, ProgramType::UInt128Pointer] {
+    for pointer_ty in [ProgramType::Int128.ptr(), ProgramType::UInt128.ptr()] {
         let slot = Address::new("wide-symbolic-slot".into(), AddressOffset::constant(0));
         for bytes in [7, 8] {
             let state = ExecutionState::new()
@@ -339,7 +333,7 @@ fn wide_address_symbolic_pointer_slot_reads_keep_eight_byte_access_identity() {
             let expression = crate::kernel::program_expression::typed_load(
                 crate::kernel::program_expression::typed_pointer_value(
                     slot.clone(),
-                    pointer_ty.pointer_to().unwrap(),
+                    pointer_ty.ptr(),
                 ),
                 pointer_ty,
             );
@@ -402,10 +396,7 @@ fn wide_address_static_array_startup_and_entry_keep_initializer_authority_separa
             value(
                 &startup,
                 crate::kernel::program_expression::typed_load(
-                    crate::kernel::program_expression::typed_pointer_value(
-                        at(2),
-                        ty.pointer_to().unwrap()
-                    ),
+                    crate::kernel::program_expression::typed_pointer_value(at(2), ty.ptr()),
                     ty
                 )
             ),
@@ -446,7 +437,7 @@ fn wide_address_narrow_array_copy_refuses_a_wide_cell_overlapping_its_prefix() {
                 &Address::new("local:wide-target".into(), AddressOffset::constant(0)),
                 ProgramType::UInt8,
                 8,
-                ProgramValue::typed_pointer(at(8), ProgramType::UInt8Pointer),
+                ProgramValue::typed_pointer(at(8), ProgramType::UInt8.ptr()),
                 true,
                 false,
                 &PureFactContext::new()
@@ -459,7 +450,7 @@ fn wide_address_narrow_array_copy_refuses_a_wide_cell_overlapping_its_prefix() {
 fn checked_object_address_accepts_uninitialized_storage_without_reading_it() {
     let state = normal(
         ExecutionState::new(),
-        program_declare("items", ProgramType::Int32Array(2)),
+        program_declare("items", ProgramType::Int32.array(2)),
     );
     let pointer = crate::kernel::program_expression::checked_object_address(
         crate::kernel::program_expression::index(
@@ -487,7 +478,7 @@ fn written_reference_retains_its_storage_obligation_under_an_exact_fact() {
         crate::kernel::program_expression::typed_load(
             ProgramExpression::value(ProgramValue::typed_pointer(
                 address.clone(),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )),
             ProgramType::Int32,
         ),
@@ -525,7 +516,7 @@ fn written_reference_retains_its_storage_obligation_under_an_exact_fact() {
 fn checked_object_address_rejects_one_past_while_c_address_cancellation_preserves_it() {
     let state = normal(
         ExecutionState::new(),
-        program_declare("items", ProgramType::Int32Array(2)),
+        program_declare("items", ProgramType::Int32.array(2)),
     );
     assert!(matches!(
         outcome(&state, element_address(2)),
@@ -550,7 +541,7 @@ fn checked_object_address_rejects_one_past_while_c_address_cancellation_preserve
                 crate::kernel::program_expression::typed_load(
                     ProgramExpression::value(ProgramValue::typed_pointer(
                         Address::null(),
-                        ProgramType::Int32Pointer
+                        ProgramType::Int32.ptr()
                     )),
                     ProgramType::Int32
                 )
@@ -564,7 +555,7 @@ fn checked_object_address_rejects_one_past_while_c_address_cancellation_preserve
 fn checked_object_address_rejects_storage_after_its_local_lifetime_ends() {
     let state = normal(
         ExecutionState::new(),
-        program_declare("items", ProgramType::Int32Array(2)),
+        program_declare("items", ProgramType::Int32.array(2)),
     );
     let address = value(&state, element_address(0));
     let ProgramValue::Pointer(pointer) = &address else {
@@ -592,15 +583,11 @@ fn wide_pointer_subtraction_preserves_unsigned_magnitude_and_bounds() {
     let state = ExecutionState::new().with_memory(SymbolicMemory::new().with_block("offsets", 16));
     let at = |offset| Address::new("offsets".into(), AddressOffset::constant(offset));
     for ty in [
-        ProgramType::VoidPointer,
-        ProgramType::UInt8Pointer,
-        ProgramType::Int32Pointer,
+        ProgramType::Void.ptr(),
+        ProgramType::UInt8.ptr(),
+        ProgramType::Int32.ptr(),
     ] {
-        let stride = if ty == ProgramType::Int32Pointer {
-            4
-        } else {
-            1
-        };
+        let stride = if ty == ProgramType::Int32.ptr() { 4 } else { 1 };
         for offset in [
             crate::kernel::program_expression::uint32_literal(1),
             crate::kernel::program_expression::uint64_literal(1),
@@ -679,13 +666,13 @@ mod scaling_tests {
 fn checked_byte_array_address_checks_the_complete_uninitialized_object() {
     let state = normal(
         ExecutionState::new(),
-        program_declare("bytes", ProgramType::UInt8Array(16)),
+        program_declare("bytes", ProgramType::UInt8.array(16)),
     );
     let checked = |width| {
         crate::kernel::program_expression::checked_object_address(
             crate::kernel::program_expression::typed_load(
                 crate::kernel::program_expression::variable("bytes"),
-                ProgramType::UInt8Array(width),
+                ProgramType::UInt8.array(width),
             ),
         )
     };
@@ -708,7 +695,7 @@ fn checked_byte_array_address_checks_the_complete_uninitialized_object() {
 fn checked_byte_array_address_cast_preserves_retirement_checks() {
     let state = normal(
         ExecutionState::new(),
-        program_declare("bytes", ProgramType::UInt8Array(16)),
+        program_declare("bytes", ProgramType::UInt8.array(16)),
     );
     let address = value(&state, crate::kernel::program_expression::variable("bytes"));
     let ProgramValue::Pointer(pointer) = &address else {
@@ -720,10 +707,10 @@ fn checked_byte_array_address_cast_preserves_retirement_checks() {
     let checked = crate::kernel::program_expression::checked_object_address(
         crate::kernel::program_expression::typed_load(
             ProgramExpression::value(address),
-            ProgramType::UInt8Array(16),
+            ProgramType::UInt8.array(16),
         ),
     );
-    let cast = crate::kernel::program_expression::cast(checked, ProgramType::Int32Pointer);
+    let cast = crate::kernel::program_expression::cast(checked, ProgramType::Int32.ptr());
     assert!(matches!(
         outcome(&retired, cast),
         ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::InvalidMemory)

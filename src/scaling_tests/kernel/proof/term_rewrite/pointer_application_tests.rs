@@ -85,8 +85,8 @@ fn pure_pointer_legacy_scalar_substitution_visits_the_shared_dag_once() {
 fn full_pointer_substitution_visits_shared_read_origins_once() {
     let _session = VerificationSession::enter();
     let memory = intern_memory(SymbolicMemory::new());
-    let p = Pointer::new(Address::symbolic(Variable(810)), ProgramType::Int32Pointer);
-    let q = Pointer::new(Address::symbolic(Variable(811)), ProgramType::Int32Pointer);
+    let p = Pointer::new(Address::symbolic(Variable(810)), ProgramType::Int32.ptr());
+    let q = Pointer::new(Address::symbolic(Variable(811)), ProgramType::Int32.ptr());
     let mut costs = Vec::new();
     for depth in [16, 32, 64] {
         let mut input = p.address().clone();
@@ -124,13 +124,13 @@ fn full_pointer_resource_relationship_rewriting_scales_with_its_arguments() {
         let memory = intern_memory(SymbolicMemory::new());
         let source = Pointer::from_read(
             Address::symbolic(Variable(425_100)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
             &memory,
             &Address::symbolic(Variable(425_101)),
         );
         let target = Pointer::new(
             Address::symbolic(Variable(425_102)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let relationship = |value: &Pointer| Proposition::ResourceSeparate {
             left: Box::new(Resource::Memory(MemoryRange::from_pointer_value(
@@ -174,14 +174,14 @@ fn displaced_full_pointer_rewrite_scales_with_the_selected_offset() {
                         AddressBase::ExternalArgument,
                         AddressOffset::scale_int32(OldMachineTerm::var(Variable(id)), 1),
                     ),
-                    ProgramType::UInt8Pointer,
+                    ProgramType::UInt8.ptr(),
                 )
             };
             let base = parameter(916_221);
             let source = if symbolic {
                 Pointer::new(
                     Address::symbolic(Variable(916_222)),
-                    ProgramType::UInt8Pointer,
+                    ProgramType::UInt8.ptr(),
                 )
             } else {
                 parameter(916_222)

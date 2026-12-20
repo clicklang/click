@@ -21,7 +21,7 @@ fn array_layout(element: ProgramType, length: u64) -> Result<AggregateLayout, St
     let fields = (0..length)
         .map(|i| AggregateField::new(i.to_string(), i * width, element))
         .collect();
-    Ok(AggregateLayout::new(length * width, width, fields))
+    Ok(AggregateLayout::array(element, length, fields))
 }
 
 impl Context<'_> {
@@ -34,8 +34,10 @@ impl Context<'_> {
     ) -> Result<ProgramStatement, String> {
         let element = scalar_type(element)?.to_kernel_type();
         let layout = array_layout(element, length)?;
-        self.local_arrays.insert(name.clone());
-        self.arrays.insert(name.clone(), (length, element, false));
+        self.places.insert(
+            name.clone(),
+            (element.array(array_length(element, length)?), false),
+        );
         Ok(program_seq(
             // Fresh storage supplies transferable authority for helper calls.
             program_begin_aggregate_construction(self.binding(name)?, layout),
@@ -53,17 +55,7 @@ impl Context<'_> {
         array_length(element, length)?;
         // Record field addresses retain the record pointer's pointee type.
         // Element addressing must instead use the array's scalar stride.
-        let target = reference_view(
-            target,
-            match element {
-                ProgramType::UInt8 => ProgramType::UInt8Pointer,
-                ProgramType::UInt32 => ProgramType::UInt32Pointer,
-                ProgramType::Int32 => ProgramType::Int32Pointer,
-                _ => unreachable!(),
-            },
-            false,
-            false,
-        );
+        let target = reference_view(target, element.ptr(), false, false);
         let source_type = match element {
             ProgramType::UInt8 => Type::U8,
             ProgramType::UInt32 => Type::U32,

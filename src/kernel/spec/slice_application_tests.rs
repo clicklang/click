@@ -6,7 +6,7 @@ use super::*;
 use crate::kernel::VerificationSession;
 
 fn bytes() -> ProgramType {
-    ProgramType::SlicePointer(SliceElement::UInt8)
+    ProgramType::UInt8.slice().ptr()
 }
 
 fn int32(id: u64) -> OldMachineTerm {
@@ -77,7 +77,7 @@ fn a_slice_application_names_both_components() {
     assert!(slice.is_wide());
     assert_eq!(slice.program_type(), bytes());
     let thin = slice.as_ptr();
-    assert_eq!(thin.program_type(), ProgramType::UInt8Pointer);
+    assert_eq!(thin.program_type(), ProgramType::UInt8.ptr());
     assert_eq!(
         thin.address().base,
         AddressBase::PureFunctionApplication(application(967_000))
@@ -91,7 +91,7 @@ fn a_slice_application_names_both_components() {
         slice.len()
     );
 
-    let text = ProgramType::SlicePointer(SliceElement::Str);
+    let text = ProgramType::Str.ptr();
     let (_, string) = evaluated(&call(text, 967_000), false);
     assert_eq!(string.program_type(), text);
     assert_eq!(string.counted_application(), slice.counted_application());
@@ -111,7 +111,7 @@ fn count_observations_keep_each_producers_argument_descriptor() {
         let [first, second] =
             args.map(|arg| SharedPureApplication::intern("bytes_of".into(), vec![arg]));
         assert_eq!(first, second);
-        let slice = pure_slice_application_value(&first, SliceElement::UInt8, bytes());
+        let slice = pure_slice_application_value(&first, bytes());
         assert_eq!(
             slice.whole_slice_application().unwrap().payload_id(),
             first.payload_id()
@@ -165,7 +165,7 @@ fn substituting_an_independent_slice_count_preserves_both_producers() {
     let _session = VerificationSession::enter();
     let x = Variable(967_030);
     let other = application(967_031);
-    let data = pure_slice_application_value(&other, SliceElement::UInt8, bytes()).as_ptr();
+    let data = pure_slice_application_value(&other, bytes()).as_ptr();
     let counted = application(x.0);
     let slice = ProgramValue::Pointer(data.with_application_count(&counted));
     let exports = KernelTermExport::machine_export_count();
@@ -203,7 +203,6 @@ fn rewriting_a_count_rewrites_its_application() {
     let (x, y) = (Variable(source_id), Variable(target_id));
     let slice = ProgramValue::Pointer(pure_slice_application_value(
         &application(source_id),
-        SliceElement::UInt8,
         bytes(),
     ));
     let source = OldMachineTerm::var(x);

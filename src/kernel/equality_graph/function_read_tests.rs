@@ -10,7 +10,7 @@ fn function_read(memory: &SharedMemory, address: &Address) -> Address {
 fn callback_value(name: &str) -> ProgramValue {
     ProgramValue::typed_pointer(
         Address::function(name),
-        ProgramType::FunctionPointer(CallbackSignature::UNSPECIFIED),
+        ProgramType::Function(CallbackSignature::UNSPECIFIED).ptr(),
     )
 }
 

@@ -196,6 +196,19 @@ impl Elaborator<'_> {
 
         match expression {
             SyntaxTerm::IntegerContext(_) => Some(ClickType::Integer),
+            // The destination of an explicit pointer cast survives a
+            // lexical binding and a change of observation point.
+            SyntaxTerm::CUnary {
+                op: CUnaryOp::Cast(shape),
+                ..
+            } if shape.target_type.is_pointer() => {
+                Some(ClickType::Program(InterfaceType::from(shape.target_type)))
+            }
+            SyntaxTerm::ProgramExpression(ProgramExpression::Cast { target_type, .. })
+                if target_type.is_pointer() =>
+            {
+                Some(ClickType::Program(InterfaceType::from(*target_type)))
+            }
             // A Rust slice's components: its length and its data pointer
             // (`design/rust-slice-values.md`, step 3b).
             SyntaxTerm::ProgramExpression(ProgramExpression::SliceLength(_)) => {
@@ -205,11 +218,11 @@ impl Elaborator<'_> {
             }
             SyntaxTerm::ProgramExpression(ProgramExpression::SliceData(slice)) => {
                 match self.declarations.slice_expression_type(slice, typing)? {
-                    ProgramType::SlicePointer(element) => Some(ClickType::Program(
-                        crate::surface::generics::interface_type_from_program_type(
-                            element.thin_pointer_type(),
-                        ),
-                    )),
+                    element @ ProgramType::Pointer(
+                        interned!(ProgramType::Slice(_) | ProgramType::Str),
+                    ) => Some(ClickType::Program(InterfaceType::from(
+                        element.slice_data_type(),
+                    ))),
                     _ => None,
                 }
             }
@@ -331,7 +344,7 @@ impl Elaborator<'_> {
                     }) =>
             {
                 name.program_type()
-                    .map(crate::surface::generics::interface_type_from_program_type)
+                    .map(InterfaceType::from)
                     .map(ClickType::Program)
             }
             SyntaxTerm::ProgramBinding(name) => lexical_bindings
@@ -351,33 +364,22 @@ impl Elaborator<'_> {
                 .pointer()
             {
                 Some(pointer) if pointer.is_wide() => match pointer.program_type() {
-                    ProgramType::SlicePointer(element) => {
-                        Some(ClickType::Program(InterfaceType::Slice(element)))
-                    }
+                    element @ ProgramType::Pointer(
+                        interned!(ProgramType::Slice(_) | ProgramType::Str),
+                    ) => Some(ClickType::Program(InterfaceType::from(element))),
                     _ => None,
                 },
                 _ => None,
             },
             SyntaxTerm::Let {
                 name,
-                click_type: Some(ClickType::Integer),
-                value: _,
-                body,
-            } => {
-                lexical_bindings.push((name.clone(), Some(ClickType::Integer)));
-                let body_type =
-                    self.contract_expression_click_type_in_scope(body, typing, lexical_bindings);
-                lexical_bindings.pop();
-                body_type
-            }
-            SyntaxTerm::Let {
-                name,
-                click_type: _,
+                click_type,
                 value,
                 body,
             } => {
-                let value_type =
-                    self.contract_expression_click_type_in_scope(value, typing, lexical_bindings);
+                let value_type = click_type.clone().or_else(|| {
+                    self.contract_expression_click_type_in_scope(value, typing, lexical_bindings)
+                });
                 lexical_bindings.push((name.clone(), value_type));
                 let body_type =
                     self.contract_expression_click_type_in_scope(body, typing, lexical_bindings);
@@ -575,14 +577,14 @@ impl Elaborator<'_> {
                 .click_type
                 .as_ref()?
                 .interface_type()?
-                .pointee_type()
+                .subscript_type()
                 .map(InterfaceType::to_kernel_type),
             SyntaxTerm::CUnary { operand, op } => match op {
                 CUnaryOp::Cast(shape) => shape.target_type.pointee_type(),
                 CUnaryOp::PointerOffsetBytes(_) => {
                     self.contract_pointer_element_type(operand, typing)
                 }
-                CUnaryOp::TypedLoad(shape) => typed_load_array_element_type(shape.value_type),
+                CUnaryOp::TypedLoad(shape) => shape.value_type.subscript_type(),
                 // `&e` points at a value of `e`'s type.
                 CUnaryOp::AddressOf { .. } => contract_expression_as_program_expression(expression)
                     .and_then(|lowered| {
@@ -654,13 +656,12 @@ impl Elaborator<'_> {
             // subscripts than it has dimensions, steps by the array's
             // element; a complete element read as a pointer, by its pointee.
             SyntaxTerm::ArrayIndex {
-                base,
+                array_type,
                 indexes,
-                dimensions,
                 ..
             } => {
-                let element = self.contract_pointer_element_type(base, typing)?;
-                if indexes.len() < dimensions.len() {
+                let element = array_type.indexed_leaf_type()?;
+                if indexes.len() < array_type.index_strides()?.len() {
                     Some(element)
                 } else {
                     element.pointee_type()
@@ -676,18 +677,19 @@ impl Elaborator<'_> {
                 method,
                 arguments,
             } if method == "as_ptr" && arguments.is_empty() => {
-                if let Some(ClickType::Program(InterfaceType::Slice(element))) =
+                if let Some(ClickType::Program(element)) =
                     self.contract_expression_click_type(receiver, typing)
-                    && let Some(pointee) = element.thin_pointer_type().pointee_type()
+                    && let Some(pointee) = element.to_kernel_type().slice_element()
                     && !matches!(pointee, ProgramType::Parameter(_))
                 {
                     return Some(pointee);
                 }
                 let slice = contract_expression_as_program_expression(receiver)?;
                 match self.declarations.slice_expression_type(&slice, typing)? {
-                    ProgramType::SlicePointer(element) => element
-                        .thin_pointer_type()
-                        .pointee_type()
+                    element @ ProgramType::Pointer(
+                        interned!(ProgramType::Slice(_) | ProgramType::Str),
+                    ) => element
+                        .slice_element()
                         .filter(|pointee| !matches!(pointee, ProgramType::Parameter(_))),
                     _ => None,
                 }
@@ -699,18 +701,19 @@ impl Elaborator<'_> {
                 ) {
                     (crate::surface::RUST_STR_AS_PTR, [_]) => Some(ProgramType::UInt8),
                     (crate::surface::RUST_SLICE_AS_PTR, [slice]) => {
-                        if let Some(ClickType::Program(InterfaceType::Slice(element))) =
+                        if let Some(ClickType::Program(element)) =
                             self.contract_expression_click_type(slice, typing)
-                            && let Some(pointee) = element.thin_pointer_type().pointee_type()
+                            && let Some(pointee) = element.to_kernel_type().slice_element()
                             && !matches!(pointee, ProgramType::Parameter(_))
                         {
                             return Some(pointee);
                         }
                         let slice = contract_expression_as_program_expression(slice)?;
                         match self.declarations.slice_expression_type(&slice, typing)? {
-                            ProgramType::SlicePointer(element) => element
-                                .thin_pointer_type()
-                                .pointee_type()
+                            element @ ProgramType::Pointer(
+                                interned!(ProgramType::Slice(_) | ProgramType::Str),
+                            ) => element
+                                .slice_element()
                                 .filter(|pointee| !matches!(pointee, ProgramType::Parameter(_))),
                             _ => None,
                         }
@@ -721,7 +724,7 @@ impl Elaborator<'_> {
                             .ok()?
                             .return_type()
                             .interface_type()?
-                            .pointee_type()
+                            .subscript_type()
                             .map(InterfaceType::to_kernel_type)
                     }
                 }
@@ -742,20 +745,22 @@ impl Elaborator<'_> {
     ) -> bool {
         if matches!(
             self.contract_expression_click_type(operand, typing),
-            Some(ClickType::Program(InterfaceType::VoidPointer))
+            Some(ClickType::Program(InterfaceType::Pointer(interned!(
+                InterfaceType::Void
+            ))))
         ) {
             return true;
         }
         match operand {
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) => {
-                self.declarations.c_variable_type(name.clone()) == Some(ProgramType::VoidPointer)
+                self.declarations.c_variable_type(name.clone()) == Some(ProgramType::Void.ptr())
             }
             // A name bound to a `void *` value, whatever object it may name.
             SyntaxTerm::ProgramBinding(name) => {
                 typing
                     .program_binding_click_type(name)
                     .and_then(|click_type| click_type.interface_type())
-                    == Some(InterfaceType::VoidPointer)
+                    == Some(InterfaceType::Void.ptr())
             }
             SyntaxTerm::Old(expression)
             | SyntaxTerm::Exact(expression)
@@ -938,7 +943,7 @@ impl Elaborator<'_> {
             SyntaxTerm::CUnary { operand, op } => match op {
                 CUnaryOp::Cast(shape) => shape.target_type.pointee_type(),
                 CUnaryOp::PointerOffsetBytes(_) => self.pointee_element_type(operand, typing),
-                CUnaryOp::TypedLoad(shape) => typed_load_array_element_type(shape.value_type),
+                CUnaryOp::TypedLoad(shape) => shape.value_type.subscript_type(),
                 _ => contract_expression_as_program_expression(expression).and_then(|lowered| {
                     self.declarations
                         .program_expression_array_element_type(&lowered, typing)
@@ -1095,14 +1100,12 @@ impl Elaborator<'_> {
                     // operation's own type answers, or the operand's pointer
                     // that `byte_offset` moves.
                     None => match op {
-                        CUnaryOp::Cast(shape) => Ok(shape
-                            .target_type
-                            .pointee_type()
-                            .map(ProgramType::byte_width)),
-                        CUnaryOp::TypedLoad(shape) => {
-                            Ok(typed_load_array_element_type(shape.value_type)
-                                .map(ProgramType::byte_width))
-                        }
+                        CUnaryOp::Cast(shape) => self
+                            .definitions
+                            .element_width_if_pointer(shape.target_type.pointee_type()),
+                        CUnaryOp::TypedLoad(shape) => self
+                            .definitions
+                            .element_width_if_pointer(shape.value_type.subscript_type()),
                         CUnaryOp::PointerOffsetBytes(_) => {
                             self.contract_pointer_element_width(operand, typing)
                         }
@@ -1132,150 +1135,50 @@ impl Elaborator<'_> {
                 }
                 self.contract_pointer_element_width(left, typing)
             }
-            _ => Ok(self
-                .contract_pointer_element_type(expression, typing)
-                .map(ProgramType::byte_width)),
+            _ => self
+                .definitions
+                .element_width_if_pointer(self.contract_pointer_element_type(expression, typing)),
         }
     }
 
-    /// The physical width used by C pointer arithmetic.  A pointer to a
-    /// struct has the nominal compatible `int32*` kernel carrier, so its
-    /// pointee layout must be consulted before falling back to `ProgramType`.
+    /// Derive the stride from the same pointee used for loads. A nominal
+    /// record needs its source layout, including through a cast or a field.
     pub(super) fn program_expression_array_element_width(
         &self,
         expression: &ProgramExpression,
         typing: &TypingEnvironment<'_>,
     ) -> Result<Option<u32>, String> {
-        if let ProgramExpression::Variable(name) = expression
-            && let Some(width) =
-                name.metadata_in(self.declarations.parameter_pointer_element_widths.as_ref())
-        {
-            return Ok(Some(*width));
-        }
         // A pointer to a struct steps by the struct's size; a struct with no
         // known layout refuses rather than stepping by the carrier's width.
-        match self.direct_pointer_element(expression, typing) {
-            Some(crate::surface::PointerElement::Pointee(pointee)) => {
-                return Ok(pointee.map(ProgramType::byte_width));
-            }
-            Some(element) => return self.definitions.element_width(&element).map(Some),
-            None => {}
+        if let Some(ty) = self.direct_pointer_type(expression, typing) {
+            return self.definitions.element_width_if_pointer(ty.pointee_type());
         }
-        if matches!(expression, ProgramExpression::Variable(name) if name.is_named("result"))
-            && typing.contract_result_in_scope()
+        if let ProgramExpression::Subtract(_, right) = expression
+            && self
+                .program_expression_array_element_type(right, typing)
+                .is_some()
         {
-            return self.program_expression_array_element_width(
-                &ProgramExpression::Variable(crate::kernel::CONTRACT_RESULT),
-                typing,
-            );
+            return Ok(None);
         }
-        Ok(match expression {
-            ProgramExpression::AddressOf(target)
-            | ProgramExpression::CheckedObjectAddress(target)
-                if matches!(target.as_ref(), ProgramExpression::Index(..)) =>
-            {
-                let ProgramExpression::Index(base, _) = target.as_ref() else {
-                    unreachable!()
-                };
-                return self.program_expression_array_element_width(base, typing);
-            }
-            ProgramExpression::AddressOf(target)
-            | ProgramExpression::CheckedObjectAddress(target) => match target.as_ref() {
-                ProgramExpression::TypedLoad { value_type, .. } => Some(value_type.byte_width()),
-                ProgramExpression::Variable(name) => self
-                    .declarations
-                    .c_variable_type(name)
-                    .map(ProgramType::byte_width),
-                _ => None,
-            },
-            ProgramExpression::Value(literal_value)
-                if let Some(pointer) = literal_value.value().pointer() =>
-            {
-                pointer
-                    .program_type()
-                    .pointee_type()
-                    .map(ProgramType::byte_width)
-            }
-            ProgramExpression::Cast { target_type, .. } => {
-                target_type.pointee_type().map(ProgramType::byte_width)
-            }
-            // A slice's data pointer steps by its element.
-            ProgramExpression::SliceData(_) => self
-                .declarations
-                .program_expression_array_element_type(expression, typing)
-                .map(ProgramType::byte_width),
-            ProgramExpression::Variable(name) => name
-                .metadata_in(self.declarations.parameter_pointer_element_widths.as_ref())
-                .copied()
-                .or_else(|| {
-                    name.named()
-                        .and_then(|name| typing.bound_array_element_type(name))
-                        .map(ProgramType::byte_width)
-                })
-                .or_else(|| {
-                    self.declarations
-                        .declared_pointer_element_type(name)
-                        .map(|ty| ty.byte_width())
-                })
-                .or_else(|| {
-                    (name == &crate::kernel::CONTRACT_RESULT)
-                        .then(|| self.declarations.result_type.pointee_type())
-                        .flatten()
-                        .map(ProgramType::byte_width)
-                })
-                .or_else(|| {
-                    self.declarations
-                        .global_array_element_type(name)
-                        .map(ProgramType::byte_width)
-                }),
-            ProgramExpression::TypedLoad { value_type, .. } => match value_type {
-                ProgramType::Int32Array(_) | ProgramType::Float32Array(_) => Some(4),
-                ProgramType::Int64Array(_)
-                | ProgramType::UInt64Array(_)
-                | ProgramType::Float64Array(_) => Some(8),
-                ProgramType::Int128Array(_) | ProgramType::UInt128Array(_) => Some(16),
-                ProgramType::Int8Array(_) | ProgramType::UInt8Array(_) => Some(1),
-                value_type => value_type.pointee_type().map(ProgramType::byte_width),
-            },
-            ProgramExpression::PointerOffsetBytes { pointer, .. }
-            | ProgramExpression::Subobject { pointer, .. } => {
-                return self.program_expression_array_element_width(pointer, typing);
-            }
-            ProgramExpression::Add(left, right) => {
-                match self.program_expression_array_element_width(left, typing)? {
-                    Some(width) => Some(width),
-                    None => self.program_expression_array_element_width(right, typing)?,
-                }
-            }
-            ProgramExpression::Subtract(left, right) => {
-                if self
-                    .program_expression_array_element_width(right, typing)?
-                    .is_some()
-                {
-                    return Ok(None);
-                }
-                return self.program_expression_array_element_width(left, typing);
-            }
-            _ => None,
-        })
+        self.definitions.element_width_if_pointer(
+            self.program_expression_array_element_type(expression, typing),
+        )
     }
 
-    /// The pointer `expression` directly is, by what it steps by: a pointer
-    /// value, or a C name bound to one. A name bound to a pointer value never
-    /// reaches the declared-type lookups after it, so the lookup that read
-    /// such a value's pointee there was never reached and is not kept.
-    fn direct_pointer_element(
+    /// A literal pointer carries its type. A C name has the type of
+    /// its declaration even when the pointer came from a cast.
+    fn direct_pointer_type(
         &self,
         expression: &ProgramExpression,
         typing: &TypingEnvironment<'_>,
-    ) -> Option<crate::surface::PointerElement> {
+    ) -> Option<ProgramType> {
         match expression {
             ProgramExpression::Value(literal_value)
                 if let Some(pointer) = literal_value.value().pointer() =>
             {
-                Some(crate::surface::PointerElement::of(pointer))
+                Some(pointer.program_type())
             }
-            ProgramExpression::Variable(name) => typing.bound_pointer_element(name),
+            ProgramExpression::Variable(name) => typing.bound_pointer_type(name),
             _ => None,
         }
     }
@@ -1383,14 +1286,13 @@ impl Elaborator<'_> {
             ClickType::Algebraic(_) => self.algebraic_argument_click_type(argument, typing),
             // A `T*` parameter binds `T` from the argument's pointer type,
             // as a `T` parameter binds it from the argument's type.
-            ClickType::Program(
-                InterfaceType::ParameterPointer(_)
-                | InterfaceType::Slice(crate::kernel::SliceElement::Parameter(_)),
-            )
-            | ClickType::Parameter(_) => {
+            ClickType::Program(ty) if ty.element_parameter().is_some() => {
                 self.infer_unconstrained_call_argument_type(argument, typing)
             }
-            ClickType::Program(_) | ClickType::CObjectPointer { .. } => Ok(Some(expected.clone())),
+            ClickType::Parameter(_) => {
+                self.infer_unconstrained_call_argument_type(argument, typing)
+            }
+            ClickType::Program(_) => Ok(Some(expected.clone())),
             ClickType::Integer => Ok(Some(ClickType::Integer)),
         }
     }
@@ -1503,38 +1405,30 @@ impl Elaborator<'_> {
                 ..
             } => {
                 if let ProgramExpression::TypedLoad { value_type, .. } = lowered {
-                    return Ok(Some(ClickType::Program(
-                        generics::interface_type_from_program_type(*value_type),
-                    )));
+                    return Ok(Some(ClickType::Program(InterfaceType::from(*value_type))));
                 }
                 if let Some(slice) = self.declarations.slice_expression_type(lowered, typing) {
-                    return Ok(Some(ClickType::Program(
-                        generics::interface_type_from_program_type(slice),
-                    )));
+                    return Ok(Some(ClickType::Program(InterfaceType::from(slice))));
                 }
                 if let Some((region, name, accesses)) = region_parameter_read(argument)
                     && let Ok(ProgramExpression::TypedLoad { value_type, .. }) =
                         resolve_region_parameter_read(self.retained_states, region, name, &accesses)
                 {
-                    return Ok(Some(ClickType::Program(
-                        generics::interface_type_from_program_type(value_type),
-                    )));
+                    return Ok(Some(ClickType::Program(InterfaceType::from(value_type))));
                 }
                 Ok(None)
             }
             // A typed load, `load<int32>(p)`, has the type it states.
             SyntaxTerm::MemoryLoad { value_type, .. }
             | SyntaxTerm::ProgramExpression(ProgramExpression::TypedLoad { value_type, .. }) => {
-                Ok(Some(ClickType::Program(
-                    generics::interface_type_from_program_type(*value_type),
-                )))
+                Ok(Some(ClickType::Program(InterfaceType::from(*value_type))))
             }
             SyntaxTerm::CUnary {
                 op: CUnaryOp::TypedLoad(shape),
                 ..
-            } => Ok(Some(ClickType::Program(
-                generics::interface_type_from_program_type(shape.value_type),
-            ))),
+            } => Ok(Some(ClickType::Program(InterfaceType::from(
+                shape.value_type,
+            )))),
             SyntaxTerm::AlgebraicVariable { algebraic_type, .. }
             | SyntaxTerm::AlgebraicConstructor { algebraic_type, .. } => {
                 Ok(Some(ClickType::Algebraic(algebraic_type.clone())))
@@ -1566,9 +1460,7 @@ impl Elaborator<'_> {
                         )
                     }) =>
             {
-                Ok(Some(ClickType::Program(
-                    crate::surface::generics::interface_type_from_program_type(slice),
-                )))
+                Ok(Some(ClickType::Program(InterfaceType::from(slice))))
             }
             // A Rust slice's components, `s.len()` and `s.as_ptr()`, and a
             // slice a Rust call returned (step 3c-i).
@@ -1598,16 +1490,15 @@ impl Elaborator<'_> {
                             typing,
                         )
                         .or_else(|| {
-                            let slice @ ProgramType::SlicePointer(_) =
-                                self.declarations.c_variable_type(name.as_str())?
+                            let slice @ ProgramType::Pointer(
+                                interned!(ProgramType::Slice(_) | ProgramType::Str),
+                            ) = self.declarations.c_variable_type(name.as_str())?
                             else {
                                 return None;
                             };
                             Some(slice)
                         })?;
-                    Some(ClickType::Program(
-                        crate::surface::generics::interface_type_from_program_type(slice),
-                    ))
+                    Some(ClickType::Program(InterfaceType::from(slice)))
                 })),
             // A local or parameter raised by its declaration, rather than
             // spelled by name, has the type its source spelling has: where
@@ -1619,9 +1510,7 @@ impl Elaborator<'_> {
                     &ProgramExpression::Variable(crate::kernel::BindingName::Local(id.clone())),
                     typing,
                 ) {
-                    return Ok(Some(ClickType::Program(
-                        crate::surface::generics::interface_type_from_program_type(slice),
-                    )));
+                    return Ok(Some(ClickType::Program(InterfaceType::from(slice))));
                 }
                 match id.source_spelling() {
                     Some(spelling) => self.infer_unconstrained_call_argument_type(
@@ -1656,7 +1545,7 @@ impl Elaborator<'_> {
                 let left = self.infer_unconstrained_call_argument_type(left, typing)?;
                 if left
                     .as_ref()
-                    .is_some_and(|ty| ty.interface_type().is_some_and(|c| c.is_pointer()))
+                    .is_some_and(|ty| ty.interface_type().is_some_and(|c| c.is_thin_pointer()))
                 {
                     return Ok(left);
                 }
@@ -1664,7 +1553,7 @@ impl Elaborator<'_> {
                     let right = self.infer_unconstrained_call_argument_type(right, typing)?;
                     if right
                         .as_ref()
-                        .is_some_and(|ty| ty.interface_type().is_some_and(|c| c.is_pointer()))
+                        .is_some_and(|ty| ty.interface_type().is_some_and(|c| c.is_thin_pointer()))
                     {
                         return Ok(right);
                     }
@@ -1692,8 +1581,8 @@ impl Elaborator<'_> {
         typing: &TypingEnvironment<'_>,
     ) -> Option<ClickType> {
         self.contract_pointer_element_type(pointer, typing)
-            .filter(|element| !element.is_pointer())
-            .and_then(|element| generics::interface_type_from_program_type(element).pointer_type())
+            .filter(|element| !element.is_thin_pointer())
+            .map(|element| InterfaceType::from(element).ptr())
             .map(ClickType::Program)
     }
 
@@ -1725,20 +1614,23 @@ impl Elaborator<'_> {
             .get(name)
             .is_some_and(|definition| match definition.return_type() {
                 ClickType::Program(interface_type) => {
-                    interface_type.is_pointer()
-                        || matches!(interface_type, InterfaceType::ParameterPointer(_))
+                    interface_type.is_thin_pointer()
+                        || matches!(
+                            interface_type,
+                            InterfaceType::Pointer(interned!(InterfaceType::Parameter(_)))
+                        )
                 }
-                ClickType::CObjectPointer { .. } => true,
                 _ => false,
             })
         {
             return Ok(None);
         }
-        Ok(self
-            .infer_unconstrained_call_argument_type(expression, typing)?
-            .and_then(|result| result.interface_type())
-            .and_then(|result| result.pointee_type())
-            .map(|element| element.to_kernel_type().byte_width()))
+        self.definitions.element_width_if_pointer(
+            self.infer_unconstrained_call_argument_type(expression, typing)?
+                .and_then(|result| result.interface_type())
+                .and_then(InterfaceType::subscript_type)
+                .map(InterfaceType::to_kernel_type),
+        )
     }
 
     /// Whether a range's endpoints make its item a `uint64`: one endpoint
@@ -1963,7 +1855,5 @@ impl AnnotationLowerer<'_> {
 /// The type a range item of `item_type` has, as lowering binds it: the
 /// click type of a value of that type.
 pub(super) fn range_item_click_type(item_type: ProgramType) -> ClickType {
-    ClickType::Program(crate::surface::generics::interface_type_from_program_type(
-        item_type,
-    ))
+    ClickType::Program(InterfaceType::from(item_type))
 }

@@ -186,9 +186,6 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
         assumptions: &entry_assumptions,
         checked_entry_state: proof_context.constants.function_entry_state.as_ref(),
     });
-    let pointer_element_types = source_layout.local_pointer_element_types(|| {
-        local_pointer_element_types(source_layout.kernel_source_function(parsed_function))
-    });
     // The previous loop's annotation of this function, when this loop's
     // block differs from that one's only by this loop's own clause: the
     // previous loop's clause is the one frontier clause bound since, this
@@ -245,7 +242,6 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
             proof_context.spec_definitions.without_termination(),
             resource_environment,
             frame_entry,
-            Some(pointer_element_types),
             loop_index,
             &source_layout,
         )?,
@@ -261,7 +257,6 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
                 proof_context.spec_definitions.without_termination(),
                 resource_environment,
                 frame_entry,
-                Some(pointer_element_types),
             )
             .unwrap_or_else(|error| {
                 panic!(

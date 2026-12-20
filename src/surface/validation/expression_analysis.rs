@@ -1976,10 +1976,11 @@ fn validate_recursive_calls_in_segment(
 ) -> Result<(), ClickError> {
     let expressions = match &segment.surface {
         ContractSegmentSurface::Range { base, start, end }
-        | ContractSegmentSurface::StructRange {
+        | ContractSegmentSurface::RecordRange {
             base, start, end, ..
         } => vec![base, start, end],
         ContractSegmentSurface::Field { .. }
+        | ContractSegmentSurface::FieldSpan { .. }
         | ContractSegmentSurface::Object(_)
         | ContractSegmentSurface::ObjectPlace { .. } => Vec::new(),
     };

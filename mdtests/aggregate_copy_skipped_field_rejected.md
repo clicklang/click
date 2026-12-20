@@ -1,14 +1,10 @@
 # an aggregate copy leaves no stale value in a field it cannot carry
 
-Struct assignment copies every member (C11 6.5.16.1p2). The kernel's aggregate
-copy handles a fixed list of leaf types, and a union-containing layout routes
-whole-struct assignment through it. A field type outside that list must not
-leave the destination's previous value in place: the old contents are readable
-afterwards even though no execution of the copy produces them.
-
-Here `dst.fp` holds a local array address before the copy and the source's is
-null, so reading it back as the old address is wrong. The copy now drops those
-cells instead, and the read is reported rather than answered.
+Struct assignment copies every member (C11 6.5.16.1p2). This record
+contains a union, so its assignment goes through the kernel's aggregate
+copy. The destination's `float *` initially points to a local array.
+Copying a null pointer into it makes the final comparison true. The stale
+pointer would make this incorrect postcondition provable.
 
 ```c filename=aggregate_copy_skipped_field_rejected.c
 union payload {
@@ -46,5 +42,5 @@ int32 aggregate_copy_skipped_field_rejected(struct packet* source) {
 ```
 
 ```expect
-fail: read of uninitialized storage
+fail: left side evaluated to old(source->tag) * 10 + 1, right side evaluated to 20
 ```

@@ -1407,12 +1407,16 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
                 }
                 Sort::ProgramPointer(program_type)
                 | Sort::ProgramObjectPointer(program_type, _) => {
-                    let pointer =
-                        if matches!(program_type, crate::kernel::ProgramType::FunctionPointer(_)) {
-                            crate::kernel::Address::symbolic_function(chosen)
-                        } else {
-                            crate::kernel::Address::symbolic(chosen)
-                        };
+                    let pointer = if matches!(
+                        program_type,
+                        crate::kernel::ProgramType::Pointer(interned!(
+                            crate::kernel::ProgramType::Function(_)
+                        ))
+                    ) {
+                        crate::kernel::Address::symbolic_function(chosen)
+                    } else {
+                        crate::kernel::Address::symbolic(chosen)
+                    };
                     let body =
                         crate::kernel::quantifiers::rename_slice_count(&body, *var, chosen, &sort);
                     crate::kernel::substitute_pointer_variable_in_proposition(&body, *var, &pointer)
@@ -3994,7 +3998,7 @@ mod tests {
             pointer: Box::new(SpecExpression::value(ProgramValue::Pointer(
                 crate::kernel::Pointer::new(
                     Address::new("unallocated".into(), AddressOffset::constant(0)),
-                    ProgramType::Int32Pointer,
+                    ProgramType::Int32.ptr(),
                 ),
             ))),
             value_type: ProgramType::Int32,

@@ -251,6 +251,7 @@ fn lower_function(
         .collect::<Result<Vec<_>, String>>()?;
     let mut context = LoweringContext {
         receiver,
+        return_type: &source.return_type,
         reference_parameters,
         source_unit: import.logical_source(),
         function_name,
@@ -283,7 +284,9 @@ fn lower_function(
             ProgramType::Void
         }
         _ if source.return_type == CppType::Void => ProgramType::Void,
-        _ if matches!(source.return_type, CppType::Record { .. }) => ProgramType::Int32Pointer,
+        _ if let CppType::Record { name, .. } = &source.return_type => {
+            ProgramType::struct_type(name).ptr()
+        }
         _ => cpp_return_scalar_type(&source.return_type)?,
     };
     // Falling off a void function is a return. Keep that semantic exit in
@@ -352,24 +355,6 @@ fn lower_parameter(
     )
 }
 
-/// The declared type of a C++ local the lowering binds by its spelling, as
-/// a parameter of its type is typed: none for a reference, which its carrier
-/// binds, or for a struct value, which has no scalar value.
-pub(super) fn spelled_local_type(
-    local: &CppPlace,
-    layouts: &BTreeMap<String, crate::languages::interface::RecordLayout>,
-) -> Option<ProgramType> {
-    if matches!(
-        local.value_type,
-        CppType::LvalueReference { .. } | CppType::Record { .. }
-    ) {
-        return None;
-    }
-    lower_parameter_value(local, layouts, local.name.as_str().into())
-        .ok()
-        .map(|parameter| parameter.program_type())
-}
-
 fn lower_parameter_value(
     parameter: &CppPlace,
     layouts: &BTreeMap<String, crate::languages::interface::RecordLayout>,
@@ -386,7 +371,7 @@ fn lower_parameter_value(
                 .ok_or("C++ record parameter has no checked layout")?;
             Ok(crate::kernel::program_parameter_with_aggregate_layout(
                 binding.clone(),
-                ProgramType::UInt8Pointer,
+                ProgramType::struct_type(name).ptr(),
                 layout.to_kernel_aggregate_layout(),
             ))
         }
@@ -405,26 +390,21 @@ fn lower_parameter_value(
         {
             let element = scalar::reference_element(&parameter.value_type).unwrap();
             Ok(
-                program_parameter(binding.clone(), element_pointer_type(element)?)
+                program_parameter(binding.clone(), element.kind.kernel_type().ptr())
                     .with_pointee_constant(element.is_const),
             )
         }
-        CppType::LvalueReference { pointee } if is_const_int64(pointee) => Ok(program_parameter(
-            binding.clone(),
-            ProgramType::Int64Pointer,
-        )
-        .with_pointee_constant(true)),
+        CppType::LvalueReference { pointee } if is_const_int64(pointee) => {
+            Ok(program_parameter(binding.clone(), ProgramType::Int64.ptr())
+                .with_pointee_constant(true))
+        }
         CppType::LvalueReference { pointee }
             if let CppType::Record { name, is_const, .. } = pointee.as_ref() =>
         {
-            let carrier_type = if layouts.contains_key(name) {
-                ProgramType::Int32Pointer
-            } else {
-                ProgramType::VoidPointer
-            };
+            let carrier_type = ProgramType::struct_type(name).ptr();
             Ok(program_parameter(binding, carrier_type).with_pointee_constant(*is_const))
         }
-        CppType::FunctionPointer { .. } => Ok(program_parameter(
+        pointer if pointer.is_function_pointer() => Ok(program_parameter(
             binding.clone(),
             super::interface::function_pointer_signature(&parameter.value_type)?
                 .pointer_type()
@@ -433,15 +413,11 @@ fn lower_parameter_value(
         pointer @ CppType::Pointer { .. }
             if let Some((_, name)) = scalar::record_pointee(pointer) =>
         {
-            let carrier_type = if layouts.contains_key(name) {
-                ProgramType::Int32Pointer
-            } else {
-                ProgramType::VoidPointer
-            };
+            let carrier_type = ProgramType::struct_type(name).ptr();
             Ok(program_parameter(binding, carrier_type))
         }
         pointer if let Some(is_const) = scalar::void_pointer(pointer) => {
-            Ok(program_parameter(binding.clone(), ProgramType::VoidPointer)
+            Ok(program_parameter(binding.clone(), ProgramType::Void.ptr())
                 .with_pointee_constant(is_const))
         }
         CppType::Pointer { pointee } if Scalar::pointer_element(pointee, true).is_some() => {
@@ -450,8 +426,8 @@ fn lower_parameter_value(
                 Scalar::pointer_element(pointee, true)
                     .unwrap()
                     .kind
-                    .pointer_kernel_type()
-                    .unwrap(),
+                    .kernel_type()
+                    .ptr(),
             )
             .with_pointee_constant(scalar::returns_constant_element(&parameter.value_type)))
         }
@@ -498,6 +474,7 @@ struct LoweringContext<'a> {
     receiver: Option<&'a str>,
     source_unit: &'a str,
     function_name: &'a str,
+    return_type: &'a CppType,
     names: &'a ResolvedNames,
     places: BTreeMap<&'a str, &'a CppPlace>,
     records: &'a super::schema::RecordIndex<'a>,
@@ -738,7 +715,7 @@ impl LoweringContext<'_> {
         derived_place.projections.truncate(derived_path.len());
         let address = crate::kernel::program_expression::cast(
             self.lower_place(&derived_place)?,
-            ProgramType::Int32Pointer,
+            ProgramType::struct_type(&derived).ptr(),
         );
         self.record_binding(
             position,
@@ -852,7 +829,7 @@ impl LoweringContext<'_> {
             crate::instrumentation::record_deterministic_work(1);
             let address = crate::kernel::program_expression::cast(
                 self.lower_place(place)?,
-                ProgramType::Int32Pointer,
+                ProgramType::struct_type(class).ptr(),
             );
             self.record_binding(
                 position,
@@ -949,17 +926,14 @@ impl LoweringContext<'_> {
                     let carrier = BindingName::reference_carrier(local.name.as_str());
                     let (pointer_type, constant) = match &local.value_type {
                         CppType::LvalueReference { pointee }
-                            if matches!(pointee.as_ref(), CppType::Record { .. }) =>
+                            if let CppType::Record { name, is_const, .. } = pointee.as_ref() =>
                         {
-                            (
-                                ProgramType::Int32Pointer,
-                                matches!(pointee.as_ref(), CppType::Record { is_const: true, .. }),
-                            )
+                            (ProgramType::struct_type(name).ptr(), *is_const)
                         }
                         _ => {
                             let element = scalar::reference_element(&local.value_type)
                                 .ok_or("unsupported C++ reference local")?;
-                            (element_pointer_type(element)?, element.is_const)
+                            (element.kind.kernel_type().ptr(), element.is_const)
                         }
                     };
                     Ok(program_seq(
@@ -972,6 +946,20 @@ impl LoweringContext<'_> {
                             constant,
                         ),
                         program_assign(carrier, address),
+                    ))
+                }
+                // A function-pointer local holds `&f` or another pointer.
+                (pointer, CppInitializer::Value { value }) if pointer.is_function_pointer() => {
+                    Ok(program_declare_initialized(
+                        local.name.clone(),
+                        super::interface::function_pointer_signature(&local.value_type)?
+                            .pointer_type()
+                            .to_kernel_type(),
+                        self.lower_expression(value)?,
+                        false,
+                        false,
+                        false,
+                        false,
                     ))
                 }
                 (
@@ -1137,7 +1125,7 @@ impl LoweringContext<'_> {
                     let layout = self.record_layout(&record.name)?;
                     let mut lowered_arguments = vec![crate::kernel::program_expression::cast(
                         crate::kernel::program_expression::variable(local.name.clone()),
-                        ProgramType::Int32Pointer,
+                        ProgramType::struct_type(&record.name).ptr(),
                     )];
                     lowered_arguments.extend(self.lower_call_arguments(callee, arguments)?);
                     Ok(program_seq(
@@ -1159,20 +1147,6 @@ impl LoweringContext<'_> {
                             false,
                             false,
                         ),
-                    ))
-                }
-                // A function-pointer local holds `&f` or another pointer.
-                (CppType::FunctionPointer { .. }, CppInitializer::Value { value }) => {
-                    Ok(program_declare_initialized(
-                        local.name.clone(),
-                        super::interface::function_pointer_signature(&local.value_type)?
-                            .pointer_type()
-                            .to_kernel_type(),
-                        self.lower_expression(value)?,
-                        false,
-                        false,
-                        false,
-                        false,
                     ))
                 }
                 _ => Err(format!(
@@ -1243,9 +1217,9 @@ impl LoweringContext<'_> {
                 };
                 // The allocation comes first and each field's value after it,
                 // as C++17 sequences a new-expression.
-                let object = self.fresh_temporary(ProgramType::Int32Pointer)?;
+                let object = self.fresh_temporary(ProgramType::struct_type(name).ptr())?;
                 let mut result = program_seq(
-                    program_declare(object.clone(), ProgramType::Int32Pointer),
+                    program_declare(object.clone(), ProgramType::struct_type(name).ptr()),
                     ProgramStatement::HeapAllocate {
                         target: (object.clone()),
                         bytes,
@@ -1283,7 +1257,7 @@ impl LoweringContext<'_> {
                     program_typed_store(
                         self.lower_place(target)?,
                         crate::kernel::program_expression::variable(object),
-                        ProgramType::Int32Pointer,
+                        ProgramType::struct_type(name).ptr(),
                     )
                 };
                 Ok(program_seq(result, assignment))
@@ -1304,7 +1278,7 @@ impl LoweringContext<'_> {
                 ..
             } => {
                 let place = self.place(object)?;
-                let (_, offset) = self.records.resolve_path(
+                let (target, offset) = self.records.resolve_path(
                     &place.value_type,
                     object
                         .projections
@@ -1317,7 +1291,7 @@ impl LoweringContext<'_> {
                         crate::kernel::program_expression::variable(self.variable_name(object)),
                         offset,
                     ),
-                    ProgramType::Int32Pointer,
+                    record_address_type(target)?,
                 );
                 let mut lowered = vec![destination];
                 lowered.extend(self.lower_call_arguments(callee, arguments)?);
@@ -1332,7 +1306,7 @@ impl LoweringContext<'_> {
                 // The base subobject's address: the base destructor runs on
                 // it after the class's own destructor body.
                 let place = self.place(object)?;
-                let (_, offset) = self.records.resolve_path(
+                let (target, offset) = self.records.resolve_path(
                     &place.value_type,
                     object
                         .projections
@@ -1347,7 +1321,7 @@ impl LoweringContext<'_> {
                             crate::kernel::program_expression::variable(self.variable_name(object)),
                             offset,
                         ),
-                        ProgramType::Int32Pointer,
+                        record_address_type(target)?,
                     )],
                 ))
             }
@@ -1361,7 +1335,7 @@ impl LoweringContext<'_> {
                 // The base subobject's address: the base constructor runs on
                 // it, before the class's own members.
                 let place = self.place(object)?;
-                let (_, offset) = self.records.resolve_path(
+                let (target, offset) = self.records.resolve_path(
                     &place.value_type,
                     object
                         .projections
@@ -1374,7 +1348,7 @@ impl LoweringContext<'_> {
                         crate::kernel::program_expression::variable(self.variable_name(object)),
                         offset,
                     ),
-                    ProgramType::Int32Pointer,
+                    record_address_type(target)?,
                 );
                 let mut lowered = vec![destination];
                 lowered.extend(self.lower_call_arguments(callee, arguments)?);
@@ -1628,7 +1602,7 @@ impl LoweringContext<'_> {
                 let (prefix, arguments, prepared) = self.normalize_arguments(callee, arguments)?;
                 let mut actual = vec![crate::kernel::program_expression::cast(
                     crate::kernel::program_expression::variable(crate::kernel::CONTRACT_RESULT),
-                    ProgramType::Int32Pointer,
+                    record_address_type(self.return_type)?,
                 )];
                 actual.extend(arguments);
                 Ok(evaluate_then(
@@ -2109,7 +2083,7 @@ impl LoweringContext<'_> {
                 let capture = self.fresh_prepared_argument(name, parameter_name)?;
                 let source = crate::kernel::program_expression::cast(
                     self.lower_place(place)?,
-                    ProgramType::UInt8Pointer,
+                    layout.address_type(),
                 );
                 evaluation = evaluate_then(
                     evaluation,
@@ -2124,7 +2098,7 @@ impl LoweringContext<'_> {
                 );
                 lowered.push(crate::kernel::program_expression::cast(
                     crate::kernel::program_expression::variable(capture.clone()),
-                    ProgramType::UInt8Pointer,
+                    ProgramType::struct_type(name).ptr(),
                 ));
                 temporaries.push(capture);
             } else if matches!(
@@ -2171,7 +2145,7 @@ impl LoweringContext<'_> {
                         0,
                         crate::kernel::program_expression::cast(
                             crate::kernel::program_expression::variable(capture.clone()),
-                            ProgramType::Int32Pointer,
+                            ProgramType::struct_type(name).ptr(),
                         ),
                     );
                     program_call(self.callee_name(callee)?, actual)
@@ -2191,7 +2165,7 @@ impl LoweringContext<'_> {
                 evaluation = evaluate_then(evaluation, materialize);
                 lowered.push(crate::kernel::program_expression::cast(
                     crate::kernel::program_expression::variable(capture.clone()),
-                    ProgramType::UInt8Pointer,
+                    ProgramType::struct_type(name).ptr(),
                 ));
                 temporaries.push(capture);
             } else if let CppCallArgument::Call {
@@ -2338,7 +2312,7 @@ impl LoweringContext<'_> {
                 let input = self.normalize_expression(value)?;
                 (
                     input.prefix,
-                    crate::kernel::program_expression::cast(input.value, ProgramType::UInt8Pointer),
+                    crate::kernel::program_expression::cast(input.value, ProgramType::UInt8.ptr()),
                     input.may_throw,
                 )
             }
@@ -2466,7 +2440,7 @@ impl LoweringContext<'_> {
     fn retain_materialized(&self, binding: &BindingName) -> (ProgramStatement, ProgramExpression) {
         self.retain_value(
             crate::kernel::program_expression::variable(binding.clone()),
-            ProgramType::UInt8Pointer,
+            ProgramType::UInt8.ptr(),
         )
     }
 
@@ -2491,8 +2465,7 @@ impl LoweringContext<'_> {
         crate::instrumentation::record_deterministic_work(1);
         let id =
             LocalBindingId::prepared_argument_for(self.temporary_owner.clone(), ordinal, parameter);
-        id.initialize_program_type(ProgramType::Int32Pointer);
-        id.initialize_struct_name(record);
+        id.initialize_program_type(ProgramType::struct_type(record).ptr());
         Ok(id.into())
     }
 
@@ -2501,12 +2474,7 @@ impl LoweringContext<'_> {
         record: &str,
         prepared_argument: bool,
     ) -> Result<BindingName, String> {
-        let binding = self.fresh_temporary_with(ProgramType::Int32Pointer, prepared_argument)?;
-        binding
-            .local_id()
-            .expect("temporary identity")
-            .initialize_struct_name(record);
-        Ok(binding)
+        self.fresh_temporary_with(ProgramType::struct_type(record).ptr(), prepared_argument)
     }
 
     /// The arguments of a call of `callee`, each with the callee's name for
@@ -2532,12 +2500,15 @@ impl LoweringContext<'_> {
 
     fn lower_cleanup(&self, cleanup: &CppCleanup) -> Result<ProgramStatement, String> {
         let CppCleanup::Destructor { object, callee, .. } = cleanup;
+        let (target, _) = self
+            .records
+            .resolve_path(&self.place(object)?.value_type, &object.projections)?;
         Ok(program_seq(
             program_call(
                 self.callee_name(callee)?,
                 vec![crate::kernel::program_expression::cast(
                     self.lower_place(object)?,
-                    ProgramType::Int32Pointer,
+                    record_address_type(target)?,
                 )],
             ),
             // A completed automatic destructor also ends its object's
@@ -2553,10 +2524,15 @@ impl LoweringContext<'_> {
         parameter: Option<&str>,
     ) -> Result<ProgramExpression, String> {
         match argument {
-            CppCallArgument::RecordCopy { place, .. } => {
+            CppCallArgument::RecordCopy {
+                place, value_type, ..
+            } => {
+                let CppType::Record { name, .. } = value_type else {
+                    return Err("a record argument needs a record type".into());
+                };
                 Ok(crate::kernel::program_expression::cast(
                     self.lower_place(place)?,
-                    ProgramType::UInt8Pointer,
+                    ProgramType::struct_type(name).ptr(),
                 ))
             }
             CppCallArgument::Value { value } => self.lower_expression(value),
@@ -2600,9 +2576,8 @@ impl LoweringContext<'_> {
                             if let CppType::Record { name, is_const, .. } = child {
                                 address = ProgramExpression::Cast {
                                     expression: Box::new(address),
-                                    target_type: ProgramType::Int32Pointer,
+                                    target_type: ProgramType::struct_type(name).ptr(),
                                     integer_mode: crate::kernel::IntegerCastMode::Standard,
-                                    pointee_struct: Some(name.clone()),
                                     pointee_struct_size: None,
                                     pointee_volatile: false,
                                     pointee_constant: *is_const,
@@ -2636,15 +2611,12 @@ impl LoweringContext<'_> {
                     .records
                     .resolve_path(&root.value_type, &place.projections)?;
                 let pointer_type = match value_type {
-                    CppType::Record { .. } | CppType::Integer { bits: 32, .. } => {
-                        ProgramType::Int32Pointer
-                    }
-                    CppType::Integer { bits: 64, .. } => ProgramType::Int64Pointer,
-                    _ => {
-                        return Err(
-                            "C++ reference place has no supported pointer representation".into(),
-                        );
-                    }
+                    CppType::Record { name, .. } => ProgramType::struct_type(name).ptr(),
+                    _ => Scalar::of(value_type)
+                        .ok_or("C++ reference place has no supported pointer representation")?
+                        .kind
+                        .kernel_type()
+                        .ptr(),
                 };
                 Ok(crate::kernel::program_expression::cast(
                     address,
@@ -2775,9 +2747,13 @@ impl LoweringContext<'_> {
                     ))
                 }
                 // A function-pointer variable read to pass it on.
-                (CppType::FunctionPointer { .. }, CppType::FunctionPointer { .. }) => Ok(
-                    crate::kernel::program_expression::variable(self.variable_name(place)),
-                ),
+                (source, target)
+                    if source.is_function_pointer() && target.is_function_pointer() =>
+                {
+                    Ok(crate::kernel::program_expression::variable(
+                        self.variable_name(place),
+                    ))
+                }
                 // A value of an abstract type argument, copied whole.
                 (CppType::Parameter { name, .. }, CppType::Parameter { name: value, .. })
                     if name == value =>
@@ -2835,7 +2811,7 @@ impl LoweringContext<'_> {
                 Ok(
                     crate::kernel::program_expression::cast_with_pointee_qualifiers(
                         address,
-                        ProgramType::Int32Pointer,
+                        ProgramType::struct_type(name).ptr(),
                         false,
                         constant,
                     ),
@@ -2930,7 +2906,7 @@ impl LoweringContext<'_> {
             CppExpression::BytePointerCast { value, .. } => {
                 Ok(crate::kernel::program_expression::cast(
                     self.lower_expression(value)?,
-                    ProgramType::UInt8Pointer,
+                    ProgramType::UInt8.ptr(),
                 ))
             }
             CppExpression::IntegralCast {
@@ -2982,23 +2958,25 @@ impl LoweringContext<'_> {
                 .ok_or("C++ byte view of a symbolic record is outside the supported slice")?;
             // The array lvalue checks the whole footprint without selecting
             // a new subobject. Keep the source pointer's designation/bounds.
-            (pointer, ProgramType::UInt8Array(bytes))
+            (pointer, ProgramType::UInt8.array(bytes))
         } else {
             (pointer, ProgramType::Int32)
         };
         let checked = crate::kernel::program_expression::checked_object_address(
             crate::kernel::program_expression::typed_load(pointer, element),
         );
-        Ok(if matches!(element, ProgramType::UInt8Array(_)) {
-            crate::kernel::program_expression::cast_with_pointee_qualifiers(
-                checked,
-                ProgramType::Int32Pointer,
-                false,
-                matches!(value_type, CppType::LvalueReference { pointee } if matches!(pointee.as_ref(), CppType::Record { is_const: true, .. })),
-            )
-        } else {
-            checked
-        })
+        Ok(
+            if let Some((_, name, constant)) = scalar::record_referent(value_type) {
+                crate::kernel::program_expression::cast_with_pointee_qualifiers(
+                    checked,
+                    ProgramType::struct_type(name).ptr(),
+                    false,
+                    constant,
+                )
+            } else {
+                checked
+            },
+        )
     }
 
     fn record_layout(&self, name: &str) -> Result<AggregateLayout, String> {
@@ -3095,8 +3073,7 @@ impl LoweringContext<'_> {
                     callee.name
                 )
             })?;
-        if place.name != callee.name || !matches!(place.value_type, CppType::FunctionPointer { .. })
-        {
+        if place.name != callee.name || !place.value_type.is_function_pointer() {
             return Err(format!(
                 "C++ call target `{}` is not a function pointer",
                 callee.name
@@ -3217,21 +3194,18 @@ fn lower_binary_value(
 
 fn cpp_return_scalar_type(value_type: &CppType) -> Result<ProgramType, String> {
     if scalar::void_pointer(value_type).is_some() {
-        return Ok(ProgramType::VoidPointer);
+        return Ok(ProgramType::Void.ptr());
     }
-    if scalar::record_pointee(value_type).is_some()
-        || matches!(value_type, CppType::LvalueReference { .. })
-            && scalar::record_referent(value_type).is_some()
-    {
-        return Ok(ProgramType::Int32Pointer);
+    if let Some((_, name, _)) = scalar::record_referent(value_type) {
+        return Ok(ProgramType::struct_type(name).ptr());
     }
     if let CppType::Pointer { pointee } = value_type {
         return Scalar::pointer_element(pointee, true)
-            .and_then(|scalar| scalar.kind.pointer_kernel_type())
+            .map(|scalar| scalar.kind.kernel_type().ptr())
             .ok_or_else(|| "unsupported native C++ pointer result".into());
     }
     if let Some(element) = scalar::reference_element(value_type) {
-        return element_pointer_type(element);
+        return Ok(element.kind.kernel_type().ptr());
     }
     Scalar::mutable_kind(value_type)
         .map(ScalarKind::kernel_type)
@@ -3241,9 +3215,8 @@ fn cpp_return_scalar_type(value_type: &CppType) -> Result<ProgramType, String> {
 fn erase_pointer_type(expression: ProgramExpression, value_type: &CppType) -> ProgramExpression {
     ProgramExpression::Cast {
         expression: Box::new(expression),
-        target_type: ProgramType::VoidPointer,
+        target_type: ProgramType::Void.ptr(),
         integer_mode: crate::kernel::IntegerCastMode::PointerCoercion,
-        pointee_struct: None,
         pointee_struct_size: None,
         pointee_volatile: false,
         pointee_constant: scalar::returns_constant_element(value_type),
@@ -3251,12 +3224,11 @@ fn erase_pointer_type(expression: ProgramExpression, value_type: &CppType) -> Pr
     }
 }
 
-/// The pointer that carries a native reference to `element`.
-fn element_pointer_type(element: Scalar) -> Result<ProgramType, String> {
-    element
-        .kind
-        .pointer_kernel_type()
-        .ok_or_else(|| "unsupported native C++ reference element".into())
+fn record_address_type(value_type: &CppType) -> Result<ProgramType, String> {
+    let CppType::Record { name, .. } = value_type else {
+        return Err("C++ record address requires a nominal declaration".into());
+    };
+    Ok(ProgramType::struct_type(name).ptr())
 }
 
 fn cpp_scalar_kernel_type(value_type: &CppType) -> Result<ProgramType, String> {
@@ -3266,8 +3238,8 @@ fn cpp_scalar_kernel_type(value_type: &CppType) -> Result<ProgramType, String> {
         Ok(kind.kernel_type())
     } else if is_native_object_pointer(value_type) || scalar::void_pointer(value_type).is_some() {
         cpp_return_scalar_type(value_type)
-    } else if scalar::record_pointee(value_type).is_some() {
-        Ok(ProgramType::Int32Pointer)
+    } else if let Some((_, name)) = scalar::record_pointee(value_type) {
+        Ok(ProgramType::struct_type(name).ptr())
     } else {
         Err("unsupported C++ scalar kernel type".into())
     }

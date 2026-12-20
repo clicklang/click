@@ -137,7 +137,7 @@ fn sequence_native_identity_order_hash_and_debug_are_unchanged() {
         crate::kernel::float64(OldMachineTerm::uint64_constant(0x8000000000000000)),
         ProgramValue::typed_pointer(
             Address::symbolic(Variable(10993403)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         ),
     ];
     fn hash(value: &impl Hash) -> u64 {
@@ -494,7 +494,7 @@ fn refinement_sequence_slots_preserve_numeric_projection_and_left_carrier_refusa
         numeric: Box::new(numeric.clone()),
         pointer: Box::new(Pointer::new(
             Address::symbolic(Variable(1_031_849)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         )),
         kind: PointerIntegerKind::Tagged,
     });
@@ -676,7 +676,7 @@ fn algebraic_membership_borrows_the_selected_calls_and_refuses_an_integer_slot()
 fn wide_pointer_membership_keeps_both_counts_cold() {
     let _session = VerificationSession::enter();
     let base = Address::symbolic(Variable(10_993_438));
-    let thin = ProgramValue::typed_pointer(base, ProgramType::UInt8Pointer);
+    let thin = ProgramValue::typed_pointer(base, ProgramType::UInt8.ptr());
     let ProgramValue::Pointer(thin) = thin else {
         panic!("thin pointer");
     };

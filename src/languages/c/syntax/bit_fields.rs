@@ -63,21 +63,18 @@ impl LocalBitFields {
     }
 
     pub(super) fn source_pointer(&self) -> CExpression {
-        let mut pointer = scalar_cast(self.address(), InterfaceType::Int32Pointer);
+        let ty = self
+            .record
+            .storage
+            .record_type()
+            .expect("a named bit-field record");
+        let mut pointer = scalar_cast(self.address(), ty.ptr());
         let CExpression::Cast {
-            struct_name,
-            pointee_constant,
-            ..
+            pointee_constant, ..
         } = &mut pointer
         else {
             unreachable!("pointer cast");
         };
-        *struct_name = self
-            .record
-            .storage
-            .class
-            .as_ref()
-            .map(|class| class.tag().to_owned());
         *pointee_constant = self.read_only;
         pointer
     }
@@ -103,7 +100,7 @@ impl LocalBitFields {
             width,
         };
         if self.read_only {
-            let mut view = scalar_cast(pointer, InterfaceType::UInt8Pointer);
+            let mut view = scalar_cast(pointer, InterfaceType::UInt8.ptr());
             let CExpression::Cast {
                 pointee_constant, ..
             } = &mut view
@@ -135,9 +132,6 @@ impl LocalBitFields {
                 pointer: Box::new(self.scalar_pointer(offset, width)),
                 field_type: ty,
                 pointee_constant: false,
-                field_struct_name: None,
-                function_pointer_signature: None,
-                array_shape: None,
                 source: None,
                 access_class: self.scalar_class(ty),
             },
@@ -170,9 +164,6 @@ impl LocalBitFields {
                 pointer: Box::new(self.byte_address(offset)),
                 field_type: InterfaceType::UInt8,
                 pointee_constant: false,
-                field_struct_name: None,
-                function_pointer_signature: None,
-                array_shape: None,
                 source: None,
                 access_class: Some(crate::kernel::effective_type::CAccessClass::BitFieldByte(
                     mask,
@@ -271,7 +262,6 @@ fn scalar_cast(expression: CExpression, interface_type: InterfaceType) -> CExpre
     CExpression::Cast {
         expression: Box::new(expression),
         interface_type,
-        struct_name: None,
         struct_size: None,
         pointee_volatile: false,
         pointee_constant: false,
@@ -310,8 +300,12 @@ impl Parser {
         ) || field_type.is_constant
             || field_type.is_volatile
             || field_type.enum_name.is_some()
-            || field_type.struct_name.is_some()
-            || field_type.union_name.is_some()
+            || field_type
+                .interface_type
+                .base_type()
+                .struct_name()
+                .is_some()
+            || field_type.interface_type.base_type().union_name().is_some()
             || field_type.aligned_typedef
             || field_type.opaque_builtin
             || field_type.long_double
@@ -378,8 +372,8 @@ impl Parser {
             && storage.fields.values().all(|field| {
                 is_arithmetic_type(field.interface_type)
                     && field.enum_name.is_none()
-                    && field.struct_name.is_none()
-                    && field.union_name.is_none()
+                    && field.interface_type.base_type().struct_name().is_none()
+                    && field.interface_type.base_type().union_name().is_none()
                     && !field.long_double
             });
         for (name, field) in &storage.fields {
@@ -401,6 +395,7 @@ impl Parser {
             }
             fields.push(member);
         }
+        storage = storage.named(&tag);
         storage.bit_field_bytes = Some(members.into());
         self.bit_field_records.insert(
             tag,
@@ -424,8 +419,12 @@ impl Parser {
             );
         }
         self.function_has_bit_fields = true;
-        let record =
-            self.bit_field_records[parsed.struct_name.as_ref().expect("bit-field tag")].clone();
+        let record = self.bit_field_records[parsed
+            .interface_type
+            .base_type()
+            .struct_name()
+            .expect("bit-field tag")]
+        .clone();
         if !record.supports_local_objects {
             return Err(self.error_here(
                 "local bit-field objects require modeled unqualified arithmetic scalar members",
@@ -434,7 +433,7 @@ impl Parser {
         if parsed.volatile_levels != 0 || parsed.aligned_typedef {
             return Err(self.error_here("volatile or aligned bit-field records are not supported"));
         }
-        if parsed.pointer_depth == 1 && parsed.interface_type.is_object_pointer() {
+        if parsed.declarator_stars == 1 && parsed.interface_type.is_object_pointer() {
             return self.parse_local_bit_field_pointer(parsed, &record);
         }
         if !is_plain_struct_type(parsed) || parsed.is_constant {
@@ -517,7 +516,7 @@ impl Parser {
             );
         }
         self.expect(Token::Semicolon)?;
-        let address = scalar_cast(object.address(), InterfaceType::UInt32Pointer);
+        let address = scalar_cast(object.address(), InterfaceType::UInt32.ptr());
         self.reserve_bit_field_carrier_ordinal();
         object.pointer = Some(binding.clone());
         object.read_only = parsed.pointee_constant;
@@ -526,7 +525,7 @@ impl Parser {
         self.local_bit_fields.insert(binding.clone(), object);
         Ok(scalar_declaration(
             binding,
-            InterfaceType::UInt32Pointer,
+            InterfaceType::UInt32.ptr(),
             Some(address),
         ))
     }

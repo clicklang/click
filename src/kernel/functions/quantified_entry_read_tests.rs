@@ -14,7 +14,10 @@ fn fixture(
         AddressOffset::constant(0),
     );
     let state = ExecutionState::new()
-        .with_local("pool", ProgramValue::pointer(pointer.clone()))
+        .with_local(
+            "pool",
+            crate::kernel::test_terms::int32_pointer(pointer.clone()),
+        )
         .with_memory(
             SymbolicMemory::new()
                 .with_block(pointer.base.clone(), 8)
@@ -27,7 +30,7 @@ fn fixture(
         ResourceAccessMode::Own,
         "slot".into(),
         vec![crate::kernel::program_expression::variable("pool")],
-        vec![ProgramType::Int32Pointer],
+        vec![ProgramType::Int32.ptr()],
     );
     let authority = ResourceSpec::new(
         ResourceTerm::PopulationAuthority {
@@ -46,7 +49,7 @@ fn fixture(
     .unwrap();
     let control = CompositeResourceDefinition::new(
         "zz_control",
-        vec![program_parameter("pool", ProgramType::Int32Pointer)],
+        vec![program_parameter("pool", ProgramType::Int32.ptr())],
         None,
         false,
         vec![
@@ -87,7 +90,7 @@ fn fixture(
         ResourceAccessMode::Own,
         "zz_control".into(),
         vec![crate::kernel::program_expression::variable("pool")],
-        vec![ProgramType::Int32Pointer],
+        vec![ProgramType::Int32.ptr()],
     )];
     resources.extend(std::iter::repeat_n(quantity, quantities));
     (state, resources, definitions)
@@ -140,7 +143,8 @@ fn composite_read_projection_requires_positive_ownership() {
         let supplied = ResourceFact::Own(
             Resource::Composite {
                 name: "zz_control".into(),
-                arguments: vec![ProgramValue::pointer(pointer.clone()).into()].into(),
+                arguments: vec![crate::kernel::test_terms::int32_pointer(pointer.clone()).into()]
+                    .into(),
             },
             Box::new(crate::kernel::test_terms::stored(
                 crate::kernel::test_terms::int32_literal(quantity),
@@ -198,7 +202,7 @@ fn symbolic_quantity_keeps_the_entry_field_read_through_materialization() {
         2,
     ));
     let entry = ExecutionState::new()
-        .with_local("pool", ProgramValue::pointer(pool))
+        .with_local("pool", crate::kernel::test_terms::int32_pointer(pool))
         .with_resource_context(ResourceContext::new().unchecked_with_fact(view))
         .begin_function_entry_memory();
     let point = entry.program_point();

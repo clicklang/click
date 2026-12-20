@@ -127,7 +127,7 @@ impl AlgebraicFieldResult {
         }
     }
     pub(super) fn program_compat(&self) -> Option<ProgramValue> {
-        matches!(self.root().ty(), KernelType::Program(ty) if ty.is_pointer())
+        matches!(self.root().ty(), KernelType::Program(ty) if ty.is_thin_pointer())
             .then(|| SpecValue::Shared(self.root().clone()).into_native())
     }
     pub(super) fn with_checked_program(self, value: ProgramValue) -> Self {
@@ -271,7 +271,7 @@ mod storage_tests {
     fn common_algebraic_storage_keeps_imported_and_retained_equality_classes() {
         let _session = VerificationSession::enter();
         let ProgramValue::Pointer(pointer) =
-            crate::kernel::symbolic_call_result(ProgramType::Int32Pointer, Variable(1012100))
+            crate::kernel::symbolic_call_result(ProgramType::Int32.ptr(), Variable(1012100))
         else {
             unreachable!("typed pointer")
         };
@@ -300,7 +300,7 @@ mod storage_tests {
             AlgebraicFieldResult::Shared(right_root)
         );
         let ty = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         )])
         .algebraic_type;
         let constructor = |constant| AlgebraicTerm {

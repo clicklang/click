@@ -9,7 +9,7 @@ fn common_algebraic_equality_visits_shared_constructor_pairs_once() {
         let variants: std::sync::Arc<[AlgebraicVariantType]> = vec![
             AlgebraicVariantType {
                 name: "Leaf".into(),
-                fields: vec![AlgebraicValueType::Program(ProgramType::Int32Pointer)],
+                fields: vec![AlgebraicValueType::Program(ProgramType::Int32.ptr())],
             },
             AlgebraicVariantType {
                 name: "Branch".into(),
@@ -30,7 +30,7 @@ fn common_algebraic_equality_visits_shared_constructor_pairs_once() {
         let pointer = || {
             Pointer::new(
                 Address::symbolic(Variable(999674)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )
         };
         let mut roots = [pointer(), pointer()].map(|pointer| {
@@ -84,7 +84,7 @@ fn exact_call_carrier_equality_and_hash_are_constant_in_carrier_depth_once_keyed
         let pairs = [false, true].map(|qualified| {
             let pointer = Pointer::new(
                 Address::symbolic(Variable(999750)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )
             .with_declared_object_class(qualified.then_some(
                 crate::kernel::effective_type::CAccessClass::Scalar(

@@ -31,10 +31,8 @@ impl PredicateScope<'_> {
         name: &dyn crate::surface::binders::BinderKey,
     ) -> Option<&FunctionParameter> {
         self.parameter(name).filter(|parameter| {
-            matches!(
-                parameter.click_type(),
-                ClickType::Program(_) | ClickType::CObjectPointer { .. }
-            ) && !crate::surface::parameter_is_click_array_ref(parameter)
+            matches!(parameter.click_type(), ClickType::Program(_))
+                && !crate::surface::parameter_is_click_array_ref(parameter)
         })
     }
 }
@@ -69,7 +67,7 @@ impl TypeScope for PredicateScope<'_> {
         let parameter = self
             .parameter(name)
             .filter(|parameter| crate::surface::parameter_is_click_array_ref(parameter))?;
-        crate::surface::click_array_element_type(parameter.interface_type())
+        parameter.interface_type().to_kernel_type().subscript_type()
     }
     fn bound_pointer_pointee_type(
         &self,
@@ -101,24 +99,15 @@ impl TypeScope for PredicateScope<'_> {
     ) -> Option<ClickType> {
         self.parameter(name)
             .map(FunctionParameter::click_type)
-            .filter(|click_type| {
-                matches!(
-                    click_type,
-                    ClickType::Program(_) | ClickType::CObjectPointer { .. }
-                )
-            })
+            .filter(|click_type| matches!(click_type, ClickType::Program(_)))
             .cloned()
     }
-    fn bound_pointer_element(&self, name: &crate::kernel::BindingName) -> Option<PointerElement> {
+    fn bound_pointer_type(&self, name: &crate::kernel::BindingName) -> Option<ProgramType> {
         let parameter = self.value_parameter(&name.named()?.to_string())?;
         match parameter.click_type() {
-            ClickType::CObjectPointer { struct_name, .. } => {
-                Some(PointerElement::Struct(struct_name.clone()))
-            }
             ClickType::Program(interface_type) => {
                 let ty = interface_type.to_kernel_type();
-                ty.is_pointer()
-                    .then(|| PointerElement::Pointee(ty.pointee_type()))
+                ty.is_thin_pointer().then_some(ty)
             }
             _ => None,
         }

@@ -8,10 +8,10 @@ fn callback_qualification_identity_is_exact_at_every_position_and_arity() {
         // supported arity: neither a high bit nor leading zero is lost.
         for mask in 0..(1usize << (arity + 1)) {
             let parameters = (0..arity)
-                .map(|index| (ProgramType::Int8Pointer, mask & (1 << (index + 1)) != 0))
+                .map(|index| (ProgramType::Int8.ptr(), mask & (1 << (index + 1)) != 0))
                 .collect::<Vec<_>>();
             let key = ProgramType::qualified_function_pointer_signature(
-                ProgramType::Int8Pointer,
+                ProgramType::Int8.ptr(),
                 mask & 1 != 0,
                 &parameters,
             );
@@ -21,9 +21,9 @@ fn callback_qualification_identity_is_exact_at_every_position_and_arity() {
     }
     assert_eq!(
         ProgramType::qualified_function_pointer_signature(
-            ProgramType::Int8Pointer,
+            ProgramType::Int8.ptr(),
             true,
-            &[(ProgramType::Int8Pointer, true); 14]
+            &[(ProgramType::Int8.ptr(), true); 14]
         ),
         CallbackSignature::UNSPECIFIED
     );
@@ -46,7 +46,7 @@ fn callback_qualification_identity_is_exact_at_every_position_and_arity() {
 #[test]
 fn callback_signature_codes_cannot_overlap_adjacent_types() {
     assert_ne!(
-        ProgramType::function_pointer_signature(ProgramType::UInt64Pointer, &[ProgramType::UInt8]),
+        ProgramType::function_pointer_signature(ProgramType::UInt64.ptr(), &[ProgramType::UInt8]),
         ProgramType::function_pointer_signature(ProgramType::Void, &[ProgramType::UInt32]),
     );
     let types = [
@@ -54,24 +54,24 @@ fn callback_signature_codes_cannot_overlap_adjacent_types() {
         ProgramType::Int32,
         ProgramType::UInt8,
         ProgramType::UInt32,
-        ProgramType::Int32Pointer,
-        ProgramType::UInt8Pointer,
-        ProgramType::Int32PointerPointer,
-        ProgramType::UInt8PointerPointer,
+        ProgramType::Int32.ptr(),
+        ProgramType::UInt8.ptr(),
+        ProgramType::Int32.ptr().ptr(),
+        ProgramType::UInt8.ptr().ptr(),
         ProgramType::Int8,
         ProgramType::Int16,
         ProgramType::UInt16,
         ProgramType::Int64,
         ProgramType::UInt64,
-        ProgramType::Int8Pointer,
-        ProgramType::Int16Pointer,
-        ProgramType::UInt16Pointer,
-        ProgramType::UInt32Pointer,
-        ProgramType::Int64Pointer,
-        ProgramType::UInt64Pointer,
+        ProgramType::Int8.ptr(),
+        ProgramType::Int16.ptr(),
+        ProgramType::UInt16.ptr(),
+        ProgramType::UInt32.ptr(),
+        ProgramType::Int64.ptr(),
+        ProgramType::UInt64.ptr(),
         ProgramType::Float32,
         ProgramType::Float64,
-        ProgramType::VoidPointer,
+        ProgramType::Void.ptr(),
     ];
     let mut seen = std::collections::BTreeSet::new();
     for result in types {
@@ -87,9 +87,9 @@ fn callback_signature_codes_cannot_overlap_adjacent_types() {
         }
     }
     for arity in 0..=13 {
-        let parameters = vec![ProgramType::VoidPointer; arity];
+        let parameters = vec![ProgramType::Void.ptr(); arity];
         let signature =
-            ProgramType::function_pointer_signature(ProgramType::VoidPointer, &parameters);
+            ProgramType::function_pointer_signature(ProgramType::Void.ptr(), &parameters);
         assert_ne!(signature, CallbackSignature::UNSPECIFIED);
         if arity > 2 {
             assert!(seen.insert(signature));

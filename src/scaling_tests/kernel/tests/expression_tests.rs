@@ -245,7 +245,7 @@ fn stored_pointer_bounds_ignore_unrelated_numeric_classes() {
             SymbolicMemory::new().store(field.clone(), ProgramValue::Pointer(stored.clone()));
         let read = Pointer::from_read(
             stored.address().clone(),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
             &crate::kernel::intern_memory_ref(&memory),
             &field,
         );

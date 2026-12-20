@@ -56,12 +56,12 @@ nothing compares the access type with the object afterwards.
 ## Representation
 
 - **Access class** (`src/kernel/effective_type.rs`, new): `Char`, `Bool`,
-  `Short`, `Int`, `Long`, `LongLong`, `Float`, `Double`, `VoidPointer` and
-  `Pointer(pointee)`. Signedness and qualifiers of a scalar are erased, which
+  `Short`, `Int`, `Long`, `LongLong`, `Float`, `Double` and
+  `Pointer { base, depth }`. Signedness and qualifiers of a scalar are erased, which
   allows exactly what C11 6.5p7 allows for scalars. `Char` reads and writes
   anything. A pointer's class keeps its pointee type, including signedness,
-  and erases only the pointee's qualifiers; `VoidPointer` aliases every
-  pointer class.
+  and erases only the pointee's qualifiers. A depth-one pointer with
+  `CPointeeBase::Void` aliases every pointer class.
 - **Object type:** a scalar class, a struct or union (translation-unit-qualified
   tag, size, members by offset), or an array of an object type.
 - **Built in the frontend** from `CType` and `CStructLayout` next to

@@ -10,7 +10,7 @@ fn call(name: &str, arguments: Vec<PureFunctionArgument>) -> Address {
 fn argument(pointer: Address) -> PureFunctionArgument {
     PureFunctionArgument::Value(ProgramValue::typed_pointer(
         pointer,
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     ))
 }
 
@@ -22,11 +22,11 @@ fn rewriting_an_opaque_pointer_application_to_zero_gives_a_typed_null() {
         vec![argument(Address::symbolic(Variable(1008327)))],
     );
     let null = Address::null();
-    let pointer = Pointer::new(address.clone(), ProgramType::Int32Pointer);
+    let pointer = Pointer::new(address.clone(), ProgramType::Int32.ptr());
     let value = ProgramValue::Pointer(pointer.clone());
     assert_eq!(
         TermRewrite::for_pointer_exact(&address, &null).value(&value),
-        ProgramValue::typed_pointer(null.clone(), ProgramType::Int32Pointer),
+        ProgramValue::typed_pointer(null.clone(), ProgramType::Int32.ptr()),
     );
 
     let origin = Address::symbolic(Variable(1008328));
@@ -54,8 +54,8 @@ fn rewriting_an_exact_scalar_read_keeps_its_named_point() {
     };
     let original = read(&point, &source);
     let expected = read(&point, &target);
-    let source_pointer = Pointer::new(source.clone(), ProgramType::UInt64Pointer);
-    let target_pointer = Pointer::new(target.clone(), ProgramType::UInt64Pointer);
+    let source_pointer = Pointer::new(source.clone(), ProgramType::UInt64.ptr());
+    let target_pointer = Pointer::new(target.clone(), ProgramType::UInt64.ptr());
     for mut rewrite in [
         TermRewrite::for_pointer_exact(&source, &target),
         TermRewrite::for_pointer_value_exact(&source_pointer, &target_pointer),
@@ -115,8 +115,8 @@ fn rewriting_a_scalar_store_read_keeps_its_program_point() {
     assert!(version.indexed_stored_value().is_some());
     let original = OldMachineTerm::read_named(version.clone(), Box::new(source.clone()), kind);
 
-    let source_pointer = Pointer::new(source.clone(), ProgramType::Int32Pointer);
-    let target_pointer = Pointer::new(target.clone(), ProgramType::Int32Pointer);
+    let source_pointer = Pointer::new(source.clone(), ProgramType::Int32.ptr());
+    let target_pointer = Pointer::new(target.clone(), ProgramType::Int32.ptr());
     for mut rewrite in [
         TermRewrite::for_pointer_exact(&source, &target),
         TermRewrite::for_pointer_value_exact(&source_pointer, &target_pointer),
@@ -195,7 +195,7 @@ fn pure_pointer_arguments_respect_match_binders_and_avoid_capture() {
     let free = Variable(501);
     let variants: std::sync::Arc<[AlgebraicVariantType]> = vec![AlgebraicVariantType {
         name: "Node".into(),
-        fields: vec![AlgebraicValueType::Program(ProgramType::Int32Pointer)],
+        fields: vec![AlgebraicValueType::Program(ProgramType::Int32.ptr())],
     }]
     .into();
     let algebraic_type = AlgebraicType {
@@ -221,7 +221,7 @@ fn pure_pointer_arguments_respect_match_binders_and_avoid_capture() {
             variant: "Node".into(),
             bindings: vec![AlgebraicValue::Program(ProgramValue::typed_pointer(
                 Address::symbolic(bound),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             ))],
             body: OldMachineTerm::ClickFunctionApplication {
                 name: "observe".into(),
@@ -316,7 +316,7 @@ mod scaling_tests {
 fn numeric_pointer_rewrites_preserve_origin_and_selected_bounds() {
     let source = Address::symbolic(Variable(420));
     let target = Address::new("target".into(), AddressOffset::constant(0));
-    let original = Pointer::new(source.clone(), ProgramType::Int32Pointer)
+    let original = Pointer::new(source.clone(), ProgramType::Int32.ptr())
         .with_bounds(Some(SubobjectBounds::new(source.clone(), 4u32.into())));
     for mut rewrite in [
         TermRewrite::for_pointer_address_variable(Variable(420), &target),
@@ -333,7 +333,7 @@ fn numeric_pointer_rewrites_preserve_origin_and_selected_bounds() {
         assert_eq!(result.bounds().unwrap().start(), &target);
         assert_ne!(
             result,
-            Pointer::new(target.clone(), ProgramType::Int32Pointer)
+            Pointer::new(target.clone(), ProgramType::Int32.ptr())
         );
     }
 }
@@ -342,12 +342,12 @@ fn numeric_pointer_rewrites_preserve_origin_and_selected_bounds() {
 fn full_pointer_rewrite_changes_read_storage_without_inventing_its_origin() {
     let _session = crate::kernel::VerificationSession::enter();
     let memory = intern_memory(SymbolicMemory::new());
-    let p = Pointer::new(Address::symbolic(Variable(421)), ProgramType::Int32Pointer);
-    let q = Pointer::new(Address::symbolic(Variable(422)), ProgramType::Int32Pointer);
+    let p = Pointer::new(Address::symbolic(Variable(421)), ProgramType::Int32.ptr());
+    let q = Pointer::new(Address::symbolic(Variable(422)), ProgramType::Int32.ptr());
     let other = Address::symbolic(Variable(423));
     let read = Pointer::from_read(
         other.clone(),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
         &memory,
         p.address(),
     );
@@ -368,7 +368,7 @@ fn full_pointer_rewrite_changes_read_storage_without_inventing_its_origin() {
     // Matching the pointee address does not match the read's storage cell.
     let read = Pointer::from_read(
         p.address().clone(),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
         &memory,
         &other,
     );
@@ -386,12 +386,12 @@ fn memory_relationship_rewrite_transports_only_a_complete_pointer_carrier() {
     let storage = Address::symbolic(Variable(424_100));
     let source = Pointer::from_read(
         Address::symbolic(Variable(424_101)),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
         &retained_state,
         &storage,
     );
     let target_base = Address::new(AddressBase::Heap(424_102), AddressOffset::constant(0));
-    let target = Pointer::new(target_base.clone(), ProgramType::Int32Pointer)
+    let target = Pointer::new(target_base.clone(), ProgramType::Int32.ptr())
         .with_bounds(Some(SubobjectBounds::new(target_base, 4u32.into())));
     let relationship = |value: &Pointer| Proposition::ResourceContains {
         parent: Box::new(Resource::Composite {
@@ -433,19 +433,19 @@ fn a_full_pointer_rewrite_does_not_adopt_another_read_carrier_at_the_same_addres
     let raw = Address::symbolic(Variable(424_110));
     let source = Pointer::from_read(
         raw.clone(),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
         &retained_state,
         &Address::symbolic(Variable(424_111)),
     );
     let unrelated = Pointer::from_read(
         raw,
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
         &retained_state,
         &Address::symbolic(Variable(424_112)),
     );
     let target = Pointer::new(
         Address::new(AddressBase::Heap(424_113), AddressOffset::constant(0)),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     );
     let input = Proposition::ResourceSeparate {
         left: Box::new(Resource::Memory(MemoryRange::from_pointer_value(
@@ -483,7 +483,7 @@ fn full_program_argument_pointer_rewrite_reaches_a_displaced_copy() {
                 AddressBase::ExternalArgument,
                 AddressOffset::scale_int32(OldMachineTerm::var(Variable(id)), 1),
             ),
-            ProgramType::UInt8Pointer,
+            ProgramType::UInt8.ptr(),
         )
     };
     let base = parameter(916_201);
@@ -518,10 +518,10 @@ fn full_program_argument_pointer_rewrite_reaches_a_displaced_copy() {
 fn displaced_symbolic_pointer_rewrite_keeps_selected_bounds() {
     let source = Pointer::new(
         Address::symbolic(Variable(916_211)),
-        ProgramType::UInt8Pointer,
+        ProgramType::UInt8.ptr(),
     );
     let target_address = Address::symbolic(Variable(916_212));
-    let target = Pointer::new(target_address.clone(), ProgramType::UInt8Pointer).with_bounds(Some(
+    let target = Pointer::new(target_address.clone(), ProgramType::UInt8.ptr()).with_bounds(Some(
         SubobjectBounds::new(target_address.clone(), 4u32.into()),
     ));
     let shifted = source
@@ -576,7 +576,7 @@ fn displaced_program_argument_rewrite_inherits_known_replacement_bounds() {
                 AddressBase::ExternalArgument,
                 AddressOffset::scale_int32(OldMachineTerm::var(Variable(id)), 1),
             ),
-            ProgramType::UInt8Pointer,
+            ProgramType::UInt8.ptr(),
         )
     };
     let source = parameter(916_241);
@@ -602,19 +602,19 @@ fn displaced_program_argument_rewrite_inherits_known_replacement_bounds() {
 fn displaced_original_pointer_keeps_its_bounds_beside_a_view_equality() {
     let original = Pointer::new(
         Address::symbolic(Variable(916_251)),
-        ProgramType::UInt8Pointer,
+        ProgramType::UInt8.ptr(),
     );
     let other = Pointer::new(
         Address::symbolic(Variable(916_252)),
-        ProgramType::UInt8Pointer,
+        ProgramType::UInt8.ptr(),
     );
     let source_view = original
         .clone()
-        .with_type(ProgramType::VoidPointer)
+        .with_type(ProgramType::Void.ptr())
         .with_bounds_owner(None);
     let target_view = other
         .clone()
-        .with_type(ProgramType::VoidPointer)
+        .with_type(ProgramType::Void.ptr())
         .with_bounds_owner(None);
     let input = original
         .clone()
@@ -634,18 +634,18 @@ fn displaced_original_pointer_keeps_its_bounds_beside_a_view_equality() {
 #[test]
 fn displaced_copy_keeps_a_domain_not_named_by_the_full_equality() {
     let numeric = Address::symbolic(Variable(916_261));
-    let original = Pointer::new(numeric.clone(), ProgramType::UInt8Pointer)
+    let original = Pointer::new(numeric.clone(), ProgramType::UInt8.ptr())
         .with_bounds(Some(SubobjectBounds::new(numeric.clone(), 4u32.into())));
     let memory = intern_memory(SymbolicMemory::new());
     let source = Pointer::from_read(
         numeric.clone(),
-        ProgramType::UInt8Pointer,
+        ProgramType::UInt8.ptr(),
         &memory,
         &Address::symbolic(Variable(916_263)),
     );
     let target = Pointer::new(
         Address::symbolic(Variable(916_262)),
-        ProgramType::UInt8Pointer,
+        ProgramType::UInt8.ptr(),
     );
     let input = original.clone().with_address(numeric.offset_by_bytes(1));
     let ProgramValue::Pointer(actual) =

@@ -181,7 +181,7 @@ mod tests {
                 );
                 let cast = Pointer::from_read_at(
                     Address::from_integer_address(bits).expect("written numeric pointer address"),
-                    ProgramType::UInt64Pointer,
+                    ProgramType::UInt64.ptr(),
                     &point,
                     &cell,
                 );
@@ -206,7 +206,7 @@ mod tests {
             let address = Address::from_integer_address(OldMachineTerm::var(declared))
                 .expect("raw declared address spelling");
             let cast =
-                Pointer::from_read_at(address.clone(), ProgramType::UInt64Pointer, &point, &cell);
+                Pointer::from_read_at(address.clone(), ProgramType::UInt64.ptr(), &point, &cell);
             let root = cast
                 .integer_cast_operand()
                 .unwrap()
@@ -236,7 +236,7 @@ mod tests {
         let written = Address::symbolic(Variable(1_099_733));
         let selected = Address::symbolic(Variable(1_099_734));
         let target = Address::symbolic(Variable(1_099_735));
-        let pointee = ProgramType::UInt64Pointer;
+        let pointee = ProgramType::UInt64.ptr();
         let pointer = Pointer::new(target.offset_by_bytes(8), pointee)
             .with_provenance(target.clone())
             .with_bounds(Some(SubobjectBounds::constant(target, 24)));

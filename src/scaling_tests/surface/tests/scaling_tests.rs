@@ -8808,7 +8808,7 @@ fn recorded_value_names_index_only_the_locals_each_point_changes() {
             // resource instance with one field.
             state = state.with_local(
                 "p",
-                ProgramValue::typed_pointer(block_pointer(index), ProgramType::Int32Pointer),
+                ProgramValue::typed_pointer(block_pointer(index), ProgramType::Int32.ptr()),
             );
             let resources =
                 state
@@ -11101,7 +11101,7 @@ fn recorded_pointer_call_results_scale_and_follow_replacement() {
         let value = |index: u64| {
             ProgramValue::typed_pointer(
                 Address::symbolic(Variable(710_000 + index)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )
         };
         for index in 0..size {

@@ -2035,7 +2035,7 @@ mod tests {
             };
             **expression = ProgramExpression::value(ProgramValue::typed_pointer(
                 Address::null(),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             ));
 
             let source = source_click_proposition(proposition);
@@ -2240,7 +2240,6 @@ mod tests {
     fn array_field_read_through_an_erased_pointer_keeps_its_element_type() {
         let read = SyntaxTerm::Index(
             Box::new(SyntaxTerm::Field {
-                pointee_struct: None,
                 base: Box::new(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                     "p".into(),
                 ))),
@@ -2251,7 +2250,7 @@ mod tests {
                         pointer: Box::new(ProgramExpression::Variable("p".into())),
                         bytes: 4.into(),
                     }),
-                    value_type: ProgramType::UInt32Array(3),
+                    value_type: ProgramType::UInt32.array(3),
                     volatile: false,
                     pointee_constant: false,
                     access_class: None,

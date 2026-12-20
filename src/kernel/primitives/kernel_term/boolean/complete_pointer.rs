@@ -100,8 +100,13 @@ impl SharedPointer {
             return PointerEqualityKind::Address;
         }
         if same_domain()
-            || (matches!(a.program_type, ProgramType::FunctionPointer(_))
-                && matches!(b.program_type, ProgramType::FunctionPointer(_)))
+            || (matches!(
+                a.program_type,
+                ProgramType::Pointer(interned!(ProgramType::Function(_)))
+            ) && matches!(
+                b.program_type,
+                ProgramType::Pointer(interned!(ProgramType::Function(_)))
+            ))
         {
             if a.address.integer_address_word().is_some()
                 || b.address.integer_address_word().is_some()
@@ -270,7 +275,7 @@ mod tests {
                 AddressOffset::constant(0),
             ),
         ] {
-            let raw = Pointer::new(pointer, ProgramType::Int32Pointer);
+            let raw = Pointer::new(pointer, ProgramType::Int32.ptr());
             values.push(raw.clone());
             values.push(raw.clone());
             values.push(raw.clone().with_root_bounds());
@@ -295,11 +300,11 @@ mod tests {
                 AddressBase::FunctionSymbolic(Variable(999101)),
                 AddressOffset::constant(0),
             ),
-            ProgramType::FunctionPointer(CallbackSignature::UNSPECIFIED),
+            ProgramType::Function(CallbackSignature::UNSPECIFIED).ptr(),
         ));
         values.push(Pointer::new(
             Address::symbolic(Variable(999101)),
-            ProgramType::VoidPointer,
+            ProgramType::Void.ptr(),
         ));
         values
     }
@@ -348,7 +353,7 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = Pointer::new(
             Address::symbolic(Variable(999131)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let addr = Address::symbolic(Variable(999132));
         let read = crate::kernel::eval::load_variable_for_exact_cell(
@@ -459,7 +464,7 @@ mod tests {
                     &value.clone(),
                     &Pointer::new(
                         Address::symbolic(Variable(999111)),
-                        ProgramType::Int32Pointer,
+                        ProgramType::Int32.ptr(),
                     ),
                 );
                 for nested in [false, true] {
@@ -524,9 +529,9 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let value = Pointer::new(
             Address::symbolic(Variable(999130)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
-        let null = Pointer::new(Address::null(), ProgramType::Int32Pointer);
+        let null = Pointer::new(Address::null(), ProgramType::Int32.ptr());
         let expected = StoredConditionTerm::written_address_equal(
             &value.address().clone(),
             &null.address().clone(),
@@ -556,13 +561,13 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let value = Pointer::new(
             Address::symbolic(Variable(999120)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let roots = [value.clone(), value].map(|value| {
             KernelTermImport::default().stored_condition(
                 &StoredConditionTerm::written_pointer_equal(
                     &value,
-                    &Pointer::new(Address::null(), ProgramType::Int32Pointer),
+                    &Pointer::new(Address::null(), ProgramType::Int32.ptr()),
                 ),
             )
         });
@@ -601,7 +606,7 @@ mod tests {
                 let guard = KernelTermImport::default().stored_condition(
                     &StoredConditionTerm::written_pointer_equal(
                         &value.clone(),
-                        &Pointer::new(Address::null(), ProgramType::Int32Pointer),
+                        &Pointer::new(Address::null(), ProgramType::Int32.ptr()),
                     ),
                 );
                 SharedMachineIntegerTerm::observe_shared(
@@ -646,8 +651,8 @@ mod tests {
             );
             KernelTermImport::default().stored_condition(
                 &StoredConditionTerm::written_pointer_equal(
-                    &Pointer::new(pointer, ProgramType::Int32Pointer),
-                    &Pointer::new(Address::null(), ProgramType::Int32Pointer),
+                    &Pointer::new(pointer, ProgramType::Int32.ptr()),
+                    &Pointer::new(Address::null(), ProgramType::Int32.ptr()),
                 ),
             )
         });

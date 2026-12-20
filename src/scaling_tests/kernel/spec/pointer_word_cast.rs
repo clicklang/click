@@ -8,7 +8,7 @@ fn checked_pointer_word_cast_uses_only_the_selected_store_and_alias() {
         let written = Address::symbolic(Variable(1_099_840));
         let selected = Address::symbolic(Variable(1_099_841));
         let target = Address::symbolic(Variable(1_099_842));
-        let pointer = Pointer::new(target.clone(), ProgramType::UInt64Pointer)
+        let pointer = Pointer::new(target.clone(), ProgramType::UInt64.ptr())
             .with_bounds(Some(SubobjectBounds::constant(target.clone(), 24)));
         let mut memory = SymbolicMemory::new();
         let mut assumptions = PureFactContext::new();
@@ -46,7 +46,7 @@ fn checked_pointer_word_cast_uses_only_the_selected_store_and_alias() {
         let word = OldMachineTerm::read_named(point.clone(), selected.clone(), kind);
         let cast = Pointer::from_read_at(
             Address::from_integer_address(word).expect("test value reconstructs a numeric address"),
-            ProgramType::UInt64Pointer,
+            ProgramType::UInt64.ptr(),
             &point,
             &selected,
         );

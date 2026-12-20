@@ -71,7 +71,7 @@ mod tests {
         let p = get();
         assert_eq!(
             format!("{:x}", Sha256::digest(p.semantic_identity().as_bytes())),
-            "14609af1cfef5248d6b05bc66b7636b04990b84950f6d9d521f82b152b284784"
+            "4a0c789c7b81dead3dfc6c634542b5a037eb678e1e948bdc025ea1923f8e4ca7"
         );
         assert!(
             include_str!("../../../Cargo.toml")

@@ -345,7 +345,6 @@ fn simple_statement_transition_does_not_transport_facts_automatically() {
         &crate::surface::PureFactList::from(vec![fact.clone()]),
         &statement,
         &ExecutionEnvironment::new(),
-        None,
         ExecutionSemantics::APPLY_VERIFIED_RULES,
         "simple transition test",
         &mut next_opaque_call,
@@ -1153,21 +1152,19 @@ fn synthesizes_loaded_pointer_equality_as_pointer_comparison() {
     let read = Address::loaded_value_at(&state.program_point(), &owner);
     let proposition = Proposition::condition_is(
         StoredConditionTerm::reduced_pointer_equal(
-            &crate::kernel::Pointer::new(read, ProgramType::Int32Pointer),
-            &crate::kernel::Pointer::new(data.clone(), ProgramType::Int32Pointer),
+            &crate::kernel::Pointer::new(read, ProgramType::Int32.ptr()),
+            &crate::kernel::Pointer::new(data.clone(), ProgramType::Int32.ptr()),
         ),
         true,
     );
     let parameters = [
         crate::languages::interface::ImportedParameter::new(
-            InterfaceType::Int32Pointer,
+            InterfaceType::Int32.ptr(),
             "owner".to_string(),
-            None,
         ),
         crate::languages::interface::ImportedParameter::new(
-            InterfaceType::Int32Pointer,
+            InterfaceType::Int32.ptr(),
             "data".to_string(),
-            None,
         ),
     ];
     let arguments = [
@@ -1190,10 +1187,10 @@ fn synthesizes_loaded_pointer_equality_as_pointer_comparison() {
             &surface,
             SyntaxProposition::Comparison {
                 left: SyntaxTerm::MemoryLoad {
-                    value_type: ProgramType::Pointer,
+                    value_type: ProgramType::Pointer(interned!(ProgramType::Opaque)),
                     ..
                 } | SyntaxTerm::ProgramExpression(ProgramExpression::TypedLoad {
-                    value_type: ProgramType::Pointer,
+                    value_type: ProgramType::Pointer(interned!(ProgramType::Opaque)),
                     ..
                 }),
                 operator: ComparisonOperator::Equal,
@@ -1217,15 +1214,14 @@ fn synthesizes_a_reassigned_pointer_parameter_at_entry() {
     let current = Address::symbolic(Variable(44));
     let proposition = Proposition::condition_is(
         StoredConditionTerm::reduced_pointer_equal(
-            &crate::kernel::Pointer::new(passed.clone(), ProgramType::Int32Pointer),
-            &crate::kernel::Pointer::new(current.clone(), ProgramType::Int32Pointer),
+            &crate::kernel::Pointer::new(passed.clone(), ProgramType::Int32.ptr()),
+            &crate::kernel::Pointer::new(current.clone(), ProgramType::Int32.ptr()),
         ),
         true,
     );
     let parameters = [crate::languages::interface::ImportedParameter::new(
-        InterfaceType::Int32Pointer,
+        InterfaceType::Int32.ptr(),
         "p".to_string(),
-        None,
     )];
     let arguments = [ProgramExpression::value(ProgramValue::pointer(
         passed.clone(),
@@ -1266,19 +1262,16 @@ fn synthesizes_dynamically_indexed_pointer_offset_equality() {
     );
     let parameters = [
         crate::languages::interface::ImportedParameter::new(
-            InterfaceType::Int32Pointer,
+            InterfaceType::Int32.ptr(),
             "owner".to_string(),
-            None,
         ),
         crate::languages::interface::ImportedParameter::new(
-            InterfaceType::Int32Pointer,
+            InterfaceType::Int32.ptr(),
             "data".to_string(),
-            None,
         ),
         crate::languages::interface::ImportedParameter::new(
             InterfaceType::Int32,
             "index".to_string(),
-            None,
         ),
     ];
     let arguments = [

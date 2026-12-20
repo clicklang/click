@@ -343,7 +343,7 @@ fn pointer_conditional_handoffs_keep_selected_roots_metadata_and_refusals() {
     let _session = VerificationSession::enter();
     let pointer = Pointer::new(
         Address::symbolic(Variable(1026100)),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     );
     let native = SpecValue::Native(ProgramValue::Pointer(pointer.clone()));
     let shared = native.clone().retain_pointer_result();
@@ -375,7 +375,7 @@ fn pointer_conditional_handoffs_keep_selected_roots_metadata_and_refusals() {
     }
     let distinct = SpecValue::Native(ProgramValue::Pointer(Pointer::new(
         Address::symbolic(Variable(1026102)),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     )));
     for retain in [false, true] {
         assert!(

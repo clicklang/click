@@ -4019,7 +4019,7 @@ mod tests {
         let _ = state
             .with_memory(later)
             .program_point()
-            .symbolic_pointer_version_load(&to, ProgramType::Int32Pointer);
+            .symbolic_pointer_version_load(&to, ProgramType::Int32.ptr());
         let goal = Proposition::condition_is(
             StoredConditionTerm::address_equal(&input.offset_by_bytes(8), &from.clone()),
             true,
@@ -4461,14 +4461,14 @@ mod tests {
         let point = ProgramPoint::at(&crate::kernel::intern_memory(SymbolicMemory::new()));
         let count =
             crate::kernel::eval::scalar_read_for_exact_cell_at(&point, &from, LoadKind::Bits64, 8);
-        let wide = Pointer::new(from.clone(), ProgramType::Int32Pointer)
+        let wide = Pointer::new(from.clone(), ProgramType::Int32.ptr())
             .with_provenance(from.clone())
             .with_bounds(Some(SubobjectBounds::constant(from.clone(), 32)))
             .with_bounds_owner(Some(from.clone()))
             .with_element_count(count);
         let other = Pointer::new(
             Address::symbolic(Variable(982893)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let root = KernelTerm::pointer_equal_raw([wide.into_shared(), other.clone().into_shared()]);
         let premise = Proposition::condition_is(
@@ -4520,7 +4520,7 @@ mod tests {
         let to = Address::symbolic(Variable(982895));
         let owner = Address::symbolic(Variable(982896));
         let pointer = |address: &Address| {
-            Pointer::new(address.clone(), ProgramType::Int32Pointer)
+            Pointer::new(address.clone(), ProgramType::Int32.ptr())
                 .with_provenance(owner.clone())
                 .with_bounds_owner(Some(owner.clone()))
         };
@@ -4551,7 +4551,7 @@ mod tests {
     fn full_pointer_premise_preserves_provenance_and_count() {
         let _session = VerificationSession::enter();
         let wide = |id, count| {
-            Pointer::new(Address::symbolic(Variable(id)), ProgramType::Int32Pointer)
+            Pointer::new(Address::symbolic(Variable(id)), ProgramType::Int32.ptr())
                 .with_provenance(Address::symbolic(Variable(id + 1)))
                 .with_element_count(OldMachineTerm::uint64_constant(count))
         };
@@ -6062,10 +6062,10 @@ mod numeric_address_annotation_tests {
                 .proposition(),
             &equality,
         );
-        let left = Pointer::new(p.clone(), ProgramType::Int32Pointer)
+        let left = Pointer::new(p.clone(), ProgramType::Int32.ptr())
             .with_bounds(Some(SubobjectBounds::constant(p, 4)));
         for width in [4, 8] {
-            let right = Pointer::new(q.clone(), ProgramType::Int32Pointer)
+            let right = Pointer::new(q.clone(), ProgramType::Int32.ptr())
                 .with_bounds(Some(SubobjectBounds::constant(q.clone(), width)));
             assert!(!facts.assumptions().pointer_provenance_match(&left, &right));
         }
@@ -6120,11 +6120,11 @@ mod numeric_pointer_rewrite_tests {
             ))
             .expect("numeric test address")
         };
-        let left = Pointer::new(masked(source.clone()), ProgramType::Int32Pointer)
+        let left = Pointer::new(masked(source.clone()), ProgramType::Int32.ptr())
             .with_provenance(Address::symbolic(Variable(998_833)));
         let right = Pointer::new(
             Address::symbolic(Variable(998_832)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let goal = Proposition::condition_is(
             StoredConditionTerm::written_pointer_equal(&left, &right),

@@ -1,7 +1,7 @@
-# A bare struct subscript reads the first word
+# A struct subscript cannot stand in for its first field
 
-Struct field subscripts use the element address. The existing bare subscript
-syntax reads its first int32 word, including through a struct pointer field.
+The result is an integer. The subscript selects a complete `struct node`,
+even though its first field has the right scalar type.
 
 ```c filename=struct_word.c
 struct node { int value; struct node *left; struct node *right; };
@@ -20,5 +20,5 @@ int32 child_value(struct node* node) {
 ```
 
 ```expect
-pass
+fail: a subscript of `struct node` yields a struct
 ```

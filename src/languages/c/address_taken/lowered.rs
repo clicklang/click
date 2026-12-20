@@ -239,10 +239,10 @@ mod tests {
     #[test]
     fn imported_addressability_tracks_captures_escapes_and_arrays() {
         let first = imported(program_seq(
-            program_declare("capture", ProgramType::Int32Pointer),
+            program_declare("capture", ProgramType::Int32.ptr()),
             program_seq(
                 program_declare("escaped", ProgramType::Int32),
-                program_declare("array", ProgramType::Int32Array(2)),
+                program_declare("array", ProgramType::Int32.array(2)),
             ),
         ));
         let second = imported(program_call(

@@ -262,10 +262,14 @@ pub(super) enum ShadowRestore {
         name: String,
         field: ResourceFieldAccess,
     },
-    /// The struct layout `name` had before a binder gave or took one.
-    StructParam {
+    /// The declared type a scoped binder replaced.
+    SpecType {
         name: String,
-        previous: Option<String>,
+        previous: Option<InterfaceType>,
+    },
+    ArmType {
+        name: String,
+        previous: Option<AlgebraicFieldType>,
     },
     /// The resource instance `name` named before a binder bound it.
     InstanceBinding {
@@ -309,8 +313,6 @@ pub(super) enum NameKind {
     IntegerLet,
     /// Any parameter of the theorem being parsed.
     TheoremParameter,
-    /// A C parameter of `void*` type.
-    VoidPointerParameter,
     /// A C parameter that is an array of structs.
     StructArrayParameter,
     /// A C++ or Rust reference parameter, which names what it refers to.
@@ -321,7 +323,7 @@ pub(super) enum NameKind {
     InductionHypothesis,
 }
 
-const KINDS: usize = 10;
+const KINDS: usize = 9;
 
 impl NameKind {
     /// The kinds that bind a value a proposition can read by name, which a
@@ -352,11 +354,10 @@ impl NameKind {
             NameKind::IntegerParameter => 2,
             NameKind::IntegerLet => 3,
             NameKind::TheoremParameter => 4,
-            NameKind::VoidPointerParameter => 5,
-            NameKind::StructArrayParameter => 6,
-            NameKind::ReferenceParameter => 7,
-            NameKind::TypeParameter => 8,
-            NameKind::InductionHypothesis => 9,
+            NameKind::StructArrayParameter => 5,
+            NameKind::ReferenceParameter => 6,
+            NameKind::TypeParameter => 7,
+            NameKind::InductionHypothesis => 8,
         }
     }
 }
@@ -371,27 +372,19 @@ pub(super) struct NameTable {
     /// In a resource that declares no fields and names a child: the hidden
     /// parent field that holds each `child.field`.
     pub(super) hidden_child_fields: BTreeMap<(String, String), ResourceFieldAccess>,
-    pub(super) struct_params: BTreeMap<String, String>,
+    pub(super) spec_types: BinderMap<InterfaceType>,
     pub(super) program_parameter_types: BinderMap<InterfaceType>,
-    /// The struct each `void *` parameter has been cast to so far; the
-    /// parameters themselves are `NameKind::VoidPointerParameter` names.
+    /// The struct each `void *` parameter has been cast to so far.
     pub(super) parameter_struct_casts: BTreeMap<String, String>,
     pub(super) aggregate_objects: BTreeMap<String, String>,
-    pub(super) global_array_shapes: BTreeMap<String, GlobalArrayShape>,
+    pub(super) global_arrays: BTreeMap<String, StorageDeclaration>,
     pub(super) algebraic_params: BTreeMap<String, (AlgebraicTypeApplication, usize)>,
-    /// The parameters of the declaration being parsed whose type is the
-    /// built-in slice type (`design/rust-slice-values.md`): each is one
-    /// value whose methods, `s.len()` and `s[i]`, resolve by that type.
-    pub(super) slice_value_params: BTreeSet<String>,
     /// The C names (parameters, locals and file-scope objects) visible to the
     /// C function block being parsed. `true` and `false` are specification
     /// literals unless one of these names spells them.
     pub(super) program_object_names: Option<std::sync::Arc<BTreeSet<String>>>,
     /// The constructor bindings of the match arm currently being parsed, with
-    /// their declared field types. A struct-pointer binding is also in
-    /// `struct_params`; the others are here only so using one as a
-    /// memory base is refused by name instead of lowering to a width-unknown
-    /// load.
+    /// their declared types for member lookup and diagnostics.
     pub(super) arm_binding_types: BTreeMap<String, AlgebraicFieldType>,
     /// The facts `have name: P` named, visible from the `have` to the end
     /// of its block, nested blocks included. A citation by name is read as
@@ -511,21 +504,26 @@ impl NameTable {
         self.undo.push(ShadowRestore::PointAlias { name, previous });
     }
 
-    /// Gives `name` the layout of struct `layout`, or none, until the open
-    /// scope ends.
-    pub(super) fn set_scoped_struct_param(
+    /// Keep outer constructor bindings visible inside a nested match.
+    pub(super) fn bind_arm_type(&mut self, name: String, ty: AlgebraicFieldType) {
+        let previous = self.arm_binding_types.insert(name.clone(), ty);
+        self.undo.push(ShadowRestore::ArmType { name, previous });
+    }
+
+    /// Give a scoped binder its declared type until the scope ends.
+    pub(super) fn set_scoped_spec_type(
         &mut self,
         name: &(impl binders::BinderKey + ?Sized),
-        layout: Option<String>,
+        ty: Option<InterfaceType>,
     ) {
         let Some(binders::BinderKeyRef::Written(name)) = name.binder_key() else {
             return;
         };
-        let previous = match layout {
-            Some(layout) => self.struct_params.insert(name.to_string(), layout),
-            None => self.struct_params.remove(name),
+        let previous = match ty {
+            Some(ty) => self.spec_types.insert(name.to_string(), ty),
+            None => self.spec_types.remove(name),
         };
-        self.undo.push(ShadowRestore::StructParam {
+        self.undo.push(ShadowRestore::SpecType {
             name: name.to_string(),
             previous,
         });
@@ -710,12 +708,20 @@ impl NameTable {
                 ShadowRestore::OpenedCompositeCall(call) => {
                     self.opened_composite_calls.remove(&call);
                 }
-                ShadowRestore::StructParam { name, previous } => match previous {
-                    Some(layout) => {
-                        self.struct_params.insert(name, layout);
+                ShadowRestore::ArmType { name, previous } => match previous {
+                    Some(ty) => {
+                        self.arm_binding_types.insert(name, ty);
                     }
                     None => {
-                        self.struct_params.remove(&name);
+                        self.arm_binding_types.remove(&name);
+                    }
+                },
+                ShadowRestore::SpecType { name, previous } => match previous {
+                    Some(layout) => {
+                        self.spec_types.insert(name, layout);
+                    }
+                    None => {
+                        self.spec_types.remove(&name);
                     }
                 },
             }

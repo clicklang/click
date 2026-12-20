@@ -110,7 +110,7 @@ fn continuity_refuses_allocation_sizes_of_different_formats() {
 fn preserved_fold_can_continue_an_allocation_loaded_from_another_block() {
     use crate::kernel::program_expression::{int32_literal, typed_load, variable};
 
-    let slot_type = ProgramType::Int32PointerPointer;
+    let slot_type = ProgramType::Int32.ptr().ptr();
     let function = program_function(
         ProgramType::Void,
         "unused",
@@ -125,16 +125,16 @@ fn preserved_fold_can_continue_an_allocation_loaded_from_another_block() {
         vec![
             ResourceSpec::owned_memory(
                 MemorySegment::new(variable("slot"), int32_literal(0), int32_literal(1))
-                    .with_element_width(ProgramType::Int32Pointer.byte_width()),
+                    .with_element_width(ProgramType::Int32.ptr().byte_width()),
             ),
             ResourceSpec::token(
                 ResourceAccessMode::Own,
                 ResourceFact::ALLOCATION_RESOURCE_NAME.into(),
                 vec![
-                    typed_load(variable("slot"), ProgramType::Int32Pointer),
+                    typed_load(variable("slot"), ProgramType::Int32.ptr()),
                     int32_literal(4),
                 ],
-                vec![ProgramType::Int32Pointer, ProgramType::Int32],
+                vec![ProgramType::Int32.ptr(), ProgramType::Int32],
             ),
         ],
         vec![],
@@ -149,7 +149,7 @@ fn preserved_fold_can_continue_an_allocation_loaded_from_another_block() {
         .with_heap_allocation_claim(
             slot.clone(),
             AllocationSize::int32(OldMachineTerm::constant(
-                ProgramType::Int32Pointer.byte_width(),
+                ProgramType::Int32.ptr().byte_width(),
             )),
         )
         .expect("live descriptor")

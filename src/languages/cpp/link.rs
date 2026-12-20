@@ -171,7 +171,7 @@ fn link(parts: &[(&str, &PreparedExecution)]) -> Result<PreparedExecution, Strin
                 functions[index] = functions[index].clone().with_cpp_virtual_call();
             }
         }
-        for (name, layout) in &execution.layouts {
+        for (name, layout) in execution.layouts.iter() {
             crate::instrumentation::record_deterministic_work(1);
             if let Some(kept) = layouts.get(name) {
                 if kept != layout {
@@ -220,7 +220,7 @@ fn link(parts: &[(&str, &PreparedExecution)]) -> Result<PreparedExecution, Strin
     }
     Ok(PreparedExecution {
         functions,
-        layouts,
+        layouts: std::sync::Arc::new(layouts),
         library_contracts,
         library_models,
         record_spellings,

@@ -136,7 +136,13 @@ fn function_contract_lookup_ignores_unrelated_pointer_facts() {
                 Term::ProgramValue(
                     (ProgramValue::typed_pointer(
                         pointer,
-                        ProgramType::FunctionPointer(CallbackSignature::from_encoded(90_000)),
+                        ProgramType::Function(
+                            crate::kernel::ProgramType::function_pointer_signature(
+                                crate::kernel::ProgramType::Int32,
+                                &[],
+                            ),
+                        )
+                        .ptr(),
                     ))
                     .into(),
                 ),
@@ -175,7 +181,12 @@ fn function_contract_lookup_ignores_unrelated_pointer_facts() {
 
 #[test]
 fn callback_contract_availability_uses_scoped_pointer_equality() {
-    let interface_type = ProgramType::FunctionPointer(CallbackSignature::from_encoded(90_000));
+    let interface_type =
+        ProgramType::Function(crate::kernel::ProgramType::function_pointer_signature(
+            crate::kernel::ProgramType::Int32,
+            &[],
+        ))
+        .ptr();
     let contract = |name: &str, pointer, state, interface_type| Proposition::Predicate {
         name: FunctionContract::predicate_name_for(name),
         arguments: vec![
@@ -233,12 +244,18 @@ fn callback_contract_availability_uses_scoped_pointer_equality() {
         )));
         // The contract's name fixes its interface, which a call checks
         // against the callee term's type; pointer equality ignores the type.
-        assert!(context.contains_known(&contract(
-            "Invoke",
-            callback.clone(),
-            ExecutionState::new(),
-            ProgramType::FunctionPointer(CallbackSignature::from_encoded(90_001))
-        )));
+        assert!(
+            context.contains_known(&contract(
+                "Invoke",
+                callback.clone(),
+                ExecutionState::new(),
+                ProgramType::Function(crate::kernel::ProgramType::function_pointer_signature(
+                    crate::kernel::ProgramType::UInt32,
+                    &[]
+                ))
+                .ptr()
+            ))
+        );
         for single in [&source, &alias] {
             let partial = PureFactContext::new().assume_proposition(single.clone());
             assert!(!partial.contains_known(&required));
@@ -1964,7 +1981,11 @@ fn equality_aware_pointer_fact_queries_ignore_unrelated_facts_and_old_states() {
             Term::ProgramValue(
                 (ProgramValue::typed_pointer(
                     pointer,
-                    ProgramType::FunctionPointer(CallbackSignature::from_encoded(122_000)),
+                    ProgramType::Function(crate::kernel::ProgramType::function_pointer_signature(
+                        crate::kernel::ProgramType::UInt16,
+                        &[],
+                    ))
+                    .ptr(),
                 ))
                 .into(),
             ),

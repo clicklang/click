@@ -873,7 +873,6 @@ impl<'a> Proof<'a> {
             result: None,
             recorded_states: &recorded_states,
             integer_values: &integer_values,
-            pointer_element_widths: BTreeMap::new(),
         };
 
         // An explicit `using` list supplies both argument-domain evidence
@@ -1313,11 +1312,9 @@ impl<'a> Proof<'a> {
                         substitutions.remove(name);
                     } else {
                         let replacement = match click_type {
-                            Some(ClickType::Program(_) | ClickType::CObjectPointer { .. }) => {
-                                SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                                    output.clone().into(),
-                                ))
-                            }
+                            Some(ClickType::Program(_)) => SyntaxTerm::ProgramExpression(
+                                ProgramExpression::Variable(output.clone().into()),
+                            ),
                             _ => SyntaxTerm::Binding(output.clone()),
                         };
                         substitutions.insert(name.clone(), replacement);
@@ -1884,9 +1881,7 @@ impl<'a> Proof<'a> {
                     Proposition::Exists { name, .. } => name.as_str(),
                     _ => unreachable!(),
                 },
-                describe_interface_type(
-                    crate::surface::generics::interface_type_from_program_type(expected)
-                ),
+                describe_interface_type(InterfaceType::from(expected)),
             )));
         }
         // Capture only the written value using the theorem's retained memory
@@ -2225,10 +2220,10 @@ impl<'a> Proof<'a> {
         );
         let spec = crate::surface::lowering::elaborate_fixed_state_proposition_with_algebraic_and_integer_values(
             &SyntaxProposition::Comparison { left: promoted, operator: ComparisonOperator::Equal, right: SyntaxTerm::IntegerLiteral("0".into()) },
-            states.element_types, BTreeMap::new(), &states.entry_state, &states.lowering_state, states.entry_values, states.current_values,
+            states.pointer_types, BTreeMap::new(), &states.entry_state, &states.lowering_state, states.entry_values, states.current_values,
             algebraic, &integers, None, &RecordedStates::new(),
             context.spec_definitions, BTreeSet::new(),
-            BTreeMap::new(), Default::default(), None,).map_err(|message| self.step_error(format!("could not lower Integer witness: {message}")))?;
+ Default::default(), None,).map_err(|message| self.step_error(format!("could not lower Integer witness: {message}")))?;
         let crate::kernel::SpecProposition::IntegerComparison { left, .. } = spec else {
             return Err(self.step_error("witness must be an Integer expression"));
         };

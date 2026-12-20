@@ -350,6 +350,55 @@ fn function_with_global_array(element_type: ProgramType, length: u32) -> Program
 /// load, the same term whichever entry memory it is read at, and a store into
 /// the array writes that element alone.
 #[test]
+fn nested_array_storage_keeps_the_declaration_and_linearizes_only_cells() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let row = ProgramType::Int32.array(3);
+    let declared = row.array(2);
+    let values = || ArrayContents::new(6, int32(0), [(5, int32(7))]);
+    let function = storage_function("main", vec![])
+        .with_global_arrays(vec![GlobalArray::new_with_kernel_name(
+            "table",
+            "table",
+            row,
+            2,
+            values(),
+        )])
+        .with_static_arrays(vec![StaticArray::new("items", "items", row, 2, values())]);
+    let entry = initialize_program_function_globals(&ExecutionState::new(), &function);
+    for name in ["table", "items"] {
+        assert_eq!(entry.locals().object_type(name), Some(declared));
+        assert_eq!(entry.locals().array_object_element_type(name), Some(row));
+        let (decayed, element) = entry.locals().array_object_value(name).unwrap();
+        assert_eq!(element, row);
+        assert_eq!(decayed.program_type(), row.ptr());
+        assert_eq!(decayed.program_type().pointee_width(), Some(12));
+        let variable = ProgramExpression::Variable(name.into());
+        assert_eq!(
+            crate::kernel::eval::program_expression_pointer_step_width(&entry, &variable),
+            Some(12)
+        );
+        let address = ProgramExpression::AddressOf(Box::new(variable.clone()));
+        assert_eq!(
+            crate::kernel::eval::program_expression_pointer_step_width(&entry, &address),
+            Some(24)
+        );
+        let cells = crate::kernel::program_expression::array_data(variable, ProgramType::Int32);
+        assert_eq!(
+            crate::kernel::eval::program_expression_pointer_step_width(&entry, &cells),
+            Some(4)
+        );
+        let slot = entry.locals().slot(name).unwrap();
+        assert_eq!(
+            entry
+                .memory()
+                .block_size(&slot.base)
+                .and_then(|size| size.as_const()),
+            Some(24)
+        );
+    }
+}
+
+#[test]
 fn a_symbolic_global_array_entry_holds_no_cells() {
     for element_type in [
         ProgramType::Int8,
@@ -358,8 +407,8 @@ fn a_symbolic_global_array_entry_holds_no_cells() {
         ProgramType::UInt16,
         ProgramType::Int64,
         ProgramType::UInt64,
-        ProgramType::Int32Pointer,
-        ProgramType::UInt8Pointer,
+        ProgramType::Int32.ptr(),
+        ProgramType::UInt8.ptr(),
     ] {
         for length in [1u32, 5, 64, 65, 300] {
             let _session = crate::kernel::VerificationSession::enter();
@@ -511,17 +560,18 @@ fn node_layout(wide: u32) -> AggregateLayout {
     let mut fields = vec![
         AggregateField::new("key", 0, ProgramType::Int32),
         AggregateField::new("tag", 4, ProgramType::UInt8),
-        AggregateField::new("next", 8, ProgramType::Int32Pointer),
-        AggregateField::new("pair", 16, ProgramType::Int32Array(2)),
+        AggregateField::new("next", 8, ProgramType::Int32.ptr()),
+        AggregateField::new("pair", 16, ProgramType::Int32.array(2)),
     ];
     if wide > 0 {
         fields.push(AggregateField::new(
             "bytes",
             24,
-            ProgramType::UInt8Array(wide),
+            ProgramType::UInt8.array(wide),
         ));
     }
     AggregateLayout::new((24 + wide).next_multiple_of(8), 8, fields)
+        .with_record(Some(ProgramType::struct_type("node")))
 }
 
 /// A global `struct node pool[length]` writing element 2's key and the last

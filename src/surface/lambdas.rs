@@ -57,12 +57,10 @@ pub(super) fn specialize_call(
         .body()
         .ok_or_else(|| format!("function `{}` has no body to specialize", definition.name()))?;
     apply_lambda(
-        definition.parameters().iter().map(|parameter| {
-            (
-                parameter.binding_name(),
-                parameter.click_type_with_object_class(),
-            )
-        }),
+        definition
+            .parameters()
+            .iter()
+            .map(|parameter| (parameter.binding_name(), parameter.click_type().clone())),
         definition.return_type(),
         body,
         arguments,

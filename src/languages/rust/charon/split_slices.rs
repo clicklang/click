@@ -97,22 +97,14 @@ impl Adapter<'_> {
         {
             return Err(refused());
         }
-        // The contract is generic: a slice of any integer element splits,
-        // a byte slice as a `ByteSlice` and any other as a `ScalarSlice`,
-        // the types `&[T]` and `&mut [T]` parameters have.
+        // The same element type and mutability flow to both halves.
         let element = self.ty(&pointer.generics.types[0])?;
-        let slice = match element {
-            Type::U8 => Type::ByteSlice { mutable },
-            _ if element.is_integer() => Type::ScalarSlice {
-                element: Box::new(element.clone()),
-                mutable,
-            },
-            _ => {
-                return Err(unsupported(&format!(
-                    "{method_name} of a slice of other than integers"
-                )));
-            }
-        };
+        if !element.is_integer() {
+            return Err(unsupported(&format!(
+                "{method_name} of a slice of other than integers"
+            )));
+        }
+        let slice = Type::slice_ref(element.clone(), mutable);
         let [receiver, midpoint] = call.args.as_slice() else {
             return Err(unsupported(&format!("{method_name} arity")));
         };

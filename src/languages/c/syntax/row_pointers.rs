@@ -1,10 +1,17 @@
 //! Fixed-width pointers into local two-dimensional scalar arrays.
 use super::*;
 
-#[derive(Clone, Copy)]
-pub(super) struct LocalRowPointer {
-    element_type: InterfaceType,
-    columns: u32,
+/// The row and element pointers share an address and bounds. An array
+/// decays only where the source selects its first element.
+pub(super) fn array_decay(value: CExpression, element: InterfaceType) -> CExpression {
+    CExpression::Cast {
+        expression: Box::new(value),
+        interface_type: element.ptr(),
+        struct_size: None,
+        pointee_volatile: false,
+        pointee_constant: false,
+        explicit_qualification: false,
+    }
 }
 
 impl Parser {
@@ -22,9 +29,17 @@ impl Parser {
     ) -> Result<CStatement, CSyntaxError> {
         let element_type = parsed_type.interface_type;
         if !is_arithmetic_type(element_type)
-            || parsed_type.struct_name.is_some()
+            || parsed_type
+                .interface_type
+                .base_type()
+                .struct_name()
+                .is_some()
             || parsed_type.enum_name.is_some()
-            || parsed_type.union_name.is_some()
+            || parsed_type
+                .interface_type
+                .base_type()
+                .union_name()
+                .is_some()
             || parsed_type.is_constant
             || parsed_type.is_volatile
             || parsed_type.aligned_typedef
@@ -41,14 +56,11 @@ impl Parser {
         let source_name = self.expect_ident("row pointer name")?;
         let name = self.declare_name(&source_name)?;
         self.expect(Token::RParen)?;
-        let (array_type, dimensions, incomplete) = self.parse_local_array_shape(parsed_type)?;
-        if dimensions.is_some() || incomplete {
+        let (array_type, incomplete) = self.parse_local_array_shape(parsed_type)?;
+        if incomplete || array_type.array_element_type() != Some(element_type) {
             return Err(self.error_here("a row pointer requires one explicit row bound"));
         }
-        let columns = array_type.array_length().expect("a fixed row is an array");
-        let interface_type = element_type
-            .pointer_type()
-            .expect("an array element has a pointer type");
+        let interface_type = array_type.ptr();
         self.expect(Token::Equal)?;
 
         // Preserve canonical selectors for declarations after the former row-pointer carrier.
@@ -58,14 +70,9 @@ impl Parser {
                 .checked_add(1)
                 .expect("binding ordinal fits u32");
         }
-        let row = LocalRowPointer {
-            element_type,
-            columns,
-        };
-        let initializer = self.parse_row_pointer_value(&row)?;
+        let initializer = self.parse_row_pointer_value(array_type)?;
         self.expect(Token::Semicolon)?;
         self.variable_types.insert(name.clone(), interface_type);
-        self.local_row_pointers.insert(name.clone(), row);
         Ok(CStatement::Declare {
             name: name.into(),
             interface_type,
@@ -80,42 +87,29 @@ impl Parser {
         })
     }
 
-    fn parse_row_pointer_value(
-        &mut self,
-        row: &LocalRowPointer,
-    ) -> Result<CExpression, CSyntaxError> {
+    fn parse_row_pointer_value(&mut self, row: InterfaceType) -> Result<CExpression, CSyntaxError> {
         let address_of_row = self.peek() == Some(&Token::Amp);
         if address_of_row {
             self.position += 1;
         }
         let source_name = self.expect_ident("local matrix or row pointer")?;
         let name = self.resolve_name(&source_name);
-        let base = if let Some(source) = self.local_row_pointers.get(&name) {
-            if address_of_row
-                || source.columns != row.columns
-                || source.element_type != row.element_type
-            {
+        let base = if let Some(source) = self.variable_types.row_type(&name) {
+            if address_of_row || source != row {
                 return Err(
                     self.error_here("incompatible local row pointer initializer or assignment")
                 );
             }
             CExpression::Variable(name)
         } else {
-            let compatible_matrix = name.local_id().is_some()
-                && !self.variable_is_constant(&name)
-                && !self.variable_structs.contains_key(&name)
-                && self
-                    .variable_array_shapes
-                    .get(&name)
-                    .is_some_and(|shape| shape.len() == 2 && shape[1] == row.columns);
             let matrix_type = self
                 .variable_types
                 .get(&name)
                 .copied()
                 .filter(|ty| {
-                    compatible_matrix
-                        && ty.array_length().is_some()
-                        && ty.pointee_type() == Some(row.element_type)
+                    name.local_id().is_some()
+                        && !self.variable_is_constant(&name)
+                        && ty.array_element_type() == Some(row)
                 })
                 .ok_or_else(|| {
                     self.error_here("row pointer requires a compatible local two-dimensional array")
@@ -127,14 +121,14 @@ impl Parser {
         };
         let base = if address_of_row {
             let index = self.parse_row_subscript()?;
-            self.offset_row_pointer(base, index, row.columns, false)?
+            self.offset_row_pointer(base, index, false)?
         } else {
             base
         };
         if matches!(self.peek(), Some(Token::Plus | Token::Minus)) {
             let subtract = self.next() == Some(Token::Minus);
             let delta = self.parse_multiply()?;
-            return self.offset_row_pointer(base, delta, row.columns, subtract);
+            return self.offset_row_pointer(base, delta, subtract);
         }
         Ok(base)
     }
@@ -142,21 +136,23 @@ impl Parser {
     pub(super) fn parse_row_pointer_access(
         &mut self,
         name: BindingName,
-        row: LocalRowPointer,
+        row: InterfaceType,
     ) -> Result<CExpression, CSyntaxError> {
         if self.peek() != Some(&Token::LBracket) {
             return Err(self.error_here("use a local row pointer with two subscripts or in a row pointer declaration or update"));
         }
         let index = self.parse_row_subscript()?;
-        let base =
-            self.offset_row_pointer(CExpression::Variable(name), index, row.columns, false)?;
+        let base = self.offset_row_pointer(CExpression::Variable(name), index, false)?;
         if self.peek() != Some(&Token::LBracket) {
             return Err(self.error_here("a row pointer element access requires two subscripts"));
         }
         let column = self.parse_row_subscript()?;
         let pointer = CExpression::Subobject {
-            pointer: Box::new(base),
-            width: row.columns * row.element_type.abi_size_bytes(),
+            pointer: Box::new(array_decay(
+                base,
+                row.array_element_type().expect("array row"),
+            )),
+            width: row.abi_size_bytes(),
         };
         Ok(self.index_expression(pointer, column))
     }
@@ -164,11 +160,11 @@ impl Parser {
     pub(super) fn parse_row_pointer_update(
         &mut self,
         name: BindingName,
-        row: LocalRowPointer,
+        row: InterfaceType,
         operator: Token,
     ) -> Result<CStatement, CSyntaxError> {
         let expression = match operator {
-            Token::Equal => self.parse_row_pointer_value(&row)?,
+            Token::Equal => self.parse_row_pointer_value(row)?,
             Token::PlusPlus | Token::MinusMinus | Token::PlusEqual | Token::MinusEqual => {
                 let delta = if matches!(operator, Token::PlusPlus | Token::MinusMinus) {
                     CExpression::Int32Literal(1)
@@ -178,7 +174,6 @@ impl Parser {
                 self.offset_row_pointer(
                     CExpression::Variable(name.clone()),
                     delta,
-                    row.columns,
                     matches!(operator, Token::MinusMinus | Token::MinusEqual),
                 )?
             }
@@ -203,7 +198,6 @@ impl Parser {
         &self,
         pointer: CExpression,
         index: CExpression,
-        columns: u32,
         subtract: bool,
     ) -> Result<CExpression, CSyntaxError> {
         if !self
@@ -216,7 +210,8 @@ impl Parser {
         }
         crate::instrumentation::record_deterministic_work(1);
         let pointer = Box::new(pointer);
-        let index = Box::new(widened_stride(index, columns));
+        // Pointer arithmetic scales by the declared row size exactly once.
+        let index = Box::new(index);
         Ok(if subtract {
             CExpression::Subtract(pointer, index)
         } else {

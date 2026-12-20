@@ -467,8 +467,8 @@ mod tests {
         let memory = SymbolicMemory::new();
         let address = Address::symbolic(Variable(1018000));
         for ty in [
-            ProgramType::Int32Pointer,
-            ProgramType::FunctionPointer(CallbackSignature::UNSPECIFIED),
+            ProgramType::Int32.ptr(),
+            ProgramType::Function(CallbackSignature::UNSPECIFIED).ptr(),
         ] {
             let ProgramValue::Pointer(pointer) = memory.symbolic_pointer_load_here(&address, ty)
             else {
@@ -514,7 +514,7 @@ mod tests {
         let _session = VerificationSession::enter();
         let address = Address::symbolic(Variable(1018001));
         let memory = SymbolicMemory::new();
-        let native = memory.symbolic_pointer_load_here(&address, ProgramType::UInt8Pointer);
+        let native = memory.symbolic_pointer_load_here(&address, ProgramType::UInt8.ptr());
         let retained = crate::kernel::ExecutionValue::retain_native(native);
         let root = retained.shared().expect("read root").clone();
         crate::kernel::eval::clear_load_variable_registry();
@@ -608,7 +608,7 @@ mod tests {
         let memory = intern_memory(SymbolicMemory::new());
         let pointer = Pointer::new(
             Address::symbolic(Variable(1017200)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let mut outputs = Vec::new();
         let mut roots = Vec::new();

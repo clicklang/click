@@ -55,7 +55,7 @@ fn captured_machine_call_keys_leave_each_complete_written_output_cold() {
             .program_point();
         let pointer = ProgramValue::Pointer(Pointer::new(
             Address::symbolic(Variable(998915)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         ));
         let keys = [exact_first, !exact_first].map(|exact| {
             let point = if exact {
@@ -1323,7 +1323,7 @@ fn canonical_slice_count_keeps_its_own_checked_read_after_registry_restore() {
     let unrelated_cell = SymbolicMemory::local_pointer("thin_pointer_destination");
     let data = Pointer::new(
         Address::symbolic(Variable(997_113)),
-        ProgramType::UInt8Pointer,
+        ProgramType::UInt8.ptr(),
     );
     let kind = LoadKind::SliceCount;
     let bytes = crate::kernel::WIDE_POINTER_BYTE_WIDTH;
@@ -1764,7 +1764,7 @@ fn nonnumeric_storage_keys_preserve_native_pairwise_order_and_hash_classes() {
     }
     values.push(ProgramValue::Pointer(Pointer::new(
         Address::symbolic(Variable(998603)),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     )));
     for left in &values {
         for right in &values {
@@ -2329,7 +2329,7 @@ fn algebraic_storage_keys_preserve_native_order_and_carrier_classes() {
     }
     let pointer = Pointer::new(
         Address::symbolic(Variable(998737)),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     );
     for pointer in [pointer.clone(), pointer] {
         values.push(make(AlgebraicTermNode::Constructor {
@@ -2431,7 +2431,7 @@ fn complete_word_keys_keep_numeric_carriers_provenance_and_tags() {
     use std::collections::{BTreeMap, HashMap};
     let _session = VerificationSession::enter();
     let address = Address::symbolic(Variable(998755));
-    let pointer = Pointer::new(address, ProgramType::Int32Pointer);
+    let pointer = Pointer::new(address, ProgramType::Int32.ptr());
     let word = OldMachineTerm::uint64_constant(17);
     let mut values = vec![ProgramValue::Void];
     for numeric in [
@@ -2449,7 +2449,7 @@ fn complete_word_keys_keep_numeric_carriers_provenance_and_tags() {
         ] {
             for pointer in [
                 pointer.clone(),
-                pointer.clone().with_type(ProgramType::VoidPointer),
+                pointer.clone().with_type(ProgramType::Void.ptr()),
                 pointer
                     .clone()
                     .with_provenance(Address::symbolic(Variable(998756))),
@@ -2493,13 +2493,13 @@ fn pointer_storage_keys_preserve_the_complete_native_identity_tuple() {
     let _session = VerificationSession::enter();
     let pointer = Pointer::new(
         Address::symbolic(Variable(998750)),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     );
     let other = Address::symbolic(Variable(998751));
     let mut values = vec![
         pointer.clone(),
         pointer.clone(),
-        pointer.clone().with_type(ProgramType::VoidPointer),
+        pointer.clone().with_type(ProgramType::Void.ptr()),
         pointer.clone().with_provenance(other.clone()),
         pointer.clone().with_bounds_owner(Some(other.clone())),
         pointer.clone().with_root_bounds(),
@@ -2528,7 +2528,7 @@ fn pointer_storage_keys_preserve_the_complete_native_identity_tuple() {
     ] {
         values.push(Pointer::new(
             other.with_offset(offset),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         ));
     }
     let natives: Vec<_> = values.iter().cloned().map(ProgramValue::Pointer).collect();
@@ -2570,7 +2570,7 @@ fn deep_pointer_storage_keys_use_a_small_stack() {
             let _session = VerificationSession::enter();
             let value = Pointer::new(
                 Address::symbolic(Variable(998755)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )
             .into_shared();
             let mut payload = value.node().clone();

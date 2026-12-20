@@ -1279,7 +1279,7 @@ mod exact_word_address_tests {
         let mut obligations = Vec::new();
         let encoded = cast_program_value_to_type(
             ProgramValue::Pointer(
-                Pointer::new(pointer.clone(), ProgramType::Int32Pointer)
+                Pointer::new(pointer.clone(), ProgramType::Int32.ptr())
                     .with_object_class(Some(class.clone())),
             ),
             ProgramType::UInt64,
@@ -1290,7 +1290,7 @@ mod exact_word_address_tests {
         .unwrap();
         let decoded = cast_program_value_to_type(
             encoded.clone(),
-            ProgramType::Float64Pointer,
+            ProgramType::Float64.ptr(),
             IntegerConversion::Modular,
             &mut obligations,
             &assumptions,
@@ -1320,20 +1320,20 @@ mod exact_word_address_tests {
                 &word,
                 &assumptions,
                 &mut obligations,
-                ProgramType::Float64Pointer,
+                ProgramType::Float64.ptr(),
             )
             .unwrap()
             .unwrap();
             assert_eq!(decoded.address(), &pointer);
             assert_eq!(decoded.object_class(), Some(class.clone()));
-            assert_eq!(decoded.program_type(), ProgramType::Float64Pointer);
+            assert_eq!(decoded.program_type(), ProgramType::Float64.ptr());
         }
         assert!(
             cast_tagged_address_to_pointer(
                 &tagged,
                 &assumptions,
                 &mut obligations,
-                ProgramType::Int32Pointer
+                ProgramType::Int32.ptr()
             )
             .is_err()
         );
@@ -1371,7 +1371,7 @@ mod exact_word_address_tests {
             &word,
             &branch,
             &mut obligations,
-            ProgramType::Float64Pointer,
+            ProgramType::Float64.ptr(),
         )
         .unwrap()
         .unwrap();
@@ -1383,7 +1383,7 @@ mod exact_word_address_tests {
                     &word,
                     &context,
                     &mut obligations,
-                    ProgramType::Float64Pointer
+                    ProgramType::Float64.ptr()
                 )
                 .unwrap()
                 .is_none()
@@ -1393,7 +1393,7 @@ mod exact_word_address_tests {
             &OldMachineTerm::integer_address(pointer),
             &PureFactContext::new(),
             &mut obligations,
-            ProgramType::Float64Pointer,
+            ProgramType::Float64.ptr(),
         )
         .unwrap()
         .unwrap();
@@ -1426,7 +1426,7 @@ mod exact_word_address_tests {
                     &expression,
                     &assumptions,
                     &mut obligations,
-                    ProgramType::Int32Pointer
+                    ProgramType::Int32.ptr()
                 )
                 .unwrap(),
                 None
@@ -1787,7 +1787,7 @@ mod retained_tag_tests {
                 &word,
                 assumptions,
                 &mut Vec::new(),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )
         };
         let mut routes = Vec::new();

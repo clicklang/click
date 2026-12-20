@@ -384,7 +384,7 @@ mod tests {
     };
     fn pointer(offset: AddressOffset) -> Pointer {
         let address = Address::new(AddressBase::Concrete("shared-key".into()), offset);
-        Pointer::new(address.clone(), ProgramType::VoidPointer)
+        Pointer::new(address.clone(), ProgramType::Void.ptr())
             .with_provenance(address.clone())
             .with_bounds(Some(SubobjectBounds::new(
                 address,

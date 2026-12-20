@@ -301,7 +301,7 @@ impl EqualityGraph {
                     SUBOBJECT_COVERS_PREDICATE_PREFIX.to_string(),
                     arity,
                     0,
-                    Pointer::new(start.clone(), ProgramType::VoidPointer).program_type(),
+                    Pointer::new(start.clone(), ProgramType::Void.ptr()).program_type(),
                 );
                 self.pointer_fact_candidates(start, &key)
                     .iter()

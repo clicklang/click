@@ -70,13 +70,13 @@ fn balanced_unit_sum_domain_uses_only_indexed_related_bounds() {
 
 #[test]
 fn constructor_partition_transports_pointer_payloads_without_scanning_ambient_facts() {
-    let (core, mut value) = constructor_partition_fixture_with_type(2, ProgramType::Int32Pointer);
+    let (core, mut value) = constructor_partition_fixture_with_type(2, ProgramType::Int32.ptr());
     let payload = Address::symbolic(Variable(7_000_000));
     let program = Address::symbolic(Variable(1_000_001));
     value.node = crate::kernel::AlgebraicTermNode::Constructor {
         variant: "C0".into(),
         fields: vec![crate::kernel::AlgebraicValue::Program(
-            ProgramValue::typed_pointer(payload.clone(), ProgramType::Int32Pointer),
+            ProgramValue::typed_pointer(payload.clone(), ProgramType::Int32.ptr()),
         )],
     };
     let alias = Proposition::condition_is(
@@ -879,7 +879,7 @@ fn interface_aliased_wide_read_preserves_scope_history_and_scales() {
         point: SpecPoint::Current,
         pointer: Box::new(SpecExpression::value(ProgramValue::Pointer(Pointer::new(
             alias.clone(),
-            ProgramType::UInt64Pointer,
+            ProgramType::UInt64.ptr(),
         )))),
         value_type: ProgramType::UInt64,
         exact: false,
@@ -1137,7 +1137,7 @@ fn an_interface_owned_export_normalizes_only_its_neighbors() {
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = ProgramExpression::value(ProgramValue::typed_pointer(
             Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         ));
         let spec_at = |start, end| {
             ResourceSpec::owned_memory(MemorySegment::new(
@@ -1206,7 +1206,7 @@ fn an_interface_view_check_ignores_unrelated_owned_ranges() {
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = ProgramExpression::value(ProgramValue::typed_pointer(
             Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         ));
         let segment = |start, end| {
             MemorySegment::new(pointer.clone(), int32_literal(start), int32_literal(end))

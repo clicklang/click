@@ -14,6 +14,19 @@ pub fn cast(expression: ProgramExpression, target_type: ProgramType) -> ProgramE
     cast_with_pointee_volatile(expression, target_type, false)
 }
 
+/// Project an array address onto its elements without changing its bounds.
+pub(crate) fn array_data(expression: ProgramExpression, element: ProgramType) -> ProgramExpression {
+    ProgramExpression::Cast {
+        expression: Box::new(expression),
+        target_type: element.ptr(),
+        integer_mode: IntegerCastMode::PointerCoercion,
+        pointee_struct_size: None,
+        pointee_volatile: false,
+        pointee_constant: false,
+        explicit_qualification: false,
+    }
+}
+
 pub fn cast_with_pointee_volatile(
     expression: ProgramExpression,
     target_type: ProgramType,
@@ -28,27 +41,10 @@ pub fn cast_with_pointee_qualifiers(
     pointee_volatile: bool,
     pointee_constant: bool,
 ) -> ProgramExpression {
-    cast_with_pointee_qualifiers_and_struct(
-        expression,
-        target_type,
-        pointee_volatile,
-        pointee_constant,
-        None,
-    )
-}
-
-pub fn cast_with_pointee_qualifiers_and_struct(
-    expression: ProgramExpression,
-    target_type: ProgramType,
-    pointee_volatile: bool,
-    pointee_constant: bool,
-    pointee_struct: Option<String>,
-) -> ProgramExpression {
     ProgramExpression::Cast {
         expression: Box::new(expression),
         target_type,
         integer_mode: crate::kernel::IntegerCastMode::Standard,
-        pointee_struct,
         pointee_struct_size: None,
         pointee_volatile,
         pointee_constant,
@@ -59,18 +55,16 @@ pub fn cast_with_pointee_qualifiers_and_struct(
 /// A cast the C source wrote. Its result has exactly the destination's
 /// pointee `const` qualification, so unlike the lowering-inserted casts
 /// above it can drop the source pointer's `const`.
-pub fn c_source_cast_with_pointee_qualifiers_and_struct(
+pub fn c_source_cast_with_pointee_qualifiers(
     expression: ProgramExpression,
     target_type: ProgramType,
     pointee_volatile: bool,
     pointee_constant: bool,
-    pointee_struct: Option<String>,
 ) -> ProgramExpression {
     ProgramExpression::Cast {
         expression: Box::new(expression),
         target_type,
         integer_mode: crate::kernel::IntegerCastMode::Standard,
-        pointee_struct,
         pointee_struct_size: None,
         pointee_volatile,
         pointee_constant,

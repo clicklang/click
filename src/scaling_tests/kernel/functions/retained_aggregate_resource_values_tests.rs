@@ -8,15 +8,15 @@ use super::*;
 fn retained_resource_fields_preserve_lvalues_and_scale_with_expression() {
     let slot = Address::new("local:frame:0:input".into(), AddressOffset::constant(0));
     let pointee = Address::new("pointee".into(), AddressOffset::constant(0));
-    let value = ProgramValue::typed_pointer(pointee, ProgramType::Int32Pointer);
+    let value = ProgramValue::typed_pointer(pointee, ProgramType::Int32.ptr());
     let layout = AggregateLayout::new(
         8,
         8,
-        vec![AggregateField::new("data", 0, ProgramType::Int32Pointer)],
+        vec![AggregateField::new("data", 0, ProgramType::Int32.ptr())],
     );
     let field = ProgramExpression::TypedLoad {
         pointer: Box::new(ProgramExpression::Variable("input".into())),
-        value_type: ProgramType::Int32Pointer,
+        value_type: ProgramType::Int32.ptr(),
         volatile: false,
         pointee_constant: false,
         access_class: None,

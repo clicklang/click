@@ -436,18 +436,13 @@ const WIDE_POINTER_HASH_MARKER: u64 = 0x7769_6465_2d70_7472; // "wide-ptr"
 /// to a pointer to `[T]`. A type that is no slice's thin part is an internal
 /// error: the front end builds a slice from a typed element pointer.
 pub(super) fn widened_type(thin: ProgramType) -> ProgramType {
-    match SliceElement::of_thin_pointer_type(thin) {
-        Some(element) => ProgramType::SlicePointer(element),
-        None => panic!("internal error: a `{thin:?}` pointer is no slice's thin part"),
-    }
+    thin.widened()
+        .unwrap_or_else(|| panic!("internal error: a `{thin:?}` pointer is no slice's thin part"))
 }
 
 /// The type of a wide pointer's thin part.
 pub(super) fn thin_part_type(wide: ProgramType) -> ProgramType {
-    match wide {
-        ProgramType::SlicePointer(element) => element.thin_pointer_type(),
-        other => panic!("internal error: a wide pointer has the thin type `{other:?}`"),
-    }
+    wide.slice_data_type()
 }
 
 /// A thin pointer is never built at a slice pointer type: every value of

@@ -4597,7 +4597,7 @@ fn guard_match_arm_proposition(
                     Sort::Condition
                 } else if let ProgramValue::Parameter(value) = value {
                     Sort::Algebraic(value.algebraic_type.clone())
-                } else if ty.is_pointer() {
+                } else if ty.is_thin_pointer() {
                     match arm.binding_types[index].object_class() {
                         Some(class) => Sort::ProgramObjectPointer(ty, class),
                         None => Sort::ProgramPointer(ty),
@@ -7037,15 +7037,21 @@ fn aggregate_projection_pointer(
     expression: &SpecExpression,
     parameter: &BindingName,
     slot: &Address,
+    layout: &crate::kernel::AggregateLayout,
 ) -> Option<SpecExpression> {
     match expression {
         SpecExpression::ProgramExpression(ProgramExpression::Variable(name))
             if name == parameter =>
         {
-            Some(SpecExpression::value(ProgramValue::pointer(slot.clone())))
+            Some(SpecExpression::value(ProgramValue::typed_pointer(
+                slot.clone(),
+                layout.address_type(),
+            )))
         }
         SpecExpression::Subobject { pointer, width } => Some(SpecExpression::Subobject {
-            pointer: Box::new(aggregate_projection_pointer(pointer, parameter, slot)?),
+            pointer: Box::new(aggregate_projection_pointer(
+                pointer, parameter, slot, layout,
+            )?),
             width: *width,
         }),
         SpecExpression::PointerOffset {
@@ -7053,7 +7059,9 @@ fn aggregate_projection_pointer(
             elements,
             byte_width,
         } => Some(SpecExpression::PointerOffset {
-            pointer: Box::new(aggregate_projection_pointer(pointer, parameter, slot)?),
+            pointer: Box::new(aggregate_projection_pointer(
+                pointer, parameter, slot, layout,
+            )?),
             elements: elements.clone(),
             byte_width: *byte_width,
         }),
@@ -7445,7 +7453,8 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
             let entry = loop_entry_state
                 .filter(|entry| entry.locals.aggregate_layout(parameter).is_some())
                 .unwrap_or(state);
-            let Some(LocalBinding::AggregateObject { slot, .. }) = entry.locals.binding(parameter)
+            let Some(LocalBinding::AggregateObject { slot, layout, .. }) =
+                entry.locals.binding(parameter)
             else {
                 // Requirement setup can bind the caller's aggregate image as
                 // a plain pointer. It has no retired parameter value to expose.
@@ -7461,7 +7470,8 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                     budget,
                 );
             };
-            let Some(pointer) = aggregate_projection_pointer(pointer, parameter, slot) else {
+            let Some(pointer) = aggregate_projection_pointer(pointer, parameter, slot, layout)
+            else {
                 return Ok(Vec::new());
             };
             // Current fields are read while storage exists. Once it ends,
@@ -7738,7 +7748,10 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                         } else {
                             return Err(ExecutionLimit::UnsupportedMatchArmResult {
                                 pointer: body_type.pointee_type().is_some()
-                                    || matches!(body_type, ProgramType::FunctionPointer(_)),
+                                    || matches!(
+                                        body_type,
+                                        ProgramType::Pointer(interned!(ProgramType::Function(_)))
+                                    ),
                             });
                         };
                         lowered_arms.push(crate::kernel::KernelMatchArm::import(
@@ -7874,7 +7887,7 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                     point: SpecPoint::Current,
                     pointer: Box::new(SpecExpression::value(ProgramValue::typed_pointer(
                         slot.clone(),
-                        ProgramType::ParameterPointer(parameter),
+                        ProgramType::Parameter(parameter).ptr(),
                     ))),
                     value_type,
                     exact: false,
@@ -8207,10 +8220,11 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                             })
                         }
                         ProgramValue::Pointer(pointer)
-                            if target_type.is_pointer()
+                            if target_type.is_thin_pointer()
                                 && (!matches!(
                                     *target_type,
-                                    ProgramType::VoidPointer | ProgramType::Pointer
+                                    ProgramType::Pointer(interned!(ProgramType::Void))
+                                        | ProgramType::Pointer(interned!(ProgramType::Opaque))
                                 ) || pointer.program_type().is_object_pointer()) =>
                         {
                             ExpressionOutcome::Value(ProgramValue::Pointer(
@@ -8279,7 +8293,7 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
         SpecExpression::Cast(expression, target_type) => {
             let _written_word = PointerWordCastScope::enter(expression, *target_type);
             let saved = budget.pointer_cast_operand;
-            budget.pointer_cast_operand = target_type.is_pointer() || saved;
+            budget.pointer_cast_operand = target_type.is_thin_pointer() || saved;
             let result = evaluate_spec_scalar_unary_paths_retaining_type_in(
                 SpecScope { state, ..scope },
                 expression,
@@ -8506,7 +8520,7 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
             .into_iter()
             .filter_map(|mut path| {
                 let ty = path.value.program_type();
-                if !ty.is_pointer() && !ty.is_slice_pointer() {
+                if !ty.is_pointer() {
                     return None;
                 }
                 if !budget.machine_result_production_disabled
@@ -8561,12 +8575,12 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                     }
                     root(pointer).and_then(|name| {
                         let entry = loop_entry_state?;
-                        let LocalBinding::AggregateObject { slot, .. } =
+                        let LocalBinding::AggregateObject { slot, layout, .. } =
                             entry.locals.binding(name)?
                         else {
                             return None;
                         };
-                        aggregate_projection_pointer(pointer, name, slot)
+                        aggregate_projection_pointer(pointer, name, slot, layout)
                     })
                 } else {
                     None
@@ -8586,7 +8600,7 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                         });
                     continue;
                 }
-                if !ty.is_pointer() {
+                if !ty.is_thin_pointer() {
                     continue;
                 }
                 let pointer = match pointer_path.value {
@@ -8695,7 +8709,7 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                             &point, &address, value,
                         );
                     }
-                    if value_type.is_pointer() {
+                    if value_type.is_thin_pointer() {
                         path = path.map_value(SpecValue::retain_pointer_result);
                     }
                     paths.extend(spec_execution_value_paths_in([path], budget));
@@ -8851,7 +8865,7 @@ fn evaluate_spec_pure_function_application_paths_in(
             });
             continue;
         }
-        if result_type.is_pointer() {
+        if result_type.is_thin_pointer() {
             let (all_null, object_class) =
                 pure_pointer_result_class_from(pointer_result, |index| {
                     arguments
@@ -8901,7 +8915,7 @@ fn evaluate_spec_pure_function_application_paths_in(
             });
             continue;
         }
-        if let ProgramType::SlicePointer(element) = result_type {
+        if result_type.is_slice_pointer() {
             // A slice-valued application is a wide pointer whose two
             // components are named by the one application
             // (`design/rust-slice-values.md`, step 2b-iii-b-ii): its thin part
@@ -8924,7 +8938,7 @@ fn evaluate_spec_pure_function_application_paths_in(
                 call_arguments(arguments),
                 crate::kernel::DeclaredResultType::declared(KernelType::Program(result_type)),
             );
-            let value = pure_slice_application_value(&application, element, result_type)
+            let value = pure_slice_application_value(&application, result_type)
                 .with_declared_object_class(result_object_class.cloned())
                 .with_object_type_evidence(object_class);
             let value = if budget.machine_result_production_disabled {
@@ -8998,7 +9012,6 @@ fn evaluate_spec_pure_function_application_paths_in(
 /// the application alone, so building it reads no fact or state.
 pub(crate) fn pure_slice_application_value(
     application: &SharedPureApplication,
-    element: SliceElement,
     result_type: ProgramType,
 ) -> Pointer {
     Pointer::new(
@@ -9006,7 +9019,7 @@ pub(crate) fn pure_slice_application_value(
             AddressBase::PureFunctionApplication(application.clone()),
             AddressOffset::constant(0),
         ),
-        element.thin_pointer_type(),
+        result_type.slice_data_type(),
     )
     .with_application_count(application)
     .with_type(result_type)
@@ -9348,7 +9361,7 @@ fn evaluate_spec_pure_function_argument_paths_in(
                     .as_ref()
                     .map(|source| array_ref_argument_point(source, &path.value));
                 let value = if budget.machine_result_production_disabled
-                    || !path.value.program_type().is_pointer()
+                    || !path.value.program_type().is_thin_pointer()
                 {
                     SpecCallArgument::Native(PureFunctionArgument::ArrayRef {
                         point: version.clone(),
@@ -9495,7 +9508,7 @@ fn evaluate_spec_pointer_offset_paths_in(
                 });
             continue;
         }
-        if !ty.is_pointer() {
+        if !ty.is_thin_pointer() {
             continue;
         }
         let Some(pointer) = pointer_path.value.pointer() else {
@@ -9678,14 +9691,8 @@ fn spec_expression_pointer_step_width(
     expression: &SpecExpression,
 ) -> Option<u32> {
     match expression {
-        SpecExpression::Value(value) => value
-            .program_type()
-            .pointee_type()
-            .map(ProgramType::byte_width),
-        SpecExpression::ObjectAddress(address) => address
-            .value_type
-            .pointer_to()
-            .map(|_| address.value_type.byte_width()),
+        SpecExpression::Value(value) => value.program_type().pointee_width(),
+        SpecExpression::ObjectAddress(address) => Some(address.value_type.byte_width()),
         SpecExpression::ProgramExpression(expression) => {
             program_expression_pointer_step_width(state, expression)
         }
@@ -9927,15 +9934,18 @@ fn evaluate_spec_scalar_unary_paths_retaining_type_in(
         if !budget.machine_result_production_disabled
             && matches!(path.value, SpecValue::Shared(_))
             && retained_type == Some(path.value.program_type())
-            && !path.value.program_type().is_pointer()
+            && !path.value.program_type().is_thin_pointer()
         {
             paths.push(path);
             continue;
         }
         if let Some(target) = retained_type
-            && target.is_pointer()
+            && target.is_thin_pointer()
             && !target.is_slice_pointer()
-            && !matches!(target, ProgramType::FunctionPointer(_))
+            && !matches!(
+                target,
+                ProgramType::Pointer(interned!(ProgramType::Function(_)))
+            )
             && path.value.shared().is_some()
             && !path.value.is_pointer_integer()
             && let Some((MachineIntegerType::Int64 | MachineIntegerType::UInt64, word)) =
@@ -9964,7 +9974,7 @@ fn evaluate_spec_scalar_unary_paths_retaining_type_in(
         // handle in place; the result keeps its producer.
         if !budget.machine_result_production_disabled
             && let Some(target) = retained_type
-            && target.is_pointer()
+            && target.is_thin_pointer()
             && !target.is_slice_pointer()
             && let Some(root) = path.value.shared()
             && let Some(pointer) = path.value.pointer()
@@ -9986,7 +9996,7 @@ fn evaluate_spec_scalar_unary_paths_retaining_type_in(
         // type is unchanged. Let the existing cast producer select that payload,
         // then retain its producer and unchanged address children.
         let retained_pointer = (!budget.machine_result_production_disabled
-            && retained_type.is_some_and(|target| target.is_pointer()))
+            && retained_type.is_some_and(|target| target.is_thin_pointer()))
         .then(|| path.value.clone());
         let results = apply(path.value.into_native(), path.facts, path.obligations);
         if let Some(source) = retained_pointer {
@@ -10062,7 +10072,7 @@ fn evaluate_spec_slice_from_raw_parts_paths_in(
                 ExpressionOutcome::RuntimeError(RuntimeError::ThinPointerRequired {
                     operation: "`slice::from_raw_parts`",
                 })
-            } else if SliceElement::of_thin_pointer_type(data_type).is_none()
+            } else if ProgramType::widened(data_type).is_none()
                 || count_path.value.program_type() != ProgramType::UInt64
             {
                 ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch)
@@ -10188,7 +10198,7 @@ pub(in crate::kernel) fn slice_from_raw_parts_outcome(
             })
         }
         (ProgramValue::Pointer(data), ProgramValue::UInt64(count))
-            if SliceElement::of_thin_pointer_type(data.program_type()).is_some() =>
+            if ProgramType::widened(data.program_type()).is_some() =>
         {
             ExpressionOutcome::Value(ProgramValue::Pointer(
                 data.with_retained_element_count(count),
@@ -10580,8 +10590,8 @@ fn join_spec_if_paths_in(
                                 !budget.machine_result_production_disabled,
                             )?
                             else {
-                                if then_path.value.program_type().is_pointer()
-                                    && else_path.value.program_type().is_pointer()
+                                if then_path.value.program_type().is_thin_pointer()
+                                    && else_path.value.program_type().is_thin_pointer()
                                 {
                                     budget.dropped_symbolic_pointer_conditional = true;
                                 }
@@ -12189,7 +12199,7 @@ mod pointer_integer_observation_tests {
         let context = PureFactContext::new();
         let pointer = Pointer::new(
             Address::symbolic(Variable(994_001)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let word = crate::kernel::eval::cast_program_value_to_type(
             ProgramValue::Pointer(pointer),

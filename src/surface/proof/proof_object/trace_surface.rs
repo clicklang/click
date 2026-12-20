@@ -179,7 +179,7 @@ fn immutable_field_hint(
     let ProgramExpression::TypedLoad { value_type, .. } = lowered else {
         return None;
     };
-    if !value_type.is_pointer() {
+    if !value_type.is_thin_pointer() {
         return None;
     }
     let (name, base) = match base.as_ref() {
@@ -215,11 +215,10 @@ mod pointer_trace_tests {
     #[test]
     fn field_hint_recovers_substituted_immutable_binders_only_at_their_exact_address() {
         let base = Address::symbolic(Variable(990001));
-        let value = ProgramValue::typed_pointer(base.clone(), ProgramType::Int32Pointer);
+        let value = ProgramValue::typed_pointer(base.clone(), ProgramType::Int32.ptr());
         let local = SyntaxTerm::ProgramExpression(ProgramExpression::value(value.clone()));
         let locals: BinderMap<_> = (BTreeMap::from([("zid".to_string(), local.clone())])).into();
         let hint = |base_expression, value_type| SyntaxTerm::Field {
-            pointee_struct: None,
             base: Box::new(base_expression),
             field: "left".into(),
             field_type: None,
@@ -234,7 +233,7 @@ mod pointer_trace_tests {
             },
         };
         let address = base.offset_by_bytes(8);
-        let substituted = hint(local.clone(), ProgramType::Int32Pointer);
+        let substituted = hint(local.clone(), ProgramType::Int32.ptr());
         assert_eq!(
             immutable_field_hint(&substituted, &address, &locals),
             Some("zid->left".into())
@@ -255,7 +254,7 @@ mod pointer_trace_tests {
             "zid".to_string(),
             SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::typed_pointer(
                 Address::symbolic(Variable(990002)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             ))),
         )]))
         .into();
@@ -268,7 +267,7 @@ mod pointer_trace_tests {
             immutable_field_hint(
                 &hint(
                     SyntaxTerm::ProgramBinding("zid".into()),
-                    ProgramType::Int32Pointer
+                    ProgramType::Int32.ptr()
                 ),
                 &address,
                 &locals

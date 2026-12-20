@@ -47,10 +47,7 @@ impl RustLoopSpelling {
 }
 
 thread_local! {
-    /// The slice parameters of the function being checked when its
-    /// signature is written in Rust syntax; `None` for the C-shaped spelling.
-    static RUST_SPELLING: std::cell::RefCell<Option<std::sync::Arc<[String]>>> =
-        const { std::cell::RefCell::new(None) };
+    static RUST_SPELLING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The iterator each loop of that function advances.
     static RUST_LOOP_SPELLING: std::cell::RefCell<RustLoopSpelling> =
         std::cell::RefCell::new(RustLoopSpelling::default());
@@ -60,7 +57,7 @@ thread_local! {
     /// The pure functions whose result is a slice, with the slice's element
     /// type: a call's data pointer is `f(x).as_ptr()`.
     static SLICE_RESULT_FUNCTIONS: std::cell::RefCell<
-        std::collections::BTreeMap<String, crate::kernel::SliceElement>,
+        std::collections::BTreeMap<String, crate::kernel::ProgramType>,
     > = const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
 }
 
@@ -68,7 +65,7 @@ thread_local! {
 /// data pointer of a call, which the kernel bases on the application
 /// (`design/rust-slice-values.md`, step 2b-iii-b-ii), is spelled
 /// `f(x).as_ptr()` and never as the call, which is the slice.
-pub(crate) fn record_slice_result_function(name: &str, element: crate::kernel::SliceElement) {
+pub(crate) fn record_slice_result_function(name: &str, element: crate::kernel::ProgramType) {
     SLICE_RESULT_FUNCTIONS.with(|slot| {
         slot.borrow_mut().insert(name.to_string(), element);
     });
@@ -77,7 +74,7 @@ pub(crate) fn record_slice_result_function(name: &str, element: crate::kernel::S
 /// The element type of the slice the pure function `name` returns, or of
 /// an instance of it, `f::<uint8>`; `None` for a function that returns no
 /// slice.
-pub(crate) fn slice_result_element(name: &str) -> Option<crate::kernel::SliceElement> {
+pub(crate) fn slice_result_element(name: &str) -> Option<crate::kernel::ProgramType> {
     let name = name.split("::<").next().unwrap_or(name);
     SLICE_RESULT_FUNCTIONS.with(|slot| slot.borrow().get(name).copied())
 }
@@ -208,31 +205,21 @@ impl Drop for LoopPhaseSpelling {
 /// rendered later; the next declaration replaces it. The parser reads each
 /// form back in such a function, so `click expand` prints through it too.
 pub(crate) fn enter_rust_spelling(signature: Option<&super::FunctionSignature>) {
-    let spelling = signature
-        .and_then(super::FunctionSignature::rust_slice_parameters)
-        .map(std::sync::Arc::<[String]>::from);
-    RUST_SPELLING.with(|slot| *slot.borrow_mut() = spelling);
+    RUST_SPELLING.set(signature.is_some_and(super::FunctionSignature::uses_rust_syntax));
     let loops = signature.map(RustLoopSpelling::of).unwrap_or_default();
     RUST_LOOP_SPELLING.with(|slot| *slot.borrow_mut() = loops);
 }
 
-/// The slice parameters of the function whose places are printed, when its
-/// signature is written in Rust syntax: an expansion's own function, else
-/// the function last checked.
-pub(super) fn rust_slice_parameters() -> Option<std::sync::Arc<[String]>> {
+pub(crate) fn rust_spelling() -> bool {
     REFERENCE_CARRIERS
         .with(|scopes| {
             scopes
                 .borrow()
                 .iter()
                 .rev()
-                .find_map(|scope| scope.rust_spelling.clone())
+                .find_map(|scope| scope.rust_spelling)
         })
-        .unwrap_or_else(|| RUST_SPELLING.with(|slot| slot.borrow().clone()))
-}
-
-pub(crate) fn rust_spelling() -> bool {
-    rust_slice_parameters().is_some()
+        .unwrap_or_else(|| RUST_SPELLING.get())
 }
 
 /// The iterator metadata of the function whose proof is being printed.
@@ -446,15 +433,15 @@ pub(crate) fn compares_owned_cells(left: &SyntaxTerm, right: &SyntaxTerm) -> boo
 /// wherever it is rendered.
 #[derive(Clone, Default)]
 pub(in crate::surface) struct CapturedRustSpelling {
-    slice_parameters: Option<std::sync::Arc<[String]>>,
+    rust: bool,
     loops: RustLoopSpelling,
-    slice_result_functions: std::collections::BTreeMap<String, crate::kernel::SliceElement>,
+    slice_result_functions: std::collections::BTreeMap<String, crate::kernel::ProgramType>,
 }
 
 impl CapturedRustSpelling {
     pub(in crate::surface) fn capture() -> Self {
         Self {
-            slice_parameters: RUST_SPELLING.with(|slot| slot.borrow().clone()),
+            rust: RUST_SPELLING.get(),
             loops: RUST_LOOP_SPELLING.with(|slot| slot.borrow().clone()),
             slice_result_functions: SLICE_RESULT_FUNCTIONS.with(|slot| slot.borrow().clone()),
         }
@@ -463,7 +450,7 @@ impl CapturedRustSpelling {
     /// Makes this the spelling in force and returns the one it replaced.
     pub(in crate::surface) fn install(self) -> Self {
         Self {
-            slice_parameters: RUST_SPELLING.replace(self.slice_parameters),
+            rust: RUST_SPELLING.replace(self.rust),
             loops: RUST_LOOP_SPELLING.replace(self.loops),
             slice_result_functions: SLICE_RESULT_FUNCTIONS.replace(self.slice_result_functions),
         }

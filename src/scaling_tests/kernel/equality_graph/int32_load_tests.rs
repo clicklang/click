@@ -224,7 +224,7 @@ fn nested_named_pointer_reads_ignore_unrelated_definitions() {
             ))
         };
         for index in 0..size {
-            point.symbolic_pointer_load(&address(950_000 + index), ProgramType::Int32Pointer);
+            point.symbolic_pointer_load(&address(950_000 + index), ProgramType::Int32.ptr());
         }
         let field = address(940_061);
         let arena = Address::symbolic(Variable(940_062));

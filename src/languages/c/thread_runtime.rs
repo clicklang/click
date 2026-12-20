@@ -38,10 +38,10 @@ impl MutexOperation {
     fn build_interface(self, ids: &mut ResourceBinderIds) -> FunctionContractInterface {
         use ResourceStateSource::{Current, Entry, Post};
         use ResourceTransferRole::{Borrow, Consume, Produce};
-        let mut parameters = vec![ProgramParameter::new("mutex", ProgramType::VoidPointer)];
+        let mut parameters = vec![ProgramParameter::new("mutex", ProgramType::Void.ptr())];
         if self == Self::Init {
             parameters.push(
-                ProgramParameter::new("attributes", ProgramType::VoidPointer)
+                ProgramParameter::new("attributes", ProgramType::Void.ptr())
                     .with_pointee_constant(true),
             );
         }

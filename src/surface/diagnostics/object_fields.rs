@@ -59,7 +59,10 @@ pub(crate) fn enter_ambient_object_fields(
 ) {
     let mut objects = ObjectFields {
         structs: function.structs().clone(),
-        pointer_locals: function.local_struct_pointers().clone(),
+        pointer_locals: function
+            .local_struct_pointers()
+            .map(|(name, tag)| (name.clone(), tag.to_owned()))
+            .collect(),
         ..ObjectFields::default()
     };
     for aggregate in function.global_aggregates().values() {
@@ -194,7 +197,7 @@ fn scalar_width(interface_type: InterfaceType, byte_width: u32, long_double: boo
         InterfaceType::Int16 | InterfaceType::UInt16 => 2,
         InterfaceType::Int32 | InterfaceType::UInt32 | InterfaceType::Float32 => 4,
         InterfaceType::Int64(_) | InterfaceType::UInt64(_) | InterfaceType::Float64 => 8,
-        _ if interface_type.is_pointer() => 8,
+        _ if interface_type.is_thin_pointer() => 8,
         _ => return None,
     };
     (!long_double && width == byte_width).then_some(width)
@@ -245,7 +248,7 @@ fn collect_struct_fields(
             out.push(ObjectField {
                 offset,
                 width,
-                pointer: field.interface_type().is_pointer(),
+                pointer: field.interface_type().is_thin_pointer(),
                 path,
             });
         }
@@ -290,7 +293,7 @@ fn collect_union_fields(
             out.push(ObjectField {
                 offset,
                 width,
-                pointer: field.interface_type().is_pointer(),
+                pointer: field.interface_type().is_thin_pointer(),
                 path,
             });
         }

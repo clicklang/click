@@ -16,7 +16,7 @@ fn subrange_law_does_not_enumerate_the_interval() {
                 crate::kernel::prove_separation_subrange(
                     Pointer::new(
                         Address::symbolic(Variable(8_390_000)),
-                        ProgramType::Int64Pointer,
+                        ProgramType::Int64.ptr(),
                     ),
                     8,
                     format,
@@ -52,7 +52,7 @@ fn elements_laws_do_not_walk_the_index_distance() {
                 };
                 let base = Pointer::new(
                     Address::symbolic(Variable(8_390_001)),
-                    ProgramType::Int64Pointer,
+                    ProgramType::Int64.ptr(),
                 );
                 let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
                     crate::kernel::prove_separation_elements(
@@ -217,7 +217,7 @@ fn element_containment_does_not_enumerate_its_interval() {
                 crate::kernel::prove_separation_contains_element(
                     Pointer::new(
                         Address::symbolic(Variable(8_390_002)),
-                        ProgramType::Int64Pointer,
+                        ProgramType::Int64.ptr(),
                     ),
                     8,
                     format,
@@ -252,7 +252,7 @@ fn rebase_law_does_not_enumerate_its_interval() {
                 crate::kernel::prove_separation_rebase(
                     Pointer::new(
                         Address::symbolic(Variable(8_390_003)),
-                        ProgramType::Int64Pointer,
+                        ProgramType::Int64.ptr(),
                     ),
                     8,
                     format,

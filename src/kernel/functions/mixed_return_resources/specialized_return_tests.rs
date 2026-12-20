@@ -13,14 +13,14 @@ pub(super) fn named(
     let instance = ResourceInstance::new(
         InstanceId::from_variable(Variable(identity)),
         "named_box".into(),
-        vec![ProgramValue::pointer(pointer).into()].into(),
+        vec![crate::kernel::test_terms::int32_pointer(pointer).into()].into(),
         schema.clone(),
         vec![crate::kernel::test_terms::int32_literal_value(7).into()].into(),
     )
     .unwrap();
     let definition = CompositeResourceDefinition::new(
         "named_box",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         None,
         false,
         vec![ResourceSpec::owned_memory(MemorySegment::new(
@@ -50,7 +50,7 @@ pub(super) fn anchor(identity: u64) -> Address {
 pub(super) fn authority(pointer: Address, family: &str) -> ResourceFact {
     ResourceFact::own(Resource::PopulationAuthority(ResourceDescription::new(
         family.into(),
-        vec![ProgramValue::pointer(pointer).into()].into(),
+        vec![crate::kernel::test_terms::int32_pointer(pointer).into()].into(),
         ResourceFieldSchema::new(vec![]).unwrap(),
     )))
 }
@@ -60,7 +60,7 @@ pub(super) fn control(pointer: Address) -> (ResourceFact, CompositeResourceDefin
         ResourceAccessMode::Own,
         "member".into(),
         vec![variable("p")],
-        vec![ProgramType::Int32Pointer],
+        vec![ProgramType::Int32.ptr()],
     );
     let authority = ResourceSpec::new(
         ResourceTerm::PopulationAuthority {
@@ -79,7 +79,7 @@ pub(super) fn control(pointer: Address) -> (ResourceFact, CompositeResourceDefin
     .unwrap();
     let definition = CompositeResourceDefinition::new(
         "control",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         None,
         false,
         vec![
@@ -93,7 +93,10 @@ pub(super) fn control(pointer: Address) -> (ResourceFact, CompositeResourceDefin
         vec![],
     );
     (
-        ResourceFact::own_composite("control".into(), vec![ProgramValue::pointer(pointer)]),
+        ResourceFact::own_composite(
+            "control".into(),
+            vec![crate::kernel::test_terms::int32_pointer(pointer)],
+        ),
         definition,
     )
 }
@@ -115,7 +118,7 @@ pub(super) fn matched_type() -> AlgebraicType {
         },
         AlgebraicVariantType {
             name: "Full".into(),
-            fields: vec![AlgebraicValueType::Program(ProgramType::Int32Pointer)],
+            fields: vec![AlgebraicValueType::Program(ProgramType::Int32.ptr())],
         },
     ]
     .into();
@@ -139,7 +142,7 @@ pub(super) fn constructor(pointer: Address) -> AlgebraicTerm {
         algebraic_type: matched_type(),
         node: AlgebraicTermNode::Constructor {
             variant: "Full".into(),
-            fields: vec![ProgramValue::pointer(pointer).into()],
+            fields: vec![crate::kernel::test_terms::int32_pointer(pointer).into()],
         },
     }
 }
@@ -180,7 +183,7 @@ pub(super) fn matched(
             ResourceMatchArm {
                 variant: "Full".into(),
                 bindings: vec!["ptr".into()],
-                binding_types: vec![AlgebraicValueType::Program(ProgramType::Int32Pointer)],
+                binding_types: vec![AlgebraicValueType::Program(ProgramType::Int32.ptr())],
                 binding_variables: vec![None],
                 contains: vec![
                     ResourceSpec::owned_memory(MemorySegment::new(
@@ -279,7 +282,7 @@ fn named_model_pointer_does_not_gain_parameter_borrow_custody() {
     let pointer = Address::symbolic(Variable(8_870_010));
     let schema = ResourceFieldSchema::new(vec![(
         "address".into(),
-        ResourceFieldType::Program(ProgramType::Int32Pointer),
+        ResourceFieldType::Program(ProgramType::Int32.ptr()),
     )])
     .unwrap();
     let instance = ResourceInstance::new(
@@ -287,7 +290,7 @@ fn named_model_pointer_does_not_gain_parameter_borrow_custody() {
         "model_pointer".into(),
         vec![].into(),
         schema.clone(),
-        vec![ProgramValue::pointer(pointer).into()].into(),
+        vec![crate::kernel::test_terms::int32_pointer(pointer).into()].into(),
     )
     .unwrap();
     let definition = CompositeResourceDefinition::new(
@@ -333,7 +336,7 @@ fn named_fixed_memory_preserves_the_consumed_input_selected_at_entry() {
         ResourceAccessMode::Own,
         "named_box".into(),
         vec![variable("p")],
-        vec![ProgramType::Int32Pointer],
+        vec![ProgramType::Int32.ptr()],
     );
     let output = ResourceSpec::instance(
         InstanceId::from_variable(Variable(8_870_022)),
@@ -353,7 +356,7 @@ fn named_fixed_memory_preserves_the_consumed_input_selected_at_entry() {
     let function = program_function(
         ProgramType::Void,
         "package_named",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         program_skip(),
     )
     .with_resource_summary(vec![input], vec![output])

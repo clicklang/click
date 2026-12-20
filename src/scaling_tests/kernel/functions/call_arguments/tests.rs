@@ -50,14 +50,14 @@ fn retained_contract_result_storage_and_exit_memory_skip_expression_prefixes() {
 fn pointer_return_handoffs_retain_prepared_dags_without_export() {
     let _session = crate::kernel::VerificationSession::enter();
     let function = program_function(
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
         "result",
         Vec::new(),
         program_return(crate::kernel::program_expression::int32_literal(0)),
     );
     let payload = Pointer::new(
         Address::symbolic(Variable(1027300)),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     )
     .into_shared();
     for unrelated in [0, 128, 512] {
@@ -95,7 +95,7 @@ fn pointer_return_handoffs_retain_prepared_dags_without_export() {
             }
             let root = KernelTerm::shared_pointer_call(
                 KernelTerm::checked_call(
-                    KernelType::Program(ProgramType::Int32Pointer),
+                    KernelType::Program(ProgramType::Int32.ptr()),
                     "returned".into(),
                     vec![argument],
                 ),
@@ -221,7 +221,7 @@ fn prepared_argument_checks_lookup_only_the_live_destination_and_its_resources()
             ResourceFact::own_token(
                 "logical_state".into(),
                 vec![
-                    ProgramValue::typed_pointer(key, ProgramType::UInt8Pointer),
+                    ProgramValue::typed_pointer(key, ProgramType::UInt8.ptr()),
                     int32(index),
                 ],
             )
@@ -263,16 +263,16 @@ fn prepared_argument_checks_lookup_only_the_live_destination_and_its_resources()
 #[test]
 fn proof_input_rebinding_retains_storage_without_reusing_it_for_calls() {
     let layout = AggregateLayout::new(4, 4, Vec::new());
-    let parameter = ProgramParameter::new("parameter", ProgramType::UInt8Pointer)
+    let parameter = ProgramParameter::new("parameter", ProgramType::UInt8.ptr())
         .with_aggregate_layout(layout.clone());
     let function = program_function(
-        ProgramType::UInt8Pointer,
+        ProgramType::UInt8.ptr(),
         "by_value",
         vec![parameter.clone()],
         crate::kernel::program_skip(),
     );
     let other_function = program_function(
-        ProgramType::UInt8Pointer,
+        ProgramType::UInt8.ptr(),
         "other",
         vec![parameter],
         crate::kernel::program_skip(),
@@ -287,7 +287,7 @@ fn proof_input_rebinding_retains_storage_without_reusing_it_for_calls() {
             ResourceInstance::new(
                 InstanceId::from_variable(Variable(id)),
                 "model".into(),
-                vec![ProgramValue::typed_pointer(address, ProgramType::UInt8Pointer).into()].into(),
+                vec![ProgramValue::typed_pointer(address, ProgramType::UInt8.ptr()).into()].into(),
                 schema.clone(),
                 vec![int32(0u32).into()].into(),
             )
@@ -298,7 +298,7 @@ fn proof_input_rebinding_retains_storage_without_reusing_it_for_calls() {
     for count in [16u32, 128, 512] {
         let _session = crate::kernel::VerificationSession::enter();
         let placeholder =
-            ProgramValue::typed_pointer(Address::symbolic(Variable(1)), ProgramType::UInt8Pointer);
+            ProgramValue::typed_pointer(Address::symbolic(Variable(1)), ProgramType::UInt8.ptr());
         let mut caller = bind_program_function_arguments_with(
             &ExecutionState::new(),
             &function,
@@ -312,7 +312,7 @@ fn proof_input_rebinding_retains_storage_without_reusing_it_for_calls() {
             let other = model(u64::from(index) + 1, address.offset_by_bytes(index + 1));
             caller.resources = caller.resources.clone().unchecked_with_fact(other);
         }
-        let argument = ProgramValue::typed_pointer(address.clone(), ProgramType::UInt8Pointer);
+        let argument = ProgramValue::typed_pointer(address.clone(), ProgramType::UInt8.ptr());
         let values = std::slice::from_ref(&argument);
         let unkeyed =
             crate::kernel::with_resource_keyed_aggregate_proof_inputs(caller.clone(), &function);

@@ -67,7 +67,7 @@ fn stored_pointer_and_offset_equality_collect_fold_and_pointer_domains_under_a_b
                 },
                 offset.clone(),
             );
-            Pointer::new(address, ProgramType::Int32Pointer)
+            Pointer::new(address, ProgramType::Int32.ptr())
                 .with_provenance(Address::symbolic(provenance))
                 .with_bounds_owner(Some(Address::symbolic(owner)))
                 .with_bounds(Some(SubobjectBounds::new(

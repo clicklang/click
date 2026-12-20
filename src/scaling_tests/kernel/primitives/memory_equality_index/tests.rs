@@ -209,9 +209,9 @@ fn wide_cursor_advance_keeps_its_native_producer_beside_narrow_aliases() {
             true,
         );
         let bytes_value =
-            crate::kernel::Pointer::new(bytes.clone(), crate::kernel::ProgramType::UInt8Pointer);
+            crate::kernel::Pointer::new(bytes.clone(), crate::kernel::ProgramType::UInt8.ptr());
         let cursor_value =
-            crate::kernel::Pointer::new(cursor.clone(), crate::kernel::ProgramType::UInt8Pointer);
+            crate::kernel::Pointer::new(cursor.clone(), crate::kernel::ProgramType::UInt8.ptr());
         let aliases = PureFactContext::new()
             .assume_condition_field(
                 StoredConditionTerm::reduced_pointer_equal(

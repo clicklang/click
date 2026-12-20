@@ -109,8 +109,8 @@ fn body_returns_use_actual_joint_custody_for_their_output_partition() {
     let p = Address::symbolic(Variable(8_915_601));
     let q = Address::symbolic(Variable(8_915_602));
     let actual = ExecutionState::new()
-        .with_local("p", ProgramValue::pointer(p.clone()))
-        .with_local("q", ProgramValue::pointer(q.clone()))
+        .with_local("p", crate::kernel::test_terms::int32_pointer(p.clone()))
+        .with_local("q", crate::kernel::test_terms::int32_pointer(q.clone()))
         .with_memory(
             SymbolicMemory::new()
                 .with_block(p.base.clone(), 4)

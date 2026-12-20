@@ -94,10 +94,12 @@ pub(in crate::surface) fn resolve_click_project_with_layouts(
             .flat_map(|file| file.click_function_definitions())
             .filter(|function| match function.return_type() {
                 ClickType::Program(interface_type) => {
-                    interface_type.is_pointer()
-                        || matches!(interface_type, InterfaceType::ParameterPointer(_))
+                    interface_type.is_thin_pointer()
+                        || matches!(
+                            interface_type,
+                            InterfaceType::Pointer(interned!(InterfaceType::Parameter(_)))
+                        )
                 }
-                ClickType::CObjectPointer { .. } => true,
                 _ => false,
             })
             .map(|function| function.name().to_string())
@@ -461,9 +463,9 @@ fn merge_modules(
     identities.retain(|identity| identity != entry);
     identities.push(entry.to_string());
     let mut merged = ClickFile {
-        struct_sizes: locals
+        record_sizes: locals
             .get(entry)
-            .map(|file| file.struct_sizes.clone())
+            .map(|file| file.record_sizes.clone())
             .unwrap_or_default(),
         program_function_names: locals
             .get(entry)

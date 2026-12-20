@@ -348,7 +348,7 @@ mod tests {
         let call = || {
             let pointer = Pointer::new(
                 Address::symbolic(Variable(999403)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             );
             let application = SharedPureApplication::intern(
                 "repeated_boolean_call".into(),
@@ -450,7 +450,7 @@ mod tests {
         let pointer = || {
             Pointer::new(
                 Address::symbolic(Variable(999401)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )
         };
         let applications = [pointer(), pointer()].map(|pointer| {

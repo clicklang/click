@@ -4,7 +4,7 @@ use super::*;
 fn pure_call_literal_array_cast_keeps_exact_arguments() {
     use crate::kernel::effective_type::{CAccessClass, CScalarClass};
     use crate::kernel::{KernelTermNode, SpecPureFunctionArgument, StringLiteralId};
-    use ProgramType::{Int8, Int8Pointer, UInt8, UInt8Pointer, UInt64};
+    use ProgramType::{Int8, UInt8, UInt64};
 
     let _session = crate::kernel::VerificationSession::enter();
     let literal = |ordinal| {
@@ -13,7 +13,7 @@ fn pure_call_literal_array_cast_keeps_exact_arguments() {
                 &StringLiteralId::new("report", ordinal),
                 b"%d\0",
             ),
-            Int8Pointer,
+            ProgramType::Int8.ptr(),
         )
     };
     let view = |pointer, target| {
@@ -46,20 +46,20 @@ fn pure_call_literal_array_cast_keeps_exact_arguments() {
         .value
     };
     let original = literal(0);
-    let pointer = view(original.clone(), UInt8Pointer);
+    let pointer = view(original.clone(), ProgramType::UInt8.ptr());
     let first = observe(&state, pointer.clone(), UInt8);
     assert_eq!(first, observe(&state, pointer.clone(), UInt8));
     assert_ne!(first, observe(&later, pointer, UInt8));
     assert_ne!(
         first,
-        observe(&state, view(literal(1), UInt8Pointer), UInt8)
+        observe(&state, view(literal(1), ProgramType::UInt8.ptr()), UInt8)
     );
 
     let class = CAccessClass::Scalar(CScalarClass::Char);
     let qualified = original
         .clone()
         .with_declared_object_class(Some(class.clone()));
-    let SpecExpression::Value(qualified_view) = view(qualified, UInt8Pointer) else {
+    let SpecExpression::Value(qualified_view) = view(qualified, ProgramType::UInt8.ptr()) else {
         panic!("expected a formed literal view");
     };
     let qualified_pointer = qualified_view.pointer().unwrap();
@@ -71,10 +71,14 @@ fn pure_call_literal_array_cast_keeps_exact_arguments() {
     );
     assert_ne!(
         first,
-        observe(&state, view(original.clone(), Int8Pointer), Int8)
+        observe(
+            &state,
+            view(original.clone(), ProgramType::Int8.ptr()),
+            Int8
+        )
     );
 
-    let destination = ProgramType::SlicePointer(crate::kernel::SliceElement::UInt8);
+    let destination = ProgramType::UInt8.slice().ptr();
     let unsupported = view(original, destination);
     assert!(matches!(unsupported, SpecExpression::Cast(_, ty) if ty == destination));
     assert!(
@@ -105,14 +109,13 @@ fn addressed_result_members_bind_the_builtin_and_preserve_explicit_program_names
         &retained_states,
         SpecDefinitions::new(&predicates, &functions),
         BTreeSet::new(),
-        BTreeMap::new(),
     );
     // The contract result, a C variable `result`, and `bound` are declared
     // pointers whose member at offset 8 the addresses below select.
-    lowerer.result_type = ProgramType::Int32Pointer;
+    lowerer.result_type = ProgramType::Int32.ptr();
     lowerer.program_parameter_types = std::sync::Arc::new(BTreeMap::from([
-        ("bound".to_string(), ProgramType::Int32Pointer),
-        ("result".to_string(), ProgramType::Int32Pointer),
+        ("bound".to_string(), ProgramType::Int32.ptr()),
+        ("result".to_string(), ProgramType::Int32.ptr()),
     ]));
     context.contract_result_in_scope = true;
     let member = |name: &str| {
@@ -151,7 +154,6 @@ fn addressed_result_members_bind_the_builtin_and_preserve_explicit_program_names
         let place = member(operand_name);
         let expression = SyntaxTerm::CUnary {
             operand: Box::new(SyntaxTerm::Field {
-                pointee_struct: None,
                 base: Box::new(base),
                 field: "value".into(),
                 field_type: Some(crate::languages::interface::InterfaceType::Int32),
@@ -202,17 +204,28 @@ fn struct_pointer_arithmetic_through_uint64_cast_uses_layout_width() {
     let retained_states = RecordedStates::new();
     let predicates = PredicateEnvironment::new(&[]);
     let functions = ClickFunctionEnvironment::new(&[]);
+    let pair = function.parameters()[0]
+        .interface_type()
+        .to_kernel_type()
+        .pointee()
+        .unwrap();
+    let sizes = BTreeMap::from([(
+        pair,
+        function.parameters()[0]
+            .struct_layout()
+            .unwrap()
+            .size_bytes(),
+    )]);
     let (lowerer, context) = fixed_state_elaboration(
-        BTreeMap::new(),
+        BTreeMap::from([("p".to_owned(), pair.ptr())]),
         BTreeMap::new(),
         &state,
         ProgramValueBindings::new(),
         ProgramValueBindings::new(),
         None,
         &retained_states,
-        SpecDefinitions::new(&predicates, &functions),
+        SpecDefinitions::of_file(&predicates, &functions, &sizes),
         BTreeSet::new(),
-        parameter_pointer_element_widths(function.parameters()),
     );
     let pointer_add = ProgramExpression::Add(
         Box::new(ProgramExpression::Variable("p".into())),
@@ -222,7 +235,6 @@ fn struct_pointer_arithmetic_through_uint64_cast_uses_layout_width() {
         expression: Box::new(pointer_add),
         target_type: ProgramType::UInt64,
         integer_mode: crate::kernel::IntegerCastMode::Standard,
-        pointee_struct: None,
         pointee_struct_size: None,
         pointee_volatile: false,
         pointee_constant: false,
@@ -339,7 +351,6 @@ fn nested_state_propositions_lower_with_small_frames_and_linear_visits() {
                     &retained_states,
                     SpecDefinitions::new(&predicates, &functions),
                     BTreeSet::new(),
-                    BTreeMap::new(),
                 );
                 PROPOSITION_VISITS.with(|visits| visits.set(0));
                 let lowered = lowerer
@@ -529,7 +540,6 @@ fn ordinary_integer_arithmetic_retains_structure_and_deferred_domain_checks() {
         &retained_states,
         SpecDefinitions::new(&predicates, &functions),
         BTreeSet::new(),
-        BTreeMap::new(),
     );
     let x = Int::Variable(crate::kernel::Variable(914002));
     context.integer_values = context
@@ -626,7 +636,6 @@ fn fixed_contract_result_is_separate_from_lexical_result_in_old_states() {
         &retained_states,
         SpecDefinitions::new(&predicates, &functions),
         BTreeSet::new(),
-        BTreeMap::new(),
     );
     let old_context = context
         .old_state(&lowerer.entry_values, Some(&state.program_point()))
@@ -728,7 +737,7 @@ fn an_exact_read_marks_only_its_outermost_read() {
     let functions = ClickFunctionEnvironment::new(&[]);
     let pp = ProgramValue::typed_pointer(
         Address::symbolic(Variable(914_101)),
-        ProgramType::Int32PointerPointer,
+        ProgramType::Int32.ptr().ptr(),
     );
     let bindings = ProgramValueBindings::from([("pp".into(), pp.clone()), ("x".into(), int32(4))]);
     let (mut lowerer, context) = fixed_state_elaboration(
@@ -741,7 +750,6 @@ fn an_exact_read_marks_only_its_outermost_read() {
         &retained_states,
         SpecDefinitions::new(&predicates, &functions),
         BTreeSet::new(),
-        BTreeMap::new(),
     );
     let zero = || Box::new(crate::kernel::program_expression::int32_literal(0));
     // `pp[0]` and `pp[0][0]`, as C places.

@@ -1215,11 +1215,11 @@ mod tests {
             .with_memory(memory)
             .with_local(
                 "parent",
-                ProgramValue::typed_pointer(pointer.clone(), ProgramType::Int32Pointer),
+                ProgramValue::typed_pointer(pointer.clone(), ProgramType::Int32.ptr()),
             )
             .with_local(
                 "other",
-                ProgramValue::typed_pointer(pointer.clone(), ProgramType::Int32Pointer),
+                ProgramValue::typed_pointer(pointer.clone(), ProgramType::Int32.ptr()),
             );
         let state = if owned {
             state.with_resource_context(ResourceContext::new().unchecked_with_fact(

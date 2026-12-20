@@ -146,8 +146,8 @@ fn empty_unknown_ranges_views_and_pointer_value_inequality_supply_no_address_sep
     );
     let unequal = Proposition::condition_is(
         StoredConditionTerm::written_pointer_equal(
-            &Pointer::new(a.clone(), ProgramType::Int32Pointer),
-            &Pointer::new(b.clone(), ProgramType::Int32Pointer),
+            &Pointer::new(a.clone(), ProgramType::Int32.ptr()),
+            &Pointer::new(b.clone(), ProgramType::Int32.ptr()),
         ),
         false,
     );

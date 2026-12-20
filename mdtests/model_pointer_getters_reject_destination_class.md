@@ -21,5 +21,5 @@ void wrong(struct other_node* p) {
 ```
 
 ```expect
-fail: function `retyped` return value requires original object class `struct model_node` or null
+fail: function `retyped` returns struct model_node*, but its body can produce `p` of type struct other_node*
 ```

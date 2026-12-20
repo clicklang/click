@@ -2,6 +2,45 @@ use super::*;
 use crate::surface::ProgramVerificationSession;
 
 #[test]
+fn a_fixed_array_reference_keeps_its_bound_through_the_sidecar_and_import() {
+    let export = super::super::charon::decode(
+        include_bytes!("../../../../examples/rust-arrays/.click/captures/arrays/arrays.rs.ullbc"),
+        "arrays.rs",
+        include_bytes!("../../../../examples/rust-arrays/arrays.rs"),
+    )
+    .unwrap();
+    let (functions, _) = lower(&export).unwrap();
+    for (name, element, length) in [
+        ("read", InterfaceType::UInt8, 4),
+        ("length", InterfaceType::UInt32, 3),
+        ("empty", InterfaceType::UInt8, 0),
+    ] {
+        let function = functions.iter().find(|f| f.name() == name).unwrap();
+        let ty = function.parameters()[0].interface_type();
+        assert_eq!(ty, element.array(length).ptr());
+        assert_eq!(
+            ty.to_kernel_type(),
+            element.to_kernel_type().array(length).ptr()
+        );
+        assert!(ty.is_thin_pointer());
+    }
+    let prepared = super::super::import::prepared_for_test(export).unwrap();
+    // The body has no array reads whose bounds could mask a signature mismatch.
+    let contract = |bound: &str| {
+        format!(
+            r#"verifying "arrays.rs"; fn length(words: &[u32; {bound}]) -> usize {{ ensures result == 3u64; }}"#
+        )
+    };
+    ProgramVerificationSession::new_program_prepared(&contract("1 + 2 * 1"), &prepared).unwrap();
+    for bound in ["4", "0 - 1", "3 / 0"] {
+        assert!(
+            ProgramVerificationSession::new_program_prepared(&contract(bound), &prepared).is_err(),
+            "{bound}"
+        );
+    }
+}
+
+#[test]
 fn charon_array_reference_assignments_preserve_bounded_storage_and_proof_work() {
     fn shape(s: &ProgramStatement) -> (usize, usize) {
         match s {

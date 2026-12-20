@@ -4470,8 +4470,7 @@ mod tests {
     #[test]
     fn shared_acquisitions_forget_each_previous_payload_observation() {
         use crate::kernel::{
-            CompositeResourceDefinition, ExecutionBudget, ProgramParameter, ProgramValue,
-            ResourceDescription,
+            CompositeResourceDefinition, ExecutionBudget, ProgramParameter, ResourceDescription,
         };
         use std::collections::BTreeMap;
 
@@ -4485,7 +4484,7 @@ mod tests {
         let instance = ResourceInstance::new(
             crate::kernel::InstanceId::from_variable(Variable(902)),
             "counter_state".into(),
-            vec![ProgramValue::pointer(address.clone()).into()].into(),
+            vec![crate::kernel::test_terms::int32_pointer(address.clone()).into()].into(),
             schema.clone(),
             vec![int32(7).into()].into(),
         )
@@ -4493,7 +4492,7 @@ mod tests {
         let expected_type = ResourceDescription::from_instance(&instance);
         let definition = CompositeResourceDefinition::new(
             "counter_state",
-            vec![ProgramParameter::new("p", ProgramType::Int32Pointer)],
+            vec![ProgramParameter::new("p", ProgramType::Int32.ptr())],
             None,
             false,
             vec![],

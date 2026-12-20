@@ -374,7 +374,9 @@ fn owned_range_base_variable(range: &MemoryRange) -> Option<Variable> {
 /// and partition sweeps. Signed narrow bounds and unsigned native bounds both
 /// fit in i128 after multiplication by the u32 element width. TrackedResource terms
 /// themselves are unchanged; no machine-integer narrowing is involved.
-fn constant_relative_byte_endpoints(range: &MemoryRange) -> (Option<i128>, Option<i128>) {
+pub(super) fn constant_relative_byte_endpoints(
+    range: &MemoryRange,
+) -> (Option<i128>, Option<i128>) {
     let (start, end) = if range.has_wide_bounds() {
         let (start, end) = range.retained_bounds();
         (
@@ -5525,6 +5527,36 @@ impl ResourceContext {
             .map(|range| (entry, range))
     }
 
+    /// Select one owner for store preservation. Distinct field widths can
+    /// leave several owners under the same written base. In that case the
+    /// constant interval index nominates the owner of the first byte. The
+    /// caller must still establish coverage of the complete access.
+    pub(in crate::kernel) fn store_member_at_base(
+        &self,
+        base: &Address,
+        access: &Address,
+    ) -> Option<(ResourceEntryId, &MemoryRange)> {
+        crate::instrumentation::record_deterministic_work(1);
+        let entries = self.storage.index.memory_by_base.get(base)?;
+        let entry = if entries.len() == 1 {
+            *entries.iter().next()?
+        } else {
+            let (origin, byte, _) = translated_byte_coordinates(access, 0, 1)?;
+            // In a valid partition the only possible owner is the last
+            // nonempty interval starting at or before this byte. One keyed
+            // predecessor lookup covers both exact starts and interiors.
+            let key = (origin, true, byte, i128::MAX);
+            let ((block, owned, _, end), candidates) =
+                self.storage.index.concrete_memory.get_less_than(&key)?;
+            if block != &key.0 || !owned || *end <= byte || candidates.len() != 1 {
+                return None;
+            }
+            *candidates.iter().next()?
+        };
+        let range = self.fact(entry).memory_own_range()?;
+        (range.base() == base).then_some((entry, range))
+    }
+
     pub(in crate::kernel) fn unique_owned_memory_fact_with_base(
         &self,
         base: &Address,
@@ -8379,9 +8411,8 @@ impl ResourceContext {
             let resource = self.fact(entry);
             let range = resource.memory_own_range()?;
             let address = entries.address()?;
-            // Permission lookup uses the historical logical pointer-cell
-            // unit when selecting candidates. Separation needs all physical
-            // bytes, just as the existing held-range/frame judgment does.
+            // The index selects an owner. The frame judgment needs
+            // coverage of every byte, including accesses across cells.
             if resource.has_proven_positive_quantity(assumptions)
                 && assumptions.kept_range_holds_access(range, &address, byte_width)
             {
@@ -14356,7 +14387,7 @@ impl ResourceFact {
 
     /// `allocation(base, bytes)` with the byte count in the size's format.
     pub(in crate::kernel) fn own_heap_allocation(base: Address, size: &AllocationSize) -> Self {
-        Self::own_designated_allocation(Pointer::new(base, ProgramType::Int32Pointer), size)
+        Self::own_designated_allocation(Pointer::new(base, ProgramType::Opaque.ptr()), size)
     }
 
     pub(in crate::kernel) fn own_designated_allocation(
@@ -14367,7 +14398,7 @@ impl ResourceFact {
             name: Self::ALLOCATION_RESOURCE_NAME.to_string(),
             arguments: ResourceArguments::from_stored([
                 StoredResourceField::Input(AlgebraicValue::Program(ProgramValue::Pointer(
-                    base.with_type(ProgramType::Int32Pointer),
+                    base.with_type(ProgramType::Opaque.ptr()),
                 ))),
                 match size.bytes.value() {
                     crate::kernel::ExecutionValue::Native(value) => {

@@ -9010,7 +9010,7 @@ mod expression_pointer_value_tests {
     fn a_retained_pointer_value_keeps_its_exported_variables() {
         let _session = crate::kernel::VerificationSession::enter();
         let address = |variable| Address::symbolic(Variable(variable));
-        let plain = Pointer::new(address(1_099_600), ProgramType::Int32Pointer);
+        let plain = Pointer::new(address(1_099_600), ProgramType::Int32.ptr());
         let mut walked = 0;
         for pointer in [
             plain.clone(),

@@ -263,7 +263,7 @@ impl<'a> Analysis<'a> {
 pub(in crate::kernel) fn declared_return_class(
     interface: &FunctionContractInterface,
 ) -> Option<effective_type::CAccessClass> {
-    if !interface.return_type().is_pointer() {
+    if !interface.return_type().is_thin_pointer() {
         return None;
     }
     let mut analysis = Analysis::new(interface);
@@ -411,8 +411,8 @@ mod tests {
         let mut interface = FunctionContractInterface::new(
             ProgramType::Void,
             vec![
-                ProgramParameter::new("p", ProgramType::Int32Pointer),
-                ProgramParameter::new("q", ProgramType::Int32Pointer),
+                ProgramParameter::new("p", ProgramType::Int32.ptr()),
+                ProgramParameter::new("q", ProgramType::Int32.ptr()),
             ],
         );
         interface.set_contract_ensures(vec![proposition]);
@@ -436,7 +436,7 @@ mod tests {
         let spec = SpecProposition::ForAllPointer {
             name: "p".to_string().into(),
             variable: Variable(501),
-            program_type: ProgramType::Int32Pointer,
+            program_type: ProgramType::Int32.ptr(),
             body: Box::new(SpecProposition::Defined(typed(variable("p")))),
         };
         assert!(declared_requirements(&interface(spec)).is_empty());
@@ -463,7 +463,7 @@ mod tests {
         );
         let mut normal = vec![ProgramValue::typed_pointer(
             Address::symbolic(Variable(700)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         )];
         assert!(
             check_requirements(
@@ -476,10 +476,8 @@ mod tests {
             )
             .is_none()
         );
-        let pointer = ProgramValue::typed_pointer(
-            Address::symbolic(Variable(701)),
-            ProgramType::Int32Pointer,
-        );
+        let pointer =
+            ProgramValue::typed_pointer(Address::symbolic(Variable(701)), ProgramType::Int32.ptr());
         let mut captured = vec![crate::kernel::StoredProgramValue::from(pointer.clone())];
         assert!(
             check_value_requirements(
@@ -505,7 +503,7 @@ mod tests {
     }
 
     fn returning(clause: SpecProposition) -> FunctionContractInterface {
-        let mut interface = FunctionContractInterface::new(ProgramType::Int32Pointer, vec![]);
+        let mut interface = FunctionContractInterface::new(ProgramType::Int32.ptr(), vec![]);
         interface.set_contract_ensures(vec![clause]);
         interface
     }
@@ -560,7 +558,7 @@ mod tests {
             declared_return_class(&returning(SpecProposition::Defined(branched))),
             None
         );
-        let mut address_only = FunctionContractInterface::new(ProgramType::Int32Pointer, vec![]);
+        let mut address_only = FunctionContractInterface::new(ProgramType::Int32.ptr(), vec![]);
         address_only.return_pointee_class = Some(class());
         assert_eq!(declared_return_class(&address_only), None);
     }

@@ -24,7 +24,7 @@ fn folded_view_preparation_uses_the_indexed_owner() {
         let pointer = Address::symbolic(Variable(890_001));
         let owner = ResourceFact::own_composite(
             "wide".into(),
-            vec![ProgramValue::pointer(pointer.clone())],
+            vec![crate::kernel::test_terms::int32_pointer(pointer.clone())],
         );
         let frame = ResourceContext::new()
             .unchecked_with_facts(
@@ -35,7 +35,7 @@ fn folded_view_preparation_uses_the_indexed_owner() {
         let callee = bind_program_function_arguments(
             &caller,
             &function,
-            &[ProgramValue::pointer(pointer.clone())],
+            &[crate::kernel::test_terms::int32_pointer(pointer.clone())],
         )
         .expect("bind arguments");
         let (transfer, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -72,7 +72,7 @@ fn preparing_a_reserved_fold_leaves_unrelated_caller_heads_unmaterialized() {
     let function = program_function(
         ProgramType::Void,
         "accept_cell",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         program_return(program_void_value()),
     )
     .with_resource_summary(
@@ -80,13 +80,13 @@ fn preparing_a_reserved_fold_leaves_unrelated_caller_heads_unmaterialized() {
             ResourceAccessMode::Own,
             "cell".into(),
             vec![variable("p")],
-            vec![ProgramType::Int32Pointer],
+            vec![ProgramType::Int32.ptr()],
         )],
         vec![],
     )
     .with_composite_resource_definitions(vec![CompositeResourceDefinition::new(
         "cell",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         None,
         false,
         vec![ResourceSpec::owned_memory(MemorySegment::new(
@@ -97,8 +97,12 @@ fn preparing_a_reserved_fold_leaves_unrelated_caller_heads_unmaterialized() {
         vec![],
     )]);
     let heap = |id| Address::new(AddressBase::Heap(id), AddressOffset::constant(0));
-    let cell =
-        |id| ResourceFact::own_composite("cell".into(), vec![ProgramValue::pointer(heap(id))]);
+    let cell = |id| {
+        ResourceFact::own_composite(
+            "cell".into(),
+            vec![crate::kernel::test_terms::int32_pointer(heap(id))],
+        )
+    };
     let samples = [16, 64, 256].map(|extras| {
         let _session = crate::kernel::VerificationSession::enter();
         let facts = PureFactContext::new();
@@ -120,7 +124,7 @@ fn preparing_a_reserved_fold_leaves_unrelated_caller_heads_unmaterialized() {
             .with_resource_context(resources);
         let callee = caller
             .clone()
-            .with_local("p", ProgramValue::pointer(heap(0)));
+            .with_local("p", crate::kernel::test_terms::int32_pointer(heap(0)));
         let (transfer, work) = crate::instrumentation::measure_deterministic_work(|| {
             prepare_function_resource_transfer(
                 &caller,
@@ -280,9 +284,10 @@ fn local_storage_classification_stops_at_a_fixed_ownership_gap() {
                     matches!(case, "implicit" | "owner"),
                     "{case}/{count}: {paths:?}"
                 );
-                let callee = state
-                    .clone()
-                    .with_local("p", ProgramValue::pointer(pointer.clone()));
+                let callee = state.clone().with_local(
+                    "p",
+                    crate::kernel::test_terms::int32_pointer(pointer.clone()),
+                );
                 let ((transfer, transfer_work), transfer_maps) =
                     crate::persistent::measure_persistent_work(|| {
                         crate::instrumentation::measure_deterministic_work(|| {
@@ -357,9 +362,10 @@ fn returning_one_borrowed_owner_does_not_rebuild_its_memory_block() {
         state.prepare_execution_variable_reservations();
         let function = reader_for_input("return_one_owner", 1024);
         let environment = environment(&function);
-        let callee = state
-            .clone()
-            .with_local("p", ProgramValue::pointer(pointer.clone()));
+        let callee = state.clone().with_local(
+            "p",
+            crate::kernel::test_terms::int32_pointer(pointer.clone()),
+        );
         let mut samples = Vec::new();
         for _ in 0..3 {
             let ((paths, call_work), call_maps) =
@@ -595,7 +601,7 @@ fn check_produced_call_return_lowering(axis: &str, overlap: bool) {
         let function = program_function(
             ProgramType::Void,
             "produce_one_cell",
-            vec![program_parameter("p", ProgramType::Int32Pointer)],
+            vec![program_parameter("p", ProgramType::Int32.ptr())],
             program_skip(),
         )
         .with_resource_summary(vec![], vec![output]);

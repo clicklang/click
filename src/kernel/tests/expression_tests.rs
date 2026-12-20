@@ -103,7 +103,7 @@ fn logical_and_of_two_call_carriers_retains_both_operands() {
 fn pointer_values_do_not_adopt_fact_supplied_bounds() {
     let _session = crate::kernel::VerificationSession::enter();
     let pointer = Address::symbolic(Variable(989_900));
-    let value = Pointer::new(pointer.clone(), ProgramType::Int32Pointer);
+    let value = Pointer::new(pointer.clone(), ProgramType::Int32.ptr());
     let bounded = value
         .clone()
         .with_bounds(Some(SubobjectBounds::new(pointer, 4u32.into())));
@@ -1896,10 +1896,10 @@ fn pointer_equality_returns_c_int32_zero_or_one() {
     let next = Address::new("array".into(), AddressOffset::constant(4));
     let other = Address::new("other".into(), AddressOffset::constant(0));
     let state = ExecutionState::new()
-        .with_local("p", ProgramValue::pointer(p))
-        .with_local("same", ProgramValue::pointer(same))
-        .with_local("next", ProgramValue::pointer(next))
-        .with_local("other", ProgramValue::pointer(other));
+        .with_local("p", crate::kernel::test_terms::int32_pointer(p))
+        .with_local("same", crate::kernel::test_terms::int32_pointer(same))
+        .with_local("next", crate::kernel::test_terms::int32_pointer(next))
+        .with_local("other", crate::kernel::test_terms::int32_pointer(other));
     let examples = [
         (
             crate::kernel::program_expression::equal(
@@ -1941,11 +1941,11 @@ fn pointer_equality_returns_c_int32_zero_or_one() {
 #[test]
 fn pointer_values_preserve_their_exact_c_types_without_changing_address_identity() {
     let address = Address::new("same-address".into(), AddressOffset::constant(0));
-    let int32_pointer = ProgramValue::typed_pointer(address.clone(), ProgramType::Int32Pointer);
-    let uint8_pointer = ProgramValue::typed_pointer(address.clone(), ProgramType::UInt8Pointer);
+    let int32_pointer = ProgramValue::typed_pointer(address.clone(), ProgramType::Int32.ptr());
+    let uint8_pointer = ProgramValue::typed_pointer(address.clone(), ProgramType::UInt8.ptr());
 
-    assert_eq!(int32_pointer.program_type(), ProgramType::Int32Pointer);
-    assert_eq!(uint8_pointer.program_type(), ProgramType::UInt8Pointer);
+    assert_eq!(int32_pointer.program_type(), ProgramType::Int32.ptr());
+    assert_eq!(uint8_pointer.program_type(), ProgramType::UInt8.ptr());
     let ProgramValue::Pointer(int32_pointer) = int32_pointer else {
         unreachable!();
     };
@@ -1976,7 +1976,7 @@ fn explicit_wide_integer_pointer_cast_accepts_only_proven_null_without_origin() 
             let mut obligations = Vec::new();
             let cast = crate::kernel::eval::cast_program_value_to_type(
                 value.clone(),
-                ProgramType::UInt8Pointer,
+                ProgramType::UInt8.ptr(),
                 crate::kernel::eval::IntegerConversion::Modular,
                 &mut obligations,
                 &assumptions,
@@ -1984,7 +1984,7 @@ fn explicit_wide_integer_pointer_cast_accepts_only_proven_null_without_origin() 
             if known_value == Some(0) {
                 assert_eq!(
                     cast.unwrap(),
-                    ProgramValue::typed_pointer(Address::null(), ProgramType::UInt8Pointer),
+                    ProgramValue::typed_pointer(Address::null(), ProgramType::UInt8.ptr()),
                 );
             } else {
                 assert!(matches!(cast, Err(RuntimeError::PointerConversion(_))));
@@ -2002,8 +2002,8 @@ fn pointer_cast_retags_the_view_but_pointer_type_mismatch_is_not_implicit() {
     let mut state = ExecutionState::new();
     state.locals.set_typed_with_all_qualifiers(
         "int32_p",
-        ProgramValue::typed_pointer(address.clone(), ProgramType::Int32Pointer),
-        ProgramType::Int32Pointer,
+        ProgramValue::typed_pointer(address.clone(), ProgramType::Int32.ptr()),
+        ProgramType::Int32.ptr(),
         false,
         false,
         false,
@@ -2011,13 +2011,13 @@ fn pointer_cast_retags_the_view_but_pointer_type_mismatch_is_not_implicit() {
     );
     state.locals.set_typed(
         "uint8_p",
-        ProgramValue::pointer(address.clone()),
-        ProgramType::UInt8Pointer,
+        crate::kernel::test_terms::int32_pointer(address.clone()),
+        ProgramType::UInt8.ptr(),
     );
 
     let cast = crate::kernel::program_expression::cast(
         crate::kernel::program_expression::variable("int32_p"),
-        ProgramType::UInt8Pointer,
+        ProgramType::UInt8.ptr(),
     );
     let cast_theorem = prove_program_expression_evaluation(state.clone(), cast.clone())
         .expect("an explicit pointer cast should evaluate");
@@ -2028,7 +2028,7 @@ fn pointer_cast_retags_the_view_but_pointer_type_mismatch_is_not_implicit() {
     else {
         panic!("explicit pointer cast did not produce a value");
     };
-    assert_eq!(value.value().program_type(), ProgramType::UInt8Pointer);
+    assert_eq!(value.value().program_type(), ProgramType::UInt8.ptr());
     let ProgramValue::Pointer(value) = value.old_form() else {
         unreachable!();
     };
@@ -2038,9 +2038,9 @@ fn pointer_cast_retags_the_view_but_pointer_type_mismatch_is_not_implicit() {
         &SpecExpression::Cast(
             Box::new(SpecExpression::value(ProgramValue::typed_pointer(
                 address.clone(),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             ))),
-            ProgramType::UInt8Pointer,
+            ProgramType::UInt8.ptr(),
         ),
         None,
         &PureFactContext::new(),
@@ -2072,29 +2072,29 @@ fn spec_pointer_equality_lowers_to_a_pure_fact() {
     let left = Address::symbolic(Variable(22_100));
     let right = Address::symbolic(Variable(22_101));
     let equality = StoredConditionTerm::written_pointer_equal(
-        &Pointer::new(left.clone(), ProgramType::Int32Pointer),
-        &Pointer::new(right.clone(), ProgramType::Int32Pointer),
+        &Pointer::new(left.clone(), ProgramType::Int32.ptr()),
+        &Pointer::new(right.clone(), ProgramType::Int32.ptr()),
     );
 
     assert_eq!(
         program_value_comparison_proposition(
-            &ProgramValue::pointer(left.clone()),
+            &crate::kernel::test_terms::int32_pointer(left.clone()),
             ComparisonOperator::Equal,
-            &ProgramValue::pointer(right.clone()),
+            &crate::kernel::test_terms::int32_pointer(right.clone()),
         ),
         Some(Proposition::condition_is(equality.clone(), true)),
     );
     assert_eq!(
         program_value_comparison_proposition(
-            &ProgramValue::pointer(left.clone()),
+            &crate::kernel::test_terms::int32_pointer(left.clone()),
             ComparisonOperator::NotEqual,
-            &ProgramValue::pointer(right),
+            &crate::kernel::test_terms::int32_pointer(right),
         ),
         Some(Proposition::condition_is(equality, false)),
     );
     assert_eq!(
         program_value_comparison_proposition(
-            &ProgramValue::pointer(left),
+            &crate::kernel::test_terms::int32_pointer(left),
             ComparisonOperator::LessThan,
             &crate::kernel::test_terms::int32_literal_value(0),
         ),
@@ -2162,9 +2162,9 @@ fn spec_pointer_order_lowers_same_block_offsets() {
     let right = Address::new("array".into(), AddressOffset::constant(4));
     assert_eq!(
         program_value_comparison_proposition(
-            &ProgramValue::pointer(left),
+            &crate::kernel::test_terms::int32_pointer(left),
             ComparisonOperator::LessThan,
-            &ProgramValue::pointer(right),
+            &crate::kernel::test_terms::int32_pointer(right),
         ),
         Some(Proposition::condition_is(
             crate::kernel::StoredConditionTerm::constant(true),
@@ -2176,7 +2176,7 @@ fn spec_pointer_order_lowers_same_block_offsets() {
 #[test]
 fn symbolic_pointer_truthiness_keeps_null_and_nonnull_paths() {
     let paths = program_truthiness_paths(
-        ProgramValue::pointer(Address::symbolic(Variable(22_000))),
+        crate::kernel::test_terms::int32_pointer(Address::symbolic(Variable(22_000))),
         Vec::new().into(),
         Vec::new(),
         &PureFactContext::new(),
@@ -2192,8 +2192,8 @@ fn pointer_equality_accepts_int32_zero_as_null_pointer_constant() {
     let null = Address::new("null".into(), AddressOffset::constant(0));
     let nonnull = Address::new("array".into(), AddressOffset::constant(0));
     let state = ExecutionState::new()
-        .with_local("nullp", ProgramValue::pointer(null))
-        .with_local("p", ProgramValue::pointer(nonnull));
+        .with_local("nullp", crate::kernel::test_terms::int32_pointer(null))
+        .with_local("p", crate::kernel::test_terms::int32_pointer(nonnull));
     let examples = [
         (
             crate::kernel::program_expression::equal(
@@ -2254,10 +2254,10 @@ fn not_equal_and_not_return_c_int32_zero_or_one() {
     let same = Address::new("array".into(), AddressOffset::constant(0));
     let next = Address::new("array".into(), AddressOffset::constant(4));
     let state = ExecutionState::new()
-        .with_local("nullp", ProgramValue::pointer(null))
-        .with_local("p", ProgramValue::pointer(p))
-        .with_local("same", ProgramValue::pointer(same))
-        .with_local("next", ProgramValue::pointer(next));
+        .with_local("nullp", crate::kernel::test_terms::int32_pointer(null))
+        .with_local("p", crate::kernel::test_terms::int32_pointer(p))
+        .with_local("same", crate::kernel::test_terms::int32_pointer(same))
+        .with_local("next", crate::kernel::test_terms::int32_pointer(next));
     let examples = [
         (
             crate::kernel::program_expression::not_equal(
@@ -2397,7 +2397,7 @@ fn void_pointer_dereferences_report_indeterminate_pointee_type() {
     let pointer_value = || {
         crate::kernel::program_expression::typed_pointer_value(
             pointer.clone(),
-            ProgramType::VoidPointer,
+            ProgramType::Void.ptr(),
         )
     };
     let expressions = [
@@ -2477,7 +2477,10 @@ fn captured_typed_pointer_load_requires_read_authority() {
     let pointer = Address::new("array".into(), AddressOffset::constant(0));
     let state = ExecutionState::new();
     let expression = crate::kernel::program_expression::load(
-        crate::kernel::program_expression::pointer_value(pointer.clone()),
+        crate::kernel::program_expression::typed_pointer_value(
+            pointer.clone(),
+            ProgramType::Int32.ptr(),
+        ),
     );
     let theorem = prove_program_expression_evaluation(state.clone(), expression.clone())
         .expect("a typed pointer without a view should report the missing authority");
@@ -2500,7 +2503,7 @@ fn captured_void_pointer_arithmetic_retains_the_gnu_byte_stride() {
     let value = || {
         crate::kernel::program_expression::typed_pointer_value(
             pointer.clone(),
-            ProgramType::VoidPointer,
+            ProgramType::Void.ptr(),
         )
     };
     for expression in [
@@ -2523,7 +2526,7 @@ fn captured_void_pointer_arithmetic_retains_the_gnu_byte_stride() {
                 outcome: ExpressionOutcome::Value(
                     (ProgramValue::typed_pointer(
                         pointer.offset_by_bytes(1),
-                        ProgramType::VoidPointer,
+                        ProgramType::Void.ptr(),
                     ))
                     .into()
                 ),
@@ -2535,14 +2538,17 @@ fn captured_void_pointer_arithmetic_retains_the_gnu_byte_stride() {
 #[test]
 fn function_pointer_object_operations_report_their_model_errors() {
     let pointer = Address::function("callback");
-    let function_type = ProgramType::FunctionPointer(ProgramType::function_pointer_signature(
+    let function_type = ProgramType::Function(ProgramType::function_pointer_signature(
         ProgramType::Int32,
         &[ProgramType::Int32],
-    ));
+    ))
+    .ptr();
     let mut state = ExecutionState::new();
-    state
-        .locals
-        .set_typed("callback", ProgramValue::pointer(pointer), function_type);
+    state.locals.set_typed(
+        "callback",
+        crate::kernel::test_terms::int32_pointer(pointer),
+        function_type,
+    );
     let expressions = [
         crate::kernel::program_expression::load(crate::kernel::program_expression::variable(
             "callback",
@@ -2584,8 +2590,8 @@ fn symbolic_pointer_equality_reports_branch_facts() {
     let condition =
         crate::kernel::eval::program_pointer_comparison_condition(left.clone(), right.clone());
     let state = ExecutionState::new()
-        .with_local("p", ProgramValue::pointer(left))
-        .with_local("q", ProgramValue::pointer(right));
+        .with_local("p", crate::kernel::test_terms::int32_pointer(left))
+        .with_local("q", crate::kernel::test_terms::int32_pointer(right));
     let statement = program_if(
         crate::kernel::program_expression::equal(
             crate::kernel::program_expression::variable("p"),
@@ -2791,7 +2797,10 @@ fn block_backed_missing_load_returns_symbolic_value_without_obligation() {
     let pointer = Address::new("block".into(), AddressOffset::constant(4));
     let memory = SymbolicMemory::new().with_block("block", 16);
     let state = ExecutionState::new()
-        .with_local("p", ProgramValue::pointer(pointer.clone()))
+        .with_local(
+            "p",
+            crate::kernel::test_terms::int32_pointer(pointer.clone()),
+        )
         .with_memory(memory.clone())
         .with_resource_context(view_memory_context(pointer.clone(), 0, 1));
     let statement = program_return(crate::kernel::program_expression::load(
@@ -2828,7 +2837,7 @@ fn pointer_addition_scales_int32_offsets_for_loads() {
         .store(second.clone(), int32(23));
     let resources = view_memory_context(base.clone(), 1, 2);
     let state = ExecutionState::new()
-        .with_local("p", ProgramValue::pointer(base.clone()))
+        .with_local("p", crate::kernel::test_terms::int32_pointer(base.clone()))
         .with_memory(memory)
         .with_resource_context(resources.clone());
     let statement = program_return(crate::kernel::program_expression::load(
@@ -2852,7 +2861,7 @@ fn pointer_addition_scales_int32_offsets_for_loads() {
                     ExecutionState::new()
                         .with_local(
                             "p",
-                            ProgramValue::pointer(Address::new(
+                            crate::kernel::test_terms::int32_pointer(Address::new(
                                 "block".into(),
                                 AddressOffset::constant(0)
                             )),
@@ -2873,7 +2882,7 @@ fn pointer_addition_scales_int32_offsets_for_loads() {
 fn pointer_addition_rejects_an_int32_index_beyond_the_object() {
     let base = Address::new("array".into(), AddressOffset::constant(0));
     let state = ExecutionState::new()
-        .with_local("p", ProgramValue::pointer(base))
+        .with_local("p", crate::kernel::test_terms::int32_pointer(base))
         .with_memory(SymbolicMemory::new().with_block("array", 8));
     let expression = crate::kernel::program_expression::add(
         crate::kernel::program_expression::variable("p"),
@@ -2901,7 +2910,10 @@ fn uint64_pointer_index_bounds_use_the_full_value() {
 
     let base = Address::new("bytes".into(), AddressOffset::constant(0));
     let mut state = ExecutionState::new()
-        .with_local("array", ProgramValue::pointer(base.clone()))
+        .with_local(
+            "array",
+            crate::kernel::test_terms::int32_pointer(base.clone()),
+        )
         .with_local(
             "index",
             ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(index.clone())),
@@ -2909,8 +2921,8 @@ fn uint64_pointer_index_bounds_use_the_full_value() {
         .with_memory(SymbolicMemory::new().with_block("bytes", 8));
     state.locals.set_typed(
         "array",
-        ProgramValue::pointer(base),
-        ProgramType::UInt8Pointer,
+        crate::kernel::test_terms::int32_pointer(base),
+        ProgramType::UInt8.ptr(),
     );
     state.locals.set_typed(
         "index",
@@ -2943,7 +2955,8 @@ fn uint64_pointer_index_bounds_use_the_full_value() {
 #[test]
 fn pointer_index_sum_overflow_is_pointer_undefined_behavior() {
     let base = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
-    let state = ExecutionState::new().with_local("p", ProgramValue::pointer(base));
+    let state =
+        ExecutionState::new().with_local("p", crate::kernel::test_terms::int32_pointer(base));
     let expression = crate::kernel::program_expression::add(
         crate::kernel::program_expression::add(
             crate::kernel::program_expression::variable("p"),
@@ -2968,10 +2981,13 @@ fn pointer_index_sum_overflow_is_pointer_undefined_behavior() {
 #[test]
 fn pointer_index_sum_overflow_is_undefined_for_a_uint8_pointer() {
     let base = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
-    let mut state = ExecutionState::new().with_local("p", ProgramValue::pointer(base.clone()));
-    state
-        .locals
-        .set_typed("p", ProgramValue::pointer(base), ProgramType::UInt8Pointer);
+    let mut state = ExecutionState::new()
+        .with_local("p", crate::kernel::test_terms::int32_pointer(base.clone()));
+    state.locals.set_typed(
+        "p",
+        crate::kernel::test_terms::int32_pointer(base),
+        ProgramType::UInt8.ptr(),
+    );
     let expression = crate::kernel::program_expression::add(
         crate::kernel::program_expression::add(
             crate::kernel::program_expression::variable("p"),
@@ -2997,7 +3013,7 @@ fn pointer_index_sum_overflow_is_undefined_for_a_uint8_pointer() {
 fn pointer_addition_allows_the_one_past_int32_element() {
     let base = Address::new("array".into(), AddressOffset::constant(0));
     let state = ExecutionState::new()
-        .with_local("p", ProgramValue::pointer(base.clone()))
+        .with_local("p", crate::kernel::test_terms::int32_pointer(base.clone()))
         .with_memory(SymbolicMemory::new().with_block("array", 8));
     let expression = crate::kernel::program_expression::add(
         crate::kernel::program_expression::variable("p"),
@@ -3013,7 +3029,9 @@ fn pointer_addition_allows_the_one_past_int32_element() {
         &Proposition::ProgramExpressionEvaluates {
             state: Box::new(state),
             expression,
-            outcome: ExpressionOutcome::Value((ProgramValue::pointer(result)).into()),
+            outcome: ExpressionOutcome::Value(
+                (crate::kernel::test_terms::int32_pointer(result)).into()
+            ),
         }
     );
 }
@@ -3022,11 +3040,13 @@ fn pointer_addition_allows_the_one_past_int32_element() {
 fn pointer_addition_rejects_a_uint8_index_beyond_the_object() {
     let base = Address::new("bytes".into(), AddressOffset::constant(0));
     let mut state = ExecutionState::new()
-        .with_local("p", ProgramValue::pointer(base.clone()))
+        .with_local("p", crate::kernel::test_terms::int32_pointer(base.clone()))
         .with_memory(SymbolicMemory::new().with_block("bytes", 4));
-    state
-        .locals
-        .set_typed("p", ProgramValue::pointer(base), ProgramType::UInt8Pointer);
+    state.locals.set_typed(
+        "p",
+        crate::kernel::test_terms::int32_pointer(base),
+        ProgramType::UInt8.ptr(),
+    );
     let expression = crate::kernel::program_expression::add(
         crate::kernel::program_expression::variable("p"),
         crate::kernel::program_expression::int32_literal(5),
@@ -3049,7 +3069,7 @@ fn pointer_addition_rejects_a_uint8_index_beyond_the_object() {
 fn byte_offset_rejects_a_pointer_beyond_the_object() {
     let base = Address::new("object".into(), AddressOffset::constant(0));
     let state = ExecutionState::new()
-        .with_local("p", ProgramValue::pointer(base))
+        .with_local("p", crate::kernel::test_terms::int32_pointer(base))
         .with_memory(SymbolicMemory::new().with_block("object", 4));
     let expression = crate::kernel::program_expression::pointer_offset_bytes(
         crate::kernel::program_expression::variable("p"),
@@ -3074,8 +3094,8 @@ fn pointer_relational_comparison_orders_same_block_elements() {
     let first = Address::new("array".into(), AddressOffset::constant(0));
     let second = Address::new("array".into(), AddressOffset::constant(8));
     let state = ExecutionState::new()
-        .with_local("first", ProgramValue::pointer(first))
-        .with_local("second", ProgramValue::pointer(second));
+        .with_local("first", crate::kernel::test_terms::int32_pointer(first))
+        .with_local("second", crate::kernel::test_terms::int32_pointer(second));
     let examples = [
         (
             crate::kernel::program_expression::less_than(
@@ -3127,8 +3147,8 @@ fn pointer_subtraction_returns_same_block_element_distance() {
     let start = Address::new("array".into(), AddressOffset::constant(0));
     let end = Address::new("array".into(), AddressOffset::constant(distance * 4));
     let state = ExecutionState::new()
-        .with_local("start", ProgramValue::pointer(start))
-        .with_local("end", ProgramValue::pointer(end));
+        .with_local("start", crate::kernel::test_terms::int32_pointer(start))
+        .with_local("end", crate::kernel::test_terms::int32_pointer(end));
     let expression = crate::kernel::program_expression::subtract(
         crate::kernel::program_expression::variable("end"),
         crate::kernel::program_expression::variable("start"),
@@ -3152,16 +3172,21 @@ fn uint8_pointer_subtraction_returns_byte_distance() {
     let start = Address::new("bytes".into(), AddressOffset::constant(0));
     let end = Address::new("bytes".into(), AddressOffset::constant(3));
     let mut state = ExecutionState::new()
-        .with_local("start", ProgramValue::pointer(start.clone()))
-        .with_local("end", ProgramValue::pointer(end.clone()));
+        .with_local(
+            "start",
+            crate::kernel::test_terms::int32_pointer(start.clone()),
+        )
+        .with_local("end", crate::kernel::test_terms::int32_pointer(end.clone()));
     state.locals.set_typed(
         "start",
-        ProgramValue::pointer(start),
-        ProgramType::UInt8Pointer,
+        crate::kernel::test_terms::int32_pointer(start),
+        ProgramType::UInt8.ptr(),
     );
-    state
-        .locals
-        .set_typed("end", ProgramValue::pointer(end), ProgramType::UInt8Pointer);
+    state.locals.set_typed(
+        "end",
+        crate::kernel::test_terms::int32_pointer(end),
+        ProgramType::UInt8.ptr(),
+    );
     let expression = crate::kernel::program_expression::subtract(
         crate::kernel::program_expression::variable("end"),
         crate::kernel::program_expression::variable("start"),
@@ -3181,28 +3206,85 @@ fn uint8_pointer_subtraction_returns_byte_distance() {
 }
 
 #[test]
-fn pointer_subtraction_by_one_steps_back_one_element() {
-    let pointer = Address::new("array".into(), AddressOffset::constant(8));
-    let state = ExecutionState::new()
-        .with_local("p", ProgramValue::pointer(pointer))
-        .with_memory(SymbolicMemory::new().with_block("array", 12));
-    let expression = crate::kernel::program_expression::subtract(
-        crate::kernel::program_expression::variable("p"),
-        crate::kernel::program_expression::int32_literal(1),
-    );
-    let result = Address::new("array".into(), AddressOffset::constant(4));
+fn pointer_arithmetic_needs_a_representable_pointee_stride_in_both_directions() {
+    use crate::kernel::program_expression as expr;
 
-    let theorem = prove_program_expression_evaluation(state.clone(), expression.clone())
-        .expect("pointer subtraction by one should evaluate");
-
-    assert_eq!(
-        theorem.proposition(),
-        &Proposition::ProgramExpressionEvaluates {
-            state: Box::new(state),
-            expression,
-            outcome: ExpressionOutcome::Value((ProgramValue::pointer(result)).into()),
+    let state = ExecutionState::new().with_memory(SymbolicMemory::new().with_block("bytes", 16));
+    for ty in [
+        ProgramType::Opaque.ptr(),
+        ProgramType::struct_type("forward").ptr(),
+        ProgramType::union_type("payload").ptr(),
+        ProgramType::UInt64.array(u32::MAX).ptr(),
+        ProgramType::Int32.array(0).ptr(),
+    ] {
+        let at = |offset| {
+            expr::typed_pointer_value(
+                Address::new("bytes".into(), AddressOffset::constant(offset)),
+                ty,
+            )
+        };
+        for expression in [
+            expr::add(at(4), expr::int32_literal(1)),
+            expr::subtract(at(8), expr::int32_literal(1)),
+            expr::subtract(at(8), expr::uint64_literal(1)),
+            expr::subtract(at(8), at(4)),
+        ] {
+            let theorem = prove_program_expression_evaluation(state.clone(), expression.clone())
+                .expect("an unavailable stride is a model error");
+            assert!(
+                matches!(
+                    theorem.proposition(),
+                    Proposition::ProgramExpressionEvaluates {
+                        outcome: ExpressionOutcome::RuntimeError(
+                            RuntimeError::IndeterminatePointeeType
+                        ),
+                        ..
+                    }
+                ),
+                "{ty:?}, {expression:?}: {:?}",
+                theorem.proposition()
+            );
         }
-    );
+    }
+}
+
+#[test]
+fn pointer_subtraction_by_one_steps_back_one_element() {
+    use crate::kernel::program_expression as expr;
+
+    for (ty, stride) in [
+        (ProgramType::Int32.ptr(), 4u32),
+        (ProgramType::struct_type("forward").ptr().ptr(), 8),
+        (ProgramType::Int32.array(3).ptr(), 12),
+        (ProgramType::UInt8.slice().ptr().ptr(), 16),
+    ] {
+        let start = Address::new("array".into(), AddressOffset::constant(0));
+        let pointer = ProgramValue::typed_pointer(start.offset_by_bytes(2 * stride), ty);
+        let state = ExecutionState::new()
+            .with_local("p", pointer)
+            .with_memory(SymbolicMemory::new().with_block("array", 3 * stride));
+        let expression = expr::subtract(expr::variable("p"), expr::int32_literal(1));
+        let theorem = prove_program_expression_evaluation(state.clone(), expression.clone())
+            .expect("pointer subtraction by one should evaluate");
+        let Proposition::ProgramExpressionEvaluates {
+            outcome: ExpressionOutcome::Value(value),
+            ..
+        } = theorem.proposition()
+        else {
+            panic!("expected a pointer at {ty:?}");
+        };
+        // Pointer equality alone checks the address and provenance.
+        assert_eq!(value.program_type(), ty);
+        let result = ProgramValue::typed_pointer(start.offset_by_bytes(stride), ty);
+        assert_eq!(
+            theorem.proposition(),
+            &Proposition::ProgramExpressionEvaluates {
+                state: Box::new(state),
+                expression,
+                outcome: ExpressionOutcome::Value(result.into()),
+            }
+        );
+    }
 }
 
 #[test]
@@ -3210,8 +3292,8 @@ fn pointer_comparison_rejects_different_blocks_as_undefined_behavior() {
     let left = Address::new("left".into(), AddressOffset::constant(0));
     let right = Address::new("right".into(), AddressOffset::constant(0));
     let state = ExecutionState::new()
-        .with_local("left", ProgramValue::pointer(left))
-        .with_local("right", ProgramValue::pointer(right));
+        .with_local("left", crate::kernel::test_terms::int32_pointer(left))
+        .with_local("right", crate::kernel::test_terms::int32_pointer(right));
     let expression = crate::kernel::program_expression::less_than(
         crate::kernel::program_expression::variable("left"),
         crate::kernel::program_expression::variable("right"),
@@ -3235,8 +3317,8 @@ fn pointer_subtraction_rejects_different_blocks_as_undefined_behavior() {
     let left = Address::new("left".into(), AddressOffset::constant(0));
     let right = Address::new("right".into(), AddressOffset::constant(0));
     let state = ExecutionState::new()
-        .with_local("left", ProgramValue::pointer(left))
-        .with_local("right", ProgramValue::pointer(right));
+        .with_local("left", crate::kernel::test_terms::int32_pointer(left))
+        .with_local("right", crate::kernel::test_terms::int32_pointer(right));
     let expression = crate::kernel::program_expression::subtract(
         crate::kernel::program_expression::variable("left"),
         crate::kernel::program_expression::variable("right"),
@@ -3266,8 +3348,8 @@ fn pointer_order_and_subtraction_require_external_parameters_to_share_an_object(
     let left = external(31_000);
     let right = external(31_001);
     let state = ExecutionState::new()
-        .with_local("left", ProgramValue::pointer(left))
-        .with_local("right", ProgramValue::pointer(right));
+        .with_local("left", crate::kernel::test_terms::int32_pointer(left))
+        .with_local("right", crate::kernel::test_terms::int32_pointer(right));
 
     for expression in [
         crate::kernel::program_expression::less_than(
@@ -3340,14 +3422,17 @@ fn pointer_order_and_subtraction_require_external_parameters_to_share_an_object(
 #[test]
 fn null_pointers_have_no_object_provenance_for_ordering_or_subtraction() {
     let null = Address::null();
-    let null_pointer = Pointer::new(null.clone(), ProgramType::Int32Pointer);
+    let null_pointer = Pointer::new(null.clone(), ProgramType::Int32.ptr());
     assert!(disprove_builtin_prop(
         &crate::kernel::eval::same_allocation_proposition(&null_pointer, &null_pointer)
     ));
 
     let state = ExecutionState::new()
-        .with_local("left", ProgramValue::pointer(null.clone()))
-        .with_local("right", ProgramValue::pointer(null));
+        .with_local(
+            "left",
+            crate::kernel::test_terms::int32_pointer(null.clone()),
+        )
+        .with_local("right", crate::kernel::test_terms::int32_pointer(null));
     for expression in [
         crate::kernel::program_expression::less_than(
             crate::kernel::program_expression::variable("left"),
@@ -3415,7 +3500,8 @@ fn an_external_pointer_does_not_share_an_object_with_itself_until_nonnull() {
         AddressBase::ExternalArgument,
         AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(31_050)), 4),
     );
-    let state = ExecutionState::new().with_local("pointer", ProgramValue::pointer(pointer));
+    let state = ExecutionState::new()
+        .with_local("pointer", crate::kernel::test_terms::int32_pointer(pointer));
 
     for expression in [
         crate::kernel::program_expression::less_than(
@@ -3465,7 +3551,10 @@ fn nonempty_loadability_establishes_external_pointer_object_provenance() {
         AddressBase::ExternalArgument,
         AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(31_060)), 4),
     );
-    let state = ExecutionState::new().with_local("pointer", ProgramValue::pointer(pointer.clone()));
+    let state = ExecutionState::new().with_local(
+        "pointer",
+        crate::kernel::test_terms::int32_pointer(pointer.clone()),
+    );
     let loadable = |bytes| Proposition::MemoryLoadable {
         point: Default::default(),
         memory: state.memory().clone(),
@@ -3545,7 +3634,7 @@ fn viewed_memory_resource_permits_pointer_addition_load_beyond_memory_block() {
     let derived = Address::new("block".into(), AddressOffset::constant(4));
     let memory = SymbolicMemory::new().with_block("block", 4);
     let state = ExecutionState::new()
-        .with_local("p", ProgramValue::pointer(base.clone()))
+        .with_local("p", crate::kernel::test_terms::int32_pointer(base.clone()))
         .with_memory(memory.clone())
         .with_resource_context(view_memory_context(base, 1, 2));
     let statement = program_return(crate::kernel::program_expression::load(
@@ -3586,7 +3675,7 @@ fn fixed_bound_store_loop_touches_only_valid_pointer_range() {
     let memory = SymbolicMemory::new().with_block("block", 12);
     let resources = own_memory_context(base.clone(), 0, 3);
     let state = ExecutionState::new()
-        .with_local("p", ProgramValue::pointer(base.clone()))
+        .with_local("p", crate::kernel::test_terms::int32_pointer(base.clone()))
         .with_local("i", int32(0))
         .with_memory(memory.clone())
         .with_resource_context(resources.clone());
@@ -3633,7 +3722,10 @@ fn fixed_bound_store_loop_touches_only_valid_pointer_range() {
     let final_state = ExecutionState::new()
         .with_local(
             "p",
-            ProgramValue::pointer(Address::new("block".into(), AddressOffset::constant(0))),
+            crate::kernel::test_terms::int32_pointer(Address::new(
+                "block".into(),
+                AddressOffset::constant(0),
+            )),
         )
         .with_local("i", int32(3))
         .with_memory(final_memory)
@@ -3671,7 +3763,7 @@ fn symbolic_loadable_discharges_pointer_access_obligation() {
     let memory = SymbolicMemory::new();
     let base = Address::new("array".into(), AddressOffset::constant(0));
     let state = ExecutionState::new()
-        .with_local("p", ProgramValue::pointer(base.clone()))
+        .with_local("p", crate::kernel::test_terms::int32_pointer(base.clone()))
         .with_local("i", int32(i_bits.clone()))
         .with_memory(memory.clone())
         .with_resource_context(own_memory_context(base.clone(), 0, n_bits.clone()));
@@ -4715,7 +4807,7 @@ fn modulo_casts_are_explicit_integer_boundaries_and_preserve_operand_definedness
         ),
         crate::kernel::program_expression::integer_cast_modulo(
             crate::kernel::program_expression::int32_literal(1),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         ),
         crate::kernel::program_expression::integer_cast_modulo(
             ProgramExpression::value(crate::kernel::float32(OldMachineTerm::constant(0))),
@@ -4724,7 +4816,7 @@ fn modulo_casts_are_explicit_integer_boundaries_and_preserve_operand_definedness
         crate::kernel::program_expression::integer_cast_modulo(
             ProgramExpression::value(ProgramValue::typed_pointer(
                 Address::null(),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )),
             ProgramType::UInt64,
         ),
@@ -4912,7 +5004,7 @@ fn the_low_word_constructors_peel_the_whole_trailing_literal_chain() {
 fn subobject_pointer(offset: i64, start: i64, width: u32) -> Pointer {
     Pointer::new(
         Address::new("pair".into(), AddressOffset::constant(offset)),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     )
     .with_bounds(Some(SubobjectBounds::new(
         Address::new("pair".into(), AddressOffset::constant(start)),
@@ -4969,10 +5061,10 @@ fn pointer_arithmetic_and_casts_keep_the_subobject_bounds() {
         &state,
         crate::kernel::program_expression::cast(
             crate::kernel::program_expression::variable("p"),
-            ProgramType::Int64Pointer,
+            ProgramType::Int64.ptr(),
         ),
     );
-    assert_eq!(cast.program_type(), ProgramType::Int64Pointer);
+    assert_eq!(cast.program_type(), ProgramType::Int64.ptr());
     assert_eq!(cast.bounds(), first.bounds());
 }
 
@@ -4983,7 +5075,7 @@ fn equal_addresses_with_different_bounds_are_different_values() {
     assert_eq!(one_past_first.address(), second.address());
     assert_ne!(one_past_first, second);
     assert_ne!(
-        Pointer::new(second.address().clone(), ProgramType::Int32Pointer),
+        Pointer::new(second.address().clone(), ProgramType::Int32.ptr()),
         second
     );
 }
@@ -5001,9 +5093,10 @@ fn substitution_maps_the_bounds_start_with_the_address() {
         )
     };
     let value = ProgramValue::Pointer(
-        Pointer::new(address(4), ProgramType::Int32Pointer).with_bounds(Some(
-            SubobjectBounds::new(address(0), OldMachineTerm::constant(4)),
-        )),
+        Pointer::new(address(4), ProgramType::Int32.ptr()).with_bounds(Some(SubobjectBounds::new(
+            address(0),
+            OldMachineTerm::constant(4),
+        ))),
     );
     let replacement = OldMachineTerm::var(Variable(98_102));
     let ProgramValue::Pointer(substituted) =
@@ -5031,7 +5124,7 @@ mod scaling_tests {
 #[test]
 fn implicit_byte_pointer_coercion_retains_the_selected_bounds() {
     let address = Address::symbolic(Variable(22_102));
-    let pointer = Pointer::new(address.clone(), ProgramType::Int8Pointer)
+    let pointer = Pointer::new(address.clone(), ProgramType::Int8.ptr())
         .with_bounds(Some(SubobjectBounds::new(address, 4u32.into())));
     let (value, _) = program_evaluate_speprogram_expression_at_state(
         &ExecutionState::new(),
@@ -5039,7 +5132,7 @@ fn implicit_byte_pointer_coercion_retains_the_selected_bounds() {
             Box::new(SpecExpression::value(ProgramValue::Pointer(
                 pointer.clone(),
             ))),
-            ProgramType::UInt8Pointer,
+            ProgramType::UInt8.ptr(),
         ),
         None,
         &PureFactContext::new(),
@@ -5048,12 +5141,12 @@ fn implicit_byte_pointer_coercion_retains_the_selected_bounds() {
     let ProgramValue::Pointer(coerced) = value else {
         panic!("a pointer coercion must yield a pointer")
     };
-    assert_eq!(coerced.program_type(), ProgramType::UInt8Pointer);
+    assert_eq!(coerced.program_type(), ProgramType::UInt8.ptr());
     assert_eq!(coerced.provenance(), pointer.provenance());
     assert_eq!(coerced.bounds_owner(), pointer.bounds_owner());
     assert_eq!(coerced.bounds(), pointer.bounds());
-    for source in [ProgramType::Int8Pointer, ProgramType::UInt8Pointer] {
-        for target in [ProgramType::Int8Pointer, ProgramType::UInt8Pointer] {
+    for source in [ProgramType::Int8.ptr(), ProgramType::UInt8.ptr()] {
+        for target in [ProgramType::Int8.ptr(), ProgramType::UInt8.ptr()] {
             let (value, _) = program_evaluate_speprogram_expression_at_state(
                 &ExecutionState::new(),
                 &SpecExpression::Cast(
@@ -5078,10 +5171,10 @@ fn implicit_byte_pointer_coercion_retains_the_selected_bounds() {
     // Converting to a byte pointer from another type forms the byte view of
     // the allocation (C11 6.3.2.3p7); a conversion to `void *` keeps the value.
     for (source, target, byte_view) in [
-        (ProgramType::Int32Pointer, ProgramType::UInt8Pointer, true),
-        (ProgramType::VoidPointer, ProgramType::UInt8Pointer, true),
-        (ProgramType::Int8Pointer, ProgramType::VoidPointer, false),
-        (ProgramType::VoidPointer, ProgramType::VoidPointer, false),
+        (ProgramType::Int32.ptr(), ProgramType::UInt8.ptr(), true),
+        (ProgramType::Void.ptr(), ProgramType::UInt8.ptr(), true),
+        (ProgramType::Int8.ptr(), ProgramType::Void.ptr(), false),
+        (ProgramType::Void.ptr(), ProgramType::Void.ptr(), false),
     ] {
         let (value, _) = program_evaluate_speprogram_expression_at_state(
             &ExecutionState::new(),
@@ -5125,7 +5218,7 @@ fn array_index_conversion_is_independent_of_bounds() {
     );
     let base = ProgramValue::typed_pointer(
         Address::symbolic(Variable(989_972)),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     );
     for index in [
         crate::kernel::int32(i.clone()),
@@ -5227,7 +5320,7 @@ fn index_observation_follows_machine_arithmetic() {
         let expression = SpecExpression::PointerOffset {
             pointer: Box::new(leaf(ProgramValue::typed_pointer(
                 base.clone(),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             ))),
             elements: Box::new(index),
             byte_width: 4,
@@ -5317,7 +5410,7 @@ fn specification_volatile_reads_do_not_create_execution_events() {
         "f",
         vec![
             program_parameter("value", ProgramType::Int32).with_volatile(true),
-            program_parameter("p", ProgramType::Int32Pointer).with_pointee_volatile(true),
+            program_parameter("p", ProgramType::Int32.ptr()).with_pointee_volatile(true),
         ],
         program_return(crate::kernel::program_expression::variable("value")),
     );
@@ -5326,7 +5419,7 @@ fn specification_volatile_reads_do_not_create_execution_events() {
         &function,
         &[
             int32(7),
-            ProgramValue::typed_pointer(pointer, ProgramType::Int32Pointer),
+            ProgramValue::typed_pointer(pointer, ProgramType::Int32.ptr()),
         ],
     )
     .unwrap();

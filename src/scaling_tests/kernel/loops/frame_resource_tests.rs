@@ -69,7 +69,7 @@ fn loop_binding_carryover_ignores_ambient_observations() {
             let assumptions = PureFactContext::new();
             let pointer = Pointer::new(
                 Address::symbolic(Variable(9_370_001)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             );
             let view = ResourceFact::view_memory(MemoryRange::from_pointer_value(
                 &pointer,
@@ -280,7 +280,7 @@ fn explicit_loop_frame_ignores_rejected_heap_owners() {
         let scalar = Address::symbolic(Variable(9_390_001));
         let viewed = Pointer::new(
             Address::symbolic(Variable(9_390_002)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let scalar_owner = ResourceFact::own_memory(
             crate::kernel::test_terms::int32_literal_range(scalar.clone(), 0, 4),

@@ -110,10 +110,7 @@ pub(super) fn describe_model_field_at(
             let Some(base) = argument.pointer_literal() else {
                 continue;
             };
-            let Some(layout) = parameter
-                .pointee_struct_layout()
-                .or_else(|| parameter.struct_layout())
-            else {
+            let Some(layout) = parameter.struct_layout() else {
                 continue;
             };
             let fields = layout.to_kernel_aggregate_layout();

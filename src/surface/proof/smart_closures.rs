@@ -4501,10 +4501,7 @@ struct SourceBackedCallSurface {
 /// The Surface form of a call's argument: a program's constructor of a
 /// `spec enum`, such as the `List<VarArg>` a variadic call passes, is that
 /// constructor, each field the source argument it holds.
-fn source_call_argument_surface(
-    argument: &ProgramExpression,
-    function: &crate::languages::interface::ImportedFunction,
-) -> SyntaxTerm {
+fn source_call_argument_surface(argument: &ProgramExpression) -> SyntaxTerm {
     if let ProgramExpression::EnumConstruct {
         enum_type,
         variant,
@@ -4518,38 +4515,8 @@ fn source_call_argument_surface(
         return SyntaxTerm::AlgebraicConstructor {
             algebraic_type,
             variant: variant.clone(),
-            arguments: fields
-                .iter()
-                .map(|field| source_call_argument_surface(field, function))
-                .collect(),
+            arguments: fields.iter().map(source_call_argument_surface).collect(),
         };
-    }
-    // A call can pass a local record by reference using a scalar pointer
-    // cast of its storage, repeated by Rust reborrows. Restore the declared
-    // record type so a field in the requirement still names the same subobject
-    // after parsing.
-    if let ProgramExpression::Cast {
-        expression,
-        target_type: crate::kernel::ProgramType::Int32Pointer,
-        integer_mode: crate::kernel::IntegerCastMode::Standard,
-        pointee_struct: None,
-        pointee_struct_size: _,
-        pointee_volatile: false,
-        pointee_constant: false,
-        explicit_qualification: false,
-    } = without_repeated_cast(argument)
-        && let ProgramExpression::Variable(binding) = expression.as_ref()
-        && let Some(record) = function.local_struct_values().get(binding)
-    {
-        return SyntaxTerm::ProgramExpression(
-            crate::kernel::program_expression::cast_with_pointee_qualifiers_and_struct(
-                super::surface_synthesis::source_c_argument(expression),
-                crate::kernel::ProgramType::Int32Pointer,
-                false,
-                false,
-                Some(record.clone()),
-            ),
-        );
     }
     SyntaxTerm::ProgramExpression(super::surface_synthesis::source_c_argument(argument))
 }
@@ -4842,9 +4809,7 @@ fn source_backed_call_requirement_surface(
                         *parameter_type,
                     ),
                     None => caller_embedded_record_argument(argument, context.parsed_function)
-                        .unwrap_or_else(|| {
-                            source_call_argument_surface(argument, context.parsed_function)
-                        }),
+                        .unwrap_or_else(|| source_call_argument_surface(argument)),
                 }
             };
             (parameter.clone(), argument)
@@ -4955,8 +4920,13 @@ fn source_backed_call_requirement_surface(
                 .iter()
                 .position(|parameter| parameter.source_name() == name)?;
             match source_parameter_types[slot]? {
-                crate::kernel::ProgramType::Int8Pointer => Some(InterfaceType::Int8Pointer),
-                crate::kernel::ProgramType::Int8Array(size) => Some(InterfaceType::Int8Array(size)),
+                crate::kernel::ProgramType::Pointer(
+                    interned!(crate::kernel::ProgramType::Int8),
+                ) => Some(InterfaceType::Int8.ptr()),
+                crate::kernel::ProgramType::Array(
+                    interned!(crate::kernel::ProgramType::Int8),
+                    size,
+                ) => Some(InterfaceType::Int8.array(size)),
                 _ => None,
             }
         },
@@ -5104,7 +5074,7 @@ fn initialized_byte_call_result(
     let (base, _, _) = segment.source_expressions();
     let ProgramExpression::Cast {
         expression,
-        target_type: ProgramType::UInt8Pointer,
+        target_type: ProgramType::Pointer(interned!(ProgramType::UInt8)),
         integer_mode: IntegerCastMode::PointerCoercion,
         pointee_volatile: false,
         ..
@@ -5121,7 +5091,7 @@ fn initialized_byte_call_result(
         .position(|p| p.binding_name() == binding)?;
     let ProgramExpression::Cast {
         expression,
-        target_type: ProgramType::VoidPointer,
+        target_type: ProgramType::Pointer(interned!(ProgramType::Void)),
         integer_mode: IntegerCastMode::PointerCoercion,
         pointee_volatile: false,
         ..
@@ -5134,7 +5104,7 @@ fn initialized_byte_call_result(
     };
     let value = execution.core.state.step_result(*step)?;
     let pointer = value.pointer()?;
-    if pointer.program_type() != ProgramType::UInt8Pointer {
+    if pointer.program_type() != ProgramType::UInt8.ptr() {
         return None;
     }
     let region = context.constants.source_layout.step_region(*step)?;
@@ -5243,7 +5213,7 @@ fn caller_embedded_record_argument(
     let mut projections = Vec::new();
     while let ProgramExpression::Cast {
         expression,
-        pointee_struct: Some(target),
+        target_type: ProgramType::Pointer(interned!(ProgramType::Struct(target))),
         ..
     } = root
     {
@@ -5254,7 +5224,7 @@ fn caller_embedded_record_argument(
             }
             parent => (parent, 0),
         };
-        projections.push((offset, target.as_str()));
+        projections.push((offset, target.name()));
         root = parent;
     }
     if projections.is_empty() {
@@ -5270,16 +5240,8 @@ fn caller_embedded_record_argument(
     let nominal = parameter
         .and_then(|parameter| parameter.struct_name())
         .or_else(|| {
-            function
-                .local_struct_pointers()
-                .get(binding)
-                .map(String::as_str)
-        })
-        .or_else(|| {
-            function
-                .local_struct_values()
-                .get(binding)
-                .map(String::as_str)
+            let ty = *function.local_types().get(binding)?;
+            ty.pointee().unwrap_or(ty).struct_name()
         })?;
     let mut layout = function.record_layout(nominal)?;
     let mut result = match parameter {
@@ -5299,7 +5261,6 @@ fn caller_embedded_record_argument(
             base: Box::new(result),
             field: name.to_owned(),
             field_type: None,
-            pointee_struct: None,
             lowered: crate::kernel::program_expression::pointer_offset_bytes(
                 source_root.clone(),
                 accumulated_offset,
@@ -5348,18 +5309,15 @@ fn caller_parameter_through_identity_cast(
     state: &crate::kernel::ExecutionState,
 ) -> Option<usize> {
     let argument = without_repeated_cast(argument);
-    let (name, cast_type, cast_struct) = match argument {
-        ProgramExpression::Variable(name) => (name, None, None),
+    let (name, cast_type) = match argument {
+        ProgramExpression::Variable(name) => (name, None),
         ProgramExpression::Cast {
             expression,
             target_type,
-            pointee_struct,
             pointee_volatile: false,
             ..
         } => match expression.as_ref() {
-            ProgramExpression::Variable(name) => {
-                (name, Some(*target_type), pointee_struct.as_deref())
-            }
+            ProgramExpression::Variable(name) => (name, Some(*target_type)),
             _ => return None,
         },
         _ => return None,
@@ -5382,9 +5340,6 @@ fn caller_parameter_through_identity_cast(
         })?;
     // Equal numeric addresses do not erase a projected object's record type.
     // Its fields may differ from the enclosing parameter's, even at offset zero.
-    if cast_struct.is_some_and(|name| parameters[slot].struct_name() != Some(name)) {
-        return None;
-    }
     // A cast between character pointer types also names the same storage:
     // one byte has one value, read through either signedness.
     match cast_type {
@@ -5410,21 +5365,18 @@ fn without_repeated_cast(argument: &ProgramExpression) -> &ProgramExpression {
     while let ProgramExpression::Cast {
         expression,
         target_type,
-        pointee_struct,
         pointee_volatile,
         pointee_constant,
         ..
     } = current
         && let ProgramExpression::Cast {
             target_type: inner_type,
-            pointee_struct: inner_struct,
             pointee_volatile: inner_volatile,
             pointee_constant: inner_constant,
             ..
         } = expression.as_ref()
-        && target_type.is_pointer()
+        && target_type.is_thin_pointer()
         && target_type == inner_type
-        && pointee_struct == inner_struct
         && pointee_volatile == inner_volatile
         && pointee_constant == inner_constant
     {

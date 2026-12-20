@@ -76,8 +76,16 @@ impl Parser {
         self.require_compound_literal_scope()?;
         let element_type = parsed_type.interface_type;
         if !is_arithmetic_type(element_type)
-            || parsed_type.struct_name.is_some()
-            || parsed_type.union_name.is_some()
+            || parsed_type
+                .interface_type
+                .base_type()
+                .struct_name()
+                .is_some()
+            || parsed_type
+                .interface_type
+                .base_type()
+                .union_name()
+                .is_some()
             || parsed_type.enum_name.is_some()
             || parsed_type.long_double
             || parsed_type.opaque_builtin
@@ -135,7 +143,7 @@ impl Parser {
             }
 
             self.function_has_compound_literals = true;
-            let declared_class = self.local_declared_class(interface_type, None);
+            let declared_class = self.local_declared_class(interface_type);
             self.compound_literal_declarations
                 .last_mut()
                 .expect("literal has a block")
@@ -161,8 +169,6 @@ impl Parser {
             body: Box::new(initializer),
             value: Box::new(CExpression::Variable(name)),
             interface_type,
-            struct_name: None,
-            function_pointer_signature: None,
             pointee_constant: false,
         })
     }
@@ -173,17 +179,12 @@ impl Parser {
     ) -> Result<CExpression, CSyntaxError> {
         self.require_compound_literal_scope()?;
         let struct_name = parsed_type
-            .struct_name
-            .as_ref()
-            .filter(|_| {
-                parsed_type.interface_type == InterfaceType::Int32
-                    && parsed_type.pointer_depth == 0
-                    && parsed_type.union_name.is_none()
-            })
+            .interface_type
+            .struct_name()
             .ok_or_else(|| {
                 self.error_here("compound literals currently require a struct object type")
             })?
-            .clone();
+            .to_owned();
         if parsed_type.is_constant {
             return Err(self.error_here("const-qualified struct compound literals require immutable aggregate storage and are not supported"));
         }
@@ -211,12 +212,8 @@ impl Parser {
                     previous_visible: None,
                 });
         }
-        self.variable_structs
-            .insert(name.clone(), struct_name.clone());
-        self.variable_struct_values
-            .insert(name.clone(), struct_name.clone());
-        self.local_struct_values
-            .insert(name.clone(), Some(struct_name.clone()));
+        self.local_types
+            .insert(name.clone(), record_value_type(&layout));
         let stores = self.parse_struct_initializer_level(
             CExpression::AddressOf(Box::new(CExpression::Variable(name.clone()))),
             &struct_name,
@@ -240,9 +237,7 @@ impl Parser {
             scope_lifetimes: Vec::new(),
             body: Box::new(initializer),
             value: Box::new(CExpression::Variable(name)),
-            interface_type: InterfaceType::Int32,
-            struct_name: Some(struct_name),
-            function_pointer_signature: None,
+            interface_type: InterfaceType::struct_type(&struct_name),
             pointee_constant: false,
         })
     }
@@ -311,7 +306,7 @@ impl Parser {
                 CExpression::Variable(name) | CExpression::ScalarUpdate { name, .. } => {
                     return name.local_id().is_some()
                         && self.variable_types.contains_key(name)
-                        && !self.variable_struct_values.contains_key(name)
+                        && self.variable_types.struct_value(name).is_none()
                         && !self.static_locals.contains_key(name);
                 }
                 CExpression::Cast { expression, .. }

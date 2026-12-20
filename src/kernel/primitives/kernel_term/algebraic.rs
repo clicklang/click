@@ -427,11 +427,11 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = Pointer::new(
             Address::symbolic(Variable(999620)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let make = |pointer| {
             let mut source = KernelMatch::test_scrutinee(vec![
-                AlgebraicValueType::Program(ProgramType::Int32Pointer),
+                AlgebraicValueType::Program(ProgramType::Int32.ptr()),
                 AlgebraicValueType::Program(ProgramType::Int32),
             ]);
             source.node = AlgebraicTermNode::Constructor {
@@ -451,7 +451,7 @@ mod tests {
                     bindings: vec![
                         AlgebraicValue::Program(ProgramValue::Pointer(Pointer::new(
                             Address::symbolic(Variable(999623)),
-                            ProgramType::Int32Pointer,
+                            ProgramType::Int32.ptr(),
                         ))),
                         AlgebraicValue::Program(ProgramValue::int32_variable(Variable(999624))),
                     ],
@@ -501,13 +501,13 @@ mod tests {
         let pointer = || {
             Pointer::new(
                 Address::symbolic(Variable(999600)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )
         };
         let values = [pointer(), pointer()].map(|pointer| {
             let mut value = KernelMatch::test_scrutinee(vec![
                 AlgebraicValueType::Integer,
-                AlgebraicValueType::Program(ProgramType::Int32Pointer),
+                AlgebraicValueType::Program(ProgramType::Int32.ptr()),
             ]);
             value.node = AlgebraicTermNode::Constructor {
                 variant: "Arm".into(),

@@ -257,7 +257,7 @@ fn complete_parameter_pointer_reads_keep_their_write_point_across_sibling_stores
         AddressOffset::variable(Variable(38_154)),
     );
     let target = Address::symbolic(Variable(38_155));
-    let stored = Pointer::new(target.clone(), ProgramType::Int32Pointer)
+    let stored = Pointer::new(target.clone(), ProgramType::Int32.ptr())
         .with_bounds(Some(SubobjectBounds::constant(target, 4)));
     let state = ExecutionState::new();
     let written = state.clone().with_memory(
@@ -314,11 +314,11 @@ fn boolean_and_complete_pointer_reads_keep_their_stores_across_sibling_writes() 
     let callback = flag.offset_by_bytes(16);
     let sibling = flag.offset_by_bytes(24);
     let target = Address::symbolic(Variable(38_143));
-    let pointer = Pointer::new(target.clone(), ProgramType::Int32Pointer)
+    let pointer = Pointer::new(target.clone(), ProgramType::Int32.ptr())
         .with_bounds(Some(SubobjectBounds::constant(target, 4)));
     let function = Pointer::new(
         Address::function("callback_target"),
-        ProgramType::FunctionPointer(CallbackSignature::UNSPECIFIED),
+        ProgramType::Function(CallbackSignature::UNSPECIFIED).ptr(),
     );
     let start =
         ExecutionState::new().with_memory(SymbolicMemory::new().with_block(flag.base.clone(), 28));
@@ -385,7 +385,7 @@ fn boolean_and_complete_pointer_reads_keep_their_stores_across_sibling_writes() 
     assert!(
         partial
             .program_point()
-            .indexed_typed_version(&object, ProgramType::Int32Pointer)
+            .indexed_typed_version(&object, ProgramType::Int32.ptr())
             .is_none()
     );
 }
@@ -402,7 +402,7 @@ fn a_place_read_names_the_read_its_cell_holds_across_sibling_writes() {
     let earlier = start.program_point();
     let own_read = Pointer::from_point_read(
         earlier.pointer_read_point(&cell),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
         &cell,
     );
     let held = start.clone().with_memory(
@@ -424,7 +424,7 @@ fn a_place_read_names_the_read_its_cell_holds_across_sibling_writes() {
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
             let version = state
                 .program_point()
-                .place_read_version(&cell, ProgramType::Int32Pointer)
+                .place_read_version(&cell, ProgramType::Int32.ptr())
                 .unwrap();
             assert_eq!(version.read_key(), expected.read_key());
         });
@@ -507,7 +507,7 @@ fn assert_opaque_integer_call_output(ty: ProgramType) {
     // the same load-kind carrier.
     for unrelated_type in [
         ProgramType::Bool,
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
         ProgramType::Float64,
     ] {
         assert!(
@@ -762,7 +762,7 @@ fn a_static_scalar_entry_version_ignores_disjoint_call_ranges_in_its_block() {
             .unwritten_static_scalar_version(&cell, ProgramType::Int32)
     };
     let read = ProgramExpression::Load(Box::new(ProgramExpression::value(
-        ProgramValue::typed_pointer(cell.clone(), ProgramType::Int32Pointer),
+        ProgramValue::typed_pointer(cell.clone(), ProgramType::Int32.ptr()),
     )));
     let mut samples = Vec::new();
     for count in [4, 64, 256] {

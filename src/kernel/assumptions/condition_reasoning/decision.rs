@@ -3743,7 +3743,7 @@ fn exact_address_equality_preserves_answers_and_consulted_premises() {
 fn exact_written_pointer_equalities_retain_reflexive_premises() {
     let address = Address::symbolic(Variable(991123));
     let offset = AddressOffset::variable(Variable(991124));
-    let pointer = Pointer::new(address.clone(), ProgramType::Int32Pointer);
+    let pointer = Pointer::new(address.clone(), ProgramType::Int32.ptr());
     for equation in [
         StoredConditionTerm::written_address_equal(&address.clone(), &address),
         StoredConditionTerm::written_offset_equal(&offset.clone(), &offset),
@@ -5065,7 +5065,7 @@ mod recovered_word_cast_tests {
         other_object: &Address,
     ) -> (Pointer, Pointer) {
         let cell = Address::symbolic(Variable(994_900));
-        let pointee = ProgramType::UInt64Pointer;
+        let pointee = ProgramType::UInt64.ptr();
         let stored = Pointer::new(
             Address::from_integer_address(stored_word.clone())
                 .expect("test value reconstructs a numeric address"),

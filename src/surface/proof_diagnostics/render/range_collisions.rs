@@ -138,7 +138,7 @@ mod tests {
         let base = Address::symbolic(Variable(987_800));
         let value = Pointer::new(
             Address::symbolic(Variable(origin)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         )
         .with_address(base);
         MemoryRange::from_pointer_value(&value, 0u32.into(), 1u32.into(), 4)
@@ -161,7 +161,7 @@ mod tests {
         let facts = [1_099_857, 1_099_858].map(|origin| {
             let pointer = Pointer::new(
                 Address::symbolic(Variable(origin)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )
             .with_address(base.clone());
             ResourceFact::view_memory(
@@ -256,7 +256,7 @@ mod tests {
                 AddressBase::Concrete("global:table".into()),
                 AddressOffset::constant(0),
             ),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let range = MemoryRange::from_pointer_value(&value, 0u32.into(), 1u32.into(), 4);
         assert!(range.diagnostic_pointer_metadata().2);

@@ -15,5 +15,5 @@ theorem unrelated() { ensures 1 == 1 by close(); }
 ```
 
 ```expect
-fail: function `parent` return value requires original object class `struct node` or null
+fail: match for `Tree` has incompatible arm result types struct other* and struct node* in function `parent`
 ```

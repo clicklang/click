@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::effective_type::CStructClass;
 
 fn analyze(source: &str) -> (BTreeMap<String, Origins>, Option<String>) {
     let file = parser::parse_file_items(source).unwrap();

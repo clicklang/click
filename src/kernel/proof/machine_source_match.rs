@@ -721,7 +721,7 @@ mod tests {
         };
         let pointer = Pointer::new(
             Address::symbolic(Variable(1_006_625)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let point =
             |block| ProgramPoint::at(&intern_memory(SymbolicMemory::new().with_block(block, 8)));
@@ -778,7 +778,7 @@ mod tests {
         let _session = VerificationSession::enter();
         let pointer = Pointer::new(
             Address::symbolic(Variable(999464)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let values = [pointer.clone(), pointer].map(|pointer| {
             let application = SharedPureApplication::intern_fixture(

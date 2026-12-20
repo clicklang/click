@@ -93,10 +93,6 @@ pub(in crate::surface::proof) fn lower_fixed_state_interface_join_proposition(
         fixed_state,
         spec_definitions,
         FixedStateLoweringOptions {
-            pointer_element_widths: parameter_pointer_element_widths_named(
-                parameter_binding,
-                &names,
-            ),
             assumed_interface: true,
             ..Default::default()
         },
@@ -200,10 +196,6 @@ pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_proof_locals
             algebraic_values: Some(algebraic_values),
             integer_values: Some(integer_values),
             local_values: Some(local_values),
-            pointer_element_widths: parameter_pointer_element_widths_named(
-                parameter_binding,
-                &names,
-            ),
             ..Default::default()
         },
     )
@@ -233,10 +225,6 @@ pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_integer_valu
         spec_definitions,
         FixedStateLoweringOptions {
             integer_values: Some(integer_values),
-            pointer_element_widths: parameter_pointer_element_widths_named(
-                parameter_binding,
-                &names,
-            ),
             ..Default::default()
         },
     )
@@ -269,10 +257,6 @@ pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_assumptions_
             local_values: Some(local_values),
             algebraic_values: Some(algebraic_values),
             integer_values: Some(integer_values),
-            pointer_element_widths: parameter_pointer_element_widths_named(
-                parameter_binding,
-                &names,
-            ),
             elaborated,
             ..Default::default()
         },
@@ -327,7 +311,6 @@ pub(in crate::surface) struct FixedStateLoweringOptions<'a> {
     pub(in crate::surface) bound_array_memories: Option<&'a BTreeMap<String, SpecPoint>>,
     /// Click functions that stay applications: the proof unfolds them itself.
     pub(in crate::surface) opaque_click_functions: Option<&'a BTreeSet<String>>,
-    pub(in crate::surface) pointer_element_widths: BTreeMap<String, u32>,
     /// The facts the lowering's obligations are checked against, when they
     /// differ from the facts it lowers under.
     pub(in crate::surface) obligation_assumptions: Option<&'a PureFactContext>,
@@ -529,7 +512,6 @@ pub(in crate::surface) fn lower_stated_proposition_retaining_requirements(
         local_values,
         bound_array_memories,
         opaque_click_functions,
-        pointer_element_widths,
         obligation_assumptions,
         assumed_interface,
         is_conjunct_label: _,
@@ -546,7 +528,7 @@ pub(in crate::surface) fn lower_stated_proposition_retaining_requirements(
     );
     let spec = crate::surface::lowering::elaborate_fixed_state_proposition_with_algebraic_and_integer_values(
         proposition,
-        states.element_types,
+        states.pointer_types,
         bound_array_memories.cloned().unwrap_or_default(),
         &states.entry_state,
         &states.lowering_state,
@@ -558,15 +540,11 @@ pub(in crate::surface) fn lower_stated_proposition_retaining_requirements(
         fixed_state.recorded_states,
         spec_definitions,
         opaque_click_functions.cloned().unwrap_or_default(),
-        pointer_element_widths,
         // What the clause's names are declared as: the structs the C
         // parameters bound for it point to, and a theorem's native
         // parameters' types.
         crate::surface::lowering::FixedStateDeclarations {
             at_exceptional_exit: fixed_state.at_exceptional_exit,
-            parameter_pointer_structs: crate::surface::lowering::parameter_pointer_structs(
-                contract_environment.parameters.parameters,
-            ),
             click_parameter_types: contract_environment
                 .click_parameter_types
                 .cloned()
@@ -619,12 +597,8 @@ pub(in crate::surface) fn lower_stated_proposition_retaining_requirements(
                 };
                 StatedPropositionRefusal::Elaboration(format!(
                     "cannot compare `{}` and `{}` with `{operator}`",
-                    describe_interface_type(
-                        crate::surface::generics::interface_type_from_program_type(left)
-                    ),
-                    describe_interface_type(
-                        crate::surface::generics::interface_type_from_program_type(right)
-                    )
+                    describe_interface_type(InterfaceType::from(left)),
+                    describe_interface_type(InterfaceType::from(right))
                 ))
             }
             None => StatedPropositionRefusal::Lowering(refusal.message),
@@ -694,7 +668,7 @@ pub(in crate::surface) fn capture_fixed_state_retained_expression_with_guards(
     );
     let spec = crate::surface::lowering::elaborate_fixed_state_expression_with_algebraic_and_integer_values(
         expression,
-        states.element_types,
+        states.pointer_types,
         &states.entry_state,
         Some(fixed_state.state),
         states.entry_values,
@@ -705,7 +679,6 @@ pub(in crate::surface) fn capture_fixed_state_retained_expression_with_guards(
         fixed_state.recorded_states,
         spec_definitions,
         opaque_click_functions.clone(),
-        BTreeMap::new(),
     )?;
     let path = crate::kernel::program_evaluate_retained_spec_expression(
         &states.lowering_state,
@@ -780,7 +753,7 @@ pub(in crate::surface::proof) fn capture_fixed_state_integer_expression_with_gua
     let spec =
         crate::surface::lowering::elaborate_fixed_state_integer_expression_with_integer_values(
             expression,
-            states.element_types,
+            states.pointer_types,
             &states.entry_state,
             Some(fixed_state.state),
             states.entry_values,
@@ -791,7 +764,6 @@ pub(in crate::surface::proof) fn capture_fixed_state_integer_expression_with_gua
             fixed_state.recorded_states,
             spec_definitions,
             BTreeSet::new(),
-            BTreeMap::new(),
         )?;
     let preparing = crate::surface::proof::theorem_application::preparing_application();
     let capture = if preparing {
@@ -869,7 +841,7 @@ pub(in crate::surface) fn capture_fixed_state_algebraic_expression_with_values(
     );
     crate::surface::lowering::elaborate_fixed_state_algebraic_expression(
         expression,
-        states.element_types,
+        states.pointer_types,
         &states.entry_state,
         Some(fixed_state.state),
         states.entry_values,
@@ -880,7 +852,6 @@ pub(in crate::surface) fn capture_fixed_state_algebraic_expression_with_values(
         fixed_state.recorded_states,
         spec_definitions,
         BTreeSet::new(),
-        BTreeMap::new(),
     )
 }
 
@@ -902,7 +873,7 @@ pub(in crate::surface::proof) fn capture_fixed_state_algebraic_value(
     );
     let spec = crate::surface::lowering::elaborate_fixed_state_algebraic_expression(
         expression,
-        states.element_types,
+        states.pointer_types,
         &states.entry_state,
         Some(fixed_state.state),
         states.entry_values,
@@ -913,7 +884,6 @@ pub(in crate::surface::proof) fn capture_fixed_state_algebraic_value(
         fixed_state.recorded_states,
         spec_definitions,
         BTreeSet::new(),
-        BTreeMap::new(),
     )?;
     crate::kernel::capture_spec_algebraic_value(
         &states.lowering_state,
@@ -956,7 +926,7 @@ pub(in crate::surface::proof) fn capture_resource_field_initializer(
         crate::kernel::ResourceFieldType::Program(expected) => {
             let spec = crate::surface::lowering::elaborate_fixed_state_expression(
                 expression,
-                states.element_types,
+                states.pointer_types,
                 &states.entry_state,
                 Some(state),
                 states.entry_values,
@@ -965,7 +935,6 @@ pub(in crate::surface::proof) fn capture_resource_field_initializer(
                 retained_states,
                 spec_definitions,
                 BTreeSet::new(),
-                BTreeMap::new(),
             )?;
             let path = crate::kernel::program_evaluate_retained_spec_expression(
                 &states.lowering_state,
@@ -985,7 +954,7 @@ pub(in crate::surface::proof) fn capture_resource_field_initializer(
         crate::kernel::ResourceFieldType::Integer => {
             let spec = crate::surface::lowering::elaborate_fixed_state_integer_expression(
                 expression,
-                states.element_types,
+                states.pointer_types,
                 &states.entry_state,
                 Some(state),
                 states.entry_values,
@@ -1016,7 +985,7 @@ pub(in crate::surface::proof) fn capture_resource_field_initializer(
         crate::kernel::ResourceFieldType::Algebraic(_) => {
             let spec = crate::surface::lowering::elaborate_fixed_state_algebraic_expression(
                 expression,
-                states.element_types,
+                states.pointer_types,
                 &states.entry_state,
                 Some(state),
                 states.entry_values,
@@ -1027,7 +996,6 @@ pub(in crate::surface::proof) fn capture_resource_field_initializer(
                 retained_states,
                 spec_definitions,
                 BTreeSet::new(),
-                BTreeMap::new(),
             )?;
             crate::kernel::capture_spec_algebraic_value(
                 &states.lowering_state,
@@ -1158,7 +1126,7 @@ pub(in crate::surface) fn evaluate_expression_with_binding_policy(
         SyntaxTerm::ProgramExpression(expression) => (
             crate::surface::lowering::lower_fixed_state_program_fragment(
                 expression,
-                states.element_types,
+                states.pointer_types,
                 &states.entry_state,
                 states.entry_values,
                 states.current_values,
@@ -1169,7 +1137,7 @@ pub(in crate::surface) fn evaluate_expression_with_binding_policy(
         original => (
             crate::surface::lowering::elaborate_fixed_state_expression(
                 original,
-                states.element_types,
+                states.pointer_types,
                 &states.entry_state,
                 None,
                 states.entry_values,
@@ -1181,7 +1149,6 @@ pub(in crate::surface) fn evaluate_expression_with_binding_policy(
                     &ClickFunctionEnvironment::new(&[]),
                 )),
                 BTreeSet::new(),
-                BTreeMap::new(),
             ),
             StatedForm::Expression(original),
         ),
@@ -1334,7 +1301,7 @@ fn refuse_impossible_loads(
 pub(in crate::surface::proof) struct FixedStateLowering {
     pub(in crate::surface::proof) entry_state: ExecutionState,
     pub(in crate::surface::proof) lowering_state: ExecutionState,
-    pub(in crate::surface::proof) element_types: BTreeMap<String, ProgramType>,
+    pub(in crate::surface::proof) pointer_types: BTreeMap<String, ProgramType>,
     pub(in crate::surface::proof) entry_values: ProgramValueBindings,
     pub(in crate::surface::proof) current_values: ProgramValueBindings,
 }
@@ -1415,7 +1382,7 @@ impl FixedStateLowering {
     ) -> Self {
         let mut entry_state = pre_state.clone();
         let mut lowering_state = state.clone();
-        let mut element_types = BTreeMap::new();
+        let mut pointer_types = BTreeMap::new();
         let mut entry_values = ProgramValueBindings::new();
         let mut current_values = ProgramValueBindings::new();
         for name in names {
@@ -1469,7 +1436,7 @@ impl FixedStateLowering {
                         .map(|array| array.element_type)
                 })
             {
-                element_types.insert(name.clone(), element_type);
+                pointer_types.insert(name.clone(), element_type.ptr());
             }
             // Preserve stored producers. Borrowed enum/array readings remain
             // explicit native input boundaries when no stored producer exists.
@@ -1506,7 +1473,7 @@ impl FixedStateLowering {
         Self {
             entry_state,
             lowering_state,
-            element_types,
+            pointer_types,
             entry_values,
             current_values,
         }
@@ -1537,17 +1504,17 @@ impl FixedStateLowering {
             lowering_state =
                 lowering_state.with_local(crate::kernel::CONTRACT_RESULT, result.clone());
         }
-        let mut element_types = contract_environment
+        let mut pointer_types = contract_environment
             .array_refs
             .iter()
-            .map(|(name, array_ref)| (name.clone(), array_ref.element_type))
+            .map(|(name, array_ref)| (name.clone(), array_ref.element_type.ptr()))
             .collect::<BTreeMap<_, _>>();
-        element_types.extend(lowering_state.locals().array_object_values().filter_map(
+        pointer_types.extend(lowering_state.locals().array_object_values().filter_map(
             |(name, _, element_type)| {
                 lowering_state
                     .locals()
                     .active_source_name(name)
-                    .map(|name| (name.to_owned(), element_type))
+                    .map(|name| (name.to_owned(), element_type.ptr()))
             },
         ));
         let entry_values = entry_state
@@ -1580,7 +1547,7 @@ impl FixedStateLowering {
         Self {
             entry_state,
             lowering_state,
-            element_types,
+            pointer_types,
             entry_values,
             current_values,
         }
@@ -1929,7 +1896,7 @@ mod retained_capture_tests {
             crate::kernel::float64(OldMachineTerm::var(Variable(997002))),
             ProgramValue::Pointer(crate::kernel::Pointer::new(
                 crate::kernel::Address::symbolic(Variable(997003)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )),
         ];
         for value in values {
@@ -2034,7 +2001,7 @@ fn fixed_array_argument_retains_the_selected_point_with_equal_memory() {
         .with_memory(crate::kernel::SymbolicMemory::new())
         .with_local(
             "a",
-            ProgramValue::typed_pointer(pointer, ProgramType::Int32Pointer),
+            ProgramValue::typed_pointer(pointer, ProgramType::Int32.ptr()),
         );
     // A later point with the same memory, as a contract call's exit reaches.
     let mut later = entry.clone();

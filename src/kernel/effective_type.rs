@@ -119,7 +119,7 @@ pub enum CAccessClass {
     /// depth 1, `int **` depth 2.
     Pointer {
         base: CPointeeBase,
-        depth: u8,
+        depth: usize,
     },
     /// A struct object. No access has this class: a member access names the
     /// struct it goes through as a [`CAccessClass::Member`].
@@ -231,10 +231,9 @@ impl CAccessClass {
     };
 
     /// The class a kernel type determines on its own, when it determines
-    /// one. The kernel type erases `long` versus `long long`, the pointee of
-    /// a struct pointer, which it spells as an `int32` pointer, and plain
-    /// versus explicitly signed `char` pointees, so those give `None`: an
-    /// access whose class is unknown is not checked.
+    /// one. The frontend supplies rank and plain-char distinctions erased
+    /// by projection, and resolves nominal record tags to C layout classes.
+    /// When those details are required, this function returns `None`.
     pub fn of_kernel_type(program_type: crate::kernel::ProgramType) -> Option<Self> {
         use crate::kernel::ProgramType;
         Some(match program_type {
@@ -247,7 +246,8 @@ impl CAccessClass {
             ProgramType::Float64 => Self::Scalar(CScalarClass::Double),
             // Click's untyped `Pointer` reads or writes any pointer cell, as
             // `void *` may: neither names a pointee type to disagree with.
-            ProgramType::VoidPointer | ProgramType::Pointer => Self::VOID_POINTER,
+            ProgramType::Pointer(interned!(ProgramType::Void))
+            | ProgramType::Pointer(interned!(ProgramType::Opaque)) => Self::VOID_POINTER,
             _ => return None,
         })
     }
@@ -356,7 +356,7 @@ impl CAccessClass {
             Self::Scalar(class) => class.spelling().to_string(),
             Self::BitFieldByte(_) => "bit-field byte".to_string(),
             Self::Pointer { base, depth } => {
-                format!("{} {}", base.spelling(), "*".repeat(usize::from(*depth)))
+                format!("{} {}", base.spelling(), "*".repeat(*depth))
             }
             Self::Struct(class) => class.spelling(),
             Self::Member(access) => access.0.spelling(),
@@ -416,7 +416,7 @@ mod tests {
     const LONG_LONG: CAccessClass = CAccessClass::Scalar(CScalarClass::LongLong);
     const CHAR: CAccessClass = CAccessClass::Scalar(CScalarClass::Char);
 
-    fn pointer(class: CScalarClass, signed: bool, depth: u8) -> CAccessClass {
+    fn pointer(class: CScalarClass, signed: bool, depth: usize) -> CAccessClass {
         CAccessClass::Pointer {
             base: CPointeeBase::Integer { class, signed },
             depth,

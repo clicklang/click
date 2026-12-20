@@ -38,3 +38,53 @@ fn ownership_footprint_does_not_walk_pointer_aliases() {
         eprintln!("written store ownership related={related}: {samples:?}");
     }
 }
+
+/// One store through a pointer field preserves the adjacent scalar, even
+/// when normalizing leaves many separate fields at the same written base.
+#[test]
+fn mixed_width_store_owners_use_the_access_offset() {
+    let mut samples = Vec::new();
+    for n in [8u32, 64, 512] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let record = Address::symbolic(Variable(992_000));
+        let target = Address::symbolic(Variable(992_001));
+        let mut resources = ResourceContext::new();
+        for index in 0..n {
+            let width = if index % 2 == 0 { 8 } else { 4 };
+            let start = index * 8 / width;
+            resources = resources.unchecked_with_fact(ResourceFact::own_memory(
+                MemoryRange::new_with_element_width(
+                    record.clone(),
+                    start.into(),
+                    (start + 1).into(),
+                    width,
+                ),
+            ));
+        }
+        resources = resources.unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
+            target.clone(),
+            0u32.into(),
+            1u32.into(),
+        )));
+        let facts = PureFactContext::new()
+            .assume_proposition(Proposition::ResourceComposition(resources.clone()))
+            .with_store_owner(Some(resources));
+        let field = record.offset_by_bytes((n - 1) * 8);
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            let write = facts.owned_store_footprint(&target, 4);
+            assert!(facts.access_owned_apart_from_store(&write, &target, &field, 4));
+            assert!(!facts.access_owned_apart_from_store(&write, &target, &field, 5));
+            let write = facts.owned_store_footprint(&field, 4);
+            assert!(facts.access_owned_apart_from_store(&write, &field, &target, 4));
+            assert!(!facts.access_owned_apart_from_store(&write, &field, &field, 4));
+        });
+        samples.push((n, work));
+    }
+    eprintln!("mixed-width field selection: {samples:?}");
+    assert!(
+        samples
+            .iter()
+            .all(|(n, work)| *work <= 192 + 32 * n.ilog2() as usize),
+        "{samples:?}"
+    );
+}

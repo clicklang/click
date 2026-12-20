@@ -200,7 +200,7 @@ fn generated_pointer_integer_bindings_compare_by_their_numeric_words() {
             ),
             pointer: Box::new(Pointer::new(
                 Address::symbolic(Variable(block)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )),
             kind: PointerIntegerKind::Tagged,
         })

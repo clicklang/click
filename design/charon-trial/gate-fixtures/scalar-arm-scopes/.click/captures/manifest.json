@@ -13,7 +13,7 @@
           "charon_driver": "645ab4b0456083642cafa05da8b1d58aca0c6d3349c2b7921b0820cbb465fb72",
           "exporter": "c6cc5acf5bb7e4d4bb6bef5265639d1b05b0138e3072767825cc2aa62a5040e4",
           "schema": 8,
-          "semantic_profile": "5d6b812e5f77dbf3d7f66c21b9b57091f0e084cb\n923c95cdf5ba65cea505aa2ea829f578e1506ed8\nflat-record-drop-v1\nunsigned-from-v2\ncompact-uniform-scalar-array-v1\nbyte-slice-metadata-v1\nshared-byte-chunks-exact-v1\nnested-natural-while-v1\nbyte-array-unsize-v1\nunsigned-checksum-operators-v1\nborrowed-scalar-array-fields-v1\ncompact-uniform-array-regions-v1,compact-scalar-array-snapshots-v1\nshared-scalar-array-iteration-v1\nresolved-source-assignment-operators-v1\nshared-scalar-slice-length-v1\nlocal-scalar-array-reference-assignment-v1\nexternal-scalar-array-snapshot-v1\nsplit-shared-slice-while-header-v1\nshared-scalar-slice-into-iteration-v1\nshared-byte-split-at-pair-v1\nborrowed-iterator-forwarding-v1\nstable-extraction-output-metadata-v1\nrustc-checked-local-references-v1",
+          "semantic_profile": "5d6b812e5f77dbf3d7f66c21b9b57091f0e084cb\n923c95cdf5ba65cea505aa2ea829f578e1506ed8\nflat-record-drop-v1\nunsigned-from-v2\ncompact-uniform-scalar-array-v1\nbyte-slice-metadata-v1\nshared-byte-chunks-exact-v1\nnested-natural-while-v1\nbyte-array-unsize-v1\nunsigned-checksum-operators-v1\nborrowed-scalar-array-fields-v1\ncompact-uniform-array-regions-v1,compact-scalar-array-snapshots-v1\nshared-scalar-array-iteration-v1\nresolved-source-assignment-operators-v1\nshared-scalar-slice-length-v1\nlocal-scalar-array-reference-assignment-v1\nexternal-scalar-array-snapshot-v1\nsplit-shared-slice-while-header-v1\nshared-scalar-slice-into-iteration-v1\nshared-byte-split-at-pair-v1\nborrowed-iterator-forwarding-v1\nstable-extraction-output-metadata-v1\nrustc-checked-local-references-v1\ncompositional-pointee-types-v1",
           "source": "fd7f6ddb527ec6de82bad9353d9201ba5eb8b499f9c3ee2e4482921e88173dc4"
         },
         "sources": {
@@ -23,7 +23,7 @@
               "path": ".click/captures/borrow/borrow.rs.ullbc",
               "sha256": "3ea06484e288e7227cdec7053ea3bab60ace1ffc6376a7d3b4310aa01b47dcfe"
             },
-            "identity": "7fdfb4c7fd3dfdc60f4e9ed387d1475a5e85b0d7ddcf223fec7dd60b847fb6dd",
+            "identity": "613777bc9579db4d94a144dd1946078918d8c855146c1f43c7da2005980557e8",
             "inputs": {
               "borrow.rs": "fd7f6ddb527ec6de82bad9353d9201ba5eb8b499f9c3ee2e4482921e88173dc4"
             }

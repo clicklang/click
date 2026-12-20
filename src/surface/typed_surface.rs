@@ -310,7 +310,7 @@ pub(crate) enum SurfaceTerm {
     /// pointer and count.
     SliceCast {
         slice: Box<SurfaceTerm>,
-        element: crate::kernel::SliceElement,
+        target: crate::kernel::ProgramType,
     },
     /// The slice of `count` elements at `data`.
     SliceFromRawParts {
@@ -376,14 +376,12 @@ pub(crate) enum SurfaceTerm {
     },
     /// `base[i0][i1]..` of a multidimensional C array whose indexes are read
     /// apart from the front end's flattened access, as for one naming the
-    /// contract's `program::result`: the `element` at row-major offset
-    /// `sum(index * stride)` from the pointer `base` reads, where each
-    /// stride is the product of the later `dimensions`.
+    /// contract's `program::result`. The declaration supplies the cell
+    /// type and row-major strides.
     MultiIndex {
         base: Box<SurfaceTerm>,
         indexes: Vec<SurfaceTerm>,
-        dimensions: Vec<u32>,
-        element: super::ProgramType,
+        array_type: super::ProgramType,
     },
     /// A C expression the front end resolved, such as a constant or a
     /// multidimensional array element: its read has the type it resolved.
@@ -1826,19 +1824,14 @@ fn refines_term<'a>(
             T::MultiIndex {
                 base,
                 indexes,
-                dimensions,
-                element,
+                array_type,
             },
             T::MultiIndex {
                 base: context_base,
                 indexes: context_indexes,
-                dimensions: context_dimensions,
-                element: context_element,
+                array_type: context_type,
             },
-        ) if dimensions == context_dimensions
-            && element == context_element
-            && indexes.len() == context_indexes.len() =>
-        {
+        ) if array_type == context_type && indexes.len() == context_indexes.len() => {
             pair(base, context_base);
             for (index, context_index) in indexes.iter().zip(context_indexes) {
                 pair(index, context_index);
@@ -1874,12 +1867,12 @@ fn refines_term<'a>(
             },
         ) => pair(slice, context_slice),
         (
-            T::SliceCast { slice, element },
+            T::SliceCast { slice, target },
             T::SliceCast {
                 slice: context_slice,
-                element: context_element,
+                target: context_target,
             },
-        ) if element == context_element => pair(slice, context_slice),
+        ) if target == context_target => pair(slice, context_slice),
         (
             T::SliceFromRawParts { data, count },
             T::SliceFromRawParts {

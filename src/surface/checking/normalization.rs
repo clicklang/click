@@ -598,7 +598,7 @@ mod tests {
         let _session = VerificationSession::enter();
         let address = Address::symbolic(Variable(985_684));
         let ProgramValue::Pointer(thin) =
-            ProgramValue::typed_pointer(address, ProgramType::UInt8Pointer)
+            ProgramValue::typed_pointer(address, ProgramType::UInt8.ptr())
         else {
             panic!("thin pointer");
         };

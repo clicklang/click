@@ -94,7 +94,10 @@ impl DeclaredResourceScope {
                 match (named, parameter_types.get(index)) {
                     (
                         Some(name),
-                        Some(InterfaceType::UInt8Pointer | InterfaceType::UInt8Array(_)),
+                        Some(
+                            InterfaceType::Pointer(interned!(InterfaceType::UInt8))
+                            | InterfaceType::Array(interned!(InterfaceType::UInt8), _),
+                        ),
                     ) if character_parameters.contains(name) => {
                         Ok(crate::surface::lowering::character_byte_view(name))
                     }
@@ -1056,7 +1059,7 @@ fn expand_declared_resource_clauses_with_rules(
             has_fields: false,
             authorized: false,
             resource_parameter_families: Vec::new(),
-            parameter_types: vec![InterfaceType::Int32Pointer, InterfaceType::Int32],
+            parameter_types: vec![InterfaceType::Opaque.ptr(), InterfaceType::Int32],
             kind: ResourceKind::Token,
             witnesses: Default::default(),
             child_slots: Default::default(),
@@ -1070,7 +1073,7 @@ fn expand_declared_resource_clauses_with_rules(
             has_fields: false,
             authorized: false,
             resource_parameter_families: Vec::new(),
-            parameter_types: vec![InterfaceType::VoidPointer],
+            parameter_types: vec![InterfaceType::Void.ptr()],
             kind: ResourceKind::Token,
             witnesses: Default::default(),
             child_slots: Default::default(),
@@ -1085,7 +1088,7 @@ fn expand_declared_resource_clauses_with_rules(
             has_fields: false,
             authorized: false,
             resource_parameter_families: Vec::new(),
-            parameter_types: vec![InterfaceType::VoidPointer],
+            parameter_types: vec![InterfaceType::Void.ptr()],
             kind: ResourceKind::Token,
             witnesses: Default::default(),
             child_slots: Default::default(),
@@ -1100,7 +1103,7 @@ fn expand_declared_resource_clauses_with_rules(
             has_fields: false,
             authorized: false,
             resource_parameter_families: Vec::new(),
-            parameter_types: vec![InterfaceType::VoidPointer],
+            parameter_types: vec![InterfaceType::Void.ptr()],
             kind: ResourceKind::Token,
             witnesses: Default::default(),
             child_slots: Default::default(),
@@ -1116,7 +1119,7 @@ fn expand_declared_resource_clauses_with_rules(
                 has_fields: false,
                 authorized: false,
                 resource_parameter_families: Vec::new(),
-                parameter_types: vec![InterfaceType::VoidPointer],
+                parameter_types: vec![InterfaceType::Void.ptr()],
                 kind: ResourceKind::Token,
                 witnesses: Default::default(),
                 child_slots: Default::default(),
@@ -1292,12 +1295,9 @@ fn expand_declared_resource_clauses_with_rules(
 fn declaration_parameter_types(
     parameters: &[FunctionParameter],
 ) -> impl Iterator<Item = (String, ClickType)> + '_ {
-    parameters.iter().map(|parameter| {
-        (
-            parameter.name().to_string(),
-            parameter.click_type_with_object_class(),
-        )
-    })
+    parameters
+        .iter()
+        .map(|parameter| (parameter.name().to_string(), parameter.click_type().clone()))
 }
 
 fn expand_declared_resources_in_function_block(
@@ -1322,7 +1322,7 @@ fn expand_declared_resources_in_function_block(
         .filter(|parameter| {
             crate::surface::lowering::needs_character_byte_view(
                 parameter.interface_type(),
-                crate::kernel::ProgramType::UInt8Pointer,
+                crate::kernel::ProgramType::UInt8.ptr(),
             )
         })
         .map(|parameter| parameter.name().to_string())
@@ -2708,10 +2708,9 @@ fn declared_resource_type_schema(
         .iter()
         .map(|(name, (index, ty))| {
             let ty = match ty {
-                ClickType::Program(ty)
-                | ClickType::CObjectPointer {
-                    interface_type: ty, ..
-                } => crate::kernel::ResourceFieldType::Program(ty.to_kernel_type()),
+                ClickType::Program(ty) => {
+                    crate::kernel::ResourceFieldType::Program(ty.to_kernel_type())
+                }
                 ClickType::Integer => crate::kernel::ResourceFieldType::Integer,
                 _ => {
                     return Err(ClickError::new(
@@ -2788,7 +2787,7 @@ fn expand_resource_type_arguments(
             }
             if is_authority
                 && (arguments.is_empty()
-                    || !info.parameter_types[0].is_pointer()
+                    || !info.parameter_types[0].is_thin_pointer()
                     || access != ResourceAccessMode::Own
                     || matches!(arguments[0], SyntaxTerm::ResourceWildcard)
                     || arguments
@@ -3770,9 +3769,7 @@ fn expand_declared_resource_expression_children(
             field_type,
             lowered,
             offset_bytes,
-            pointee_struct,
         } => SyntaxTerm::Field {
-            pointee_struct,
             base: Box::new(recurse(*base)?),
             field,
             field_type,

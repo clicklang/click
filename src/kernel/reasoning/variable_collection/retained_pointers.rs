@@ -411,7 +411,7 @@ mod tests {
             collect_address_variables(&shared, mode, &mut actual);
             assert_eq!(actual, native_variables(&address, mode), "{mode:?}");
         }
-        let source = Pointer::new(address, ProgramType::VoidPointer);
+        let source = Pointer::new(address, ProgramType::Void.ptr());
         let shared = source.shared().clone();
         let mut expected = BTreeSet::new();
         collect_program_value_bound_identities(
@@ -430,7 +430,7 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let source = Pointer::new(
             Address::symbolic(Variable(1001010)),
-            ProgramType::VoidPointer,
+            ProgramType::Void.ptr(),
         )
         .with_provenance(Address::symbolic(Variable(1001011)))
         .with_bounds_owner(Some(Address::symbolic(Variable(1001012))))

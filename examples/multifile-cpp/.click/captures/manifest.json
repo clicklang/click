@@ -90,7 +90,7 @@
         },
         "envelope": 1,
         "frontend": {
-          "identity": "abcba821f53be0cf6eaca36f7cf965760fe3ab3912c356ee9682523fe41cb90d",
+          "identity": "669271dfe3fabc88891b619e53e1a04b5139d0e99ca9144bd06f085047055fec",
           "name": "clang"
         },
         "sources": {
@@ -98,9 +98,9 @@
             "artifact": {
               "bytes": 14246,
               "path": ".click/captures/counters/client.cpp.click-cpp.json",
-              "sha256": "a60b73079dd575d698c25293ea6824b012367c0c60d7f5d3e17a5c3e62558b91"
+              "sha256": "33162ce66c06449c059415f460faae6ed994a35f70ce8ed7cdaad19c37a6b733"
             },
-            "identity": "b7919cf2c078b2b2d48d718b7261578f5620dbbc83c101e775bdc9313aa069e1",
+            "identity": "9268dd12d0398b7f38c5cbb597ea99e474fe370f7151082172b9081c15229486",
             "inputs": {
               "$unit/client.cpp": "a98afac98f7d33fc31594f3f8abb45b9e4c0b82c0b9f31d73ae54c63cec4bea7",
               "$unit/counter.h": "7ae072b831f19b16d5b488847c887671eee0f823236a5aca2b1c8ca070a3eddb"
@@ -110,9 +110,9 @@
             "artifact": {
               "bytes": 11912,
               "path": ".click/captures/counters/counter.cpp.click-cpp.json",
-              "sha256": "f8f840224d98278a1cdda2ec8ad6c19c5ecc63e0bc335839f25183a713164657"
+              "sha256": "af79a3be9aed034d0aa5f81c5273ee8da362ddf62be4e02a3696917e2bcc8af7"
             },
-            "identity": "591e05185e8a3f024913dd60a9f58630ceb0c269db2206b0002681a70ef9ddb1",
+            "identity": "a19c4d736410d4719c73d6228c03107b3ba65ba3950cac855b05d1e247598771",
             "inputs": {
               "$unit/counter.cpp": "63e57aa316b5fd310b416f4be6d5e515a9a24f6303f167d768d6fbcb8980e4bd",
               "$unit/counter.h": "7ae072b831f19b16d5b488847c887671eee0f823236a5aca2b1c8ca070a3eddb"

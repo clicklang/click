@@ -236,3 +236,50 @@ fn condition_side_index_lookups_charge_only_the_key_found() {
         "one hit charges one walk of the key found: {hits:?}"
     );
 }
+
+/// A lookup hashes one parent and compares its canonical child, regardless of
+/// unrelated entries and the number of stars below the child. Constructing
+/// the whole declarator takes one such operation per edge.
+#[test]
+fn composing_types_is_linear_and_child_lookup_is_constant() {
+    use crate::instrumentation::measure_deterministic_work;
+    use crate::languages::interface::InterfaceType;
+    use std::hash::{DefaultHasher, Hash, Hasher};
+
+    for depth in [8, 32, 128, 512] {
+        for i in 0..depth {
+            let _ = InterfaceType::Float32.array(i).ptr();
+            let _ = ProgramType::Float32.array(i).ptr();
+        }
+        let ((source, kernel), construction) = measure_deterministic_work(|| {
+            let mut source = InterfaceType::Int32;
+            let mut kernel = ProgramType::Int32;
+            for _ in 0..depth {
+                source = source.ptr();
+                kernel = kernel.ptr();
+            }
+            (source, kernel)
+        });
+        // Each source edge interns the source and its kernel projection.
+        // The independently built kernel type interns one more edge.
+        // Scalar leaves already have canonical handles.
+        assert_eq!(construction, (depth as usize - 1) * 3);
+        let (projected, work) = measure_deterministic_work(|| source.to_kernel_type());
+        assert_eq!(projected, kernel);
+        assert_eq!(work, 0);
+        let (_, work) = measure_deterministic_work(|| {
+            let source_parent = source.ptr();
+            let kernel_parent = kernel.ptr();
+            assert_eq!(source_parent.pointee(), Some(source));
+            assert_eq!(kernel_parent.pointee(), Some(kernel));
+            assert_eq!(source_parent, source.ptr());
+            assert_eq!(kernel_parent, kernel.ptr());
+            assert_ne!(kernel_parent, kernel);
+            let mut hasher = DefaultHasher::new();
+            kernel_parent.hash(&mut hasher);
+            source_parent.hash(&mut hasher);
+            hasher.finish()
+        });
+        assert_eq!(work, 6);
+    }
+}

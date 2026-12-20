@@ -204,7 +204,8 @@ impl CheckedFoldReadSummary {
         for (index, (name, program_type)) in parameters.iter().enumerate() {
             crate::instrumentation::record_deterministic_work(1);
             match program_type {
-                ProgramType::Int32Pointer | ProgramType::UInt8Pointer => {
+                ProgramType::Pointer(interned!(ProgramType::Int32))
+                | ProgramType::Pointer(interned!(ProgramType::UInt8)) => {
                     if array_parameter.replace(index).is_some() {
                         return Err(FoldReadDecline::UnsupportedParameters(format!(
                             "a second array parameter `{name}`"
@@ -245,7 +246,7 @@ impl CheckedFoldReadSummary {
             array_name: &parameters[array_parameter].0,
             accumulator: *accumulator,
             item: *item,
-            element_type: if parameters[array_parameter].1 == ProgramType::UInt8Pointer {
+            element_type: if parameters[array_parameter].1 == ProgramType::UInt8.ptr() {
                 ProgramType::UInt8
             } else {
                 ProgramType::Int32

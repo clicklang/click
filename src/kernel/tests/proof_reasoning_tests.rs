@@ -4427,16 +4427,16 @@ fn forall_pointer_instantiation_takes_a_pointer_of_the_binder_type() {
     let pointer = |variable, program_type| Pointer::new(Address::symbolic(variable), program_type);
     let pointer_term = |variable| {
         Term::ProgramValue(
-            ProgramValue::Pointer(pointer(variable, ProgramType::Int32Pointer)).into(),
+            ProgramValue::Pointer(pointer(variable, ProgramType::Int32.ptr())).into(),
         )
     };
     let quantified = crate::kernel::quantifiers::test_forall(
         Default::default(),
         binder,
-        Sort::ProgramPointer(ProgramType::Int32Pointer),
+        Sort::ProgramPointer(ProgramType::Int32.ptr()),
         Proposition::Equal(pointer_term(binder), pointer_term(binder)),
     );
-    let argument = InstanceArgument::Pointer(pointer(Variable(641), ProgramType::Int32Pointer));
+    let argument = InstanceArgument::Pointer(pointer(Variable(641), ProgramType::Int32.ptr()));
     assert_eq!(
         check_forall_instantiation(&quantified, &argument, &[]).ok(),
         Some(Proposition::Equal(
@@ -4447,7 +4447,7 @@ fn forall_pointer_instantiation_takes_a_pointer_of_the_binder_type() {
     assert!(matches!(
         instantiate_universal(
             &quantified,
-            &InstanceArgument::Pointer(pointer(Variable(641), ProgramType::UInt8Pointer)),
+            &InstanceArgument::Pointer(pointer(Variable(641), ProgramType::UInt8.ptr())),
         ),
         Err(ForallInstantiationError::ArgumentSort)
     ));
@@ -8090,7 +8090,7 @@ fn pointer_predicate_matching_preserves_arguments_states_and_scope() {
         }
     }
     let [a, b, c, d] = [120_001, 120_002, 120_003, 120_004].map(|v| Address::symbolic(Variable(v)));
-    let ty = ProgramType::Int32Pointer;
+    let ty = ProgramType::Int32.ptr();
     let state = ExecutionState::new();
     let source = fact("Selected", state.clone(), &[a.clone(), c.clone()], ty, 7);
     let goal = fact("Selected", state.clone(), &[b.clone(), d.clone()], ty, 7);
@@ -8138,7 +8138,7 @@ fn pointer_predicate_matching_preserves_arguments_states_and_scope() {
         "Selected",
         state.clone(),
         &[b.clone(), d.clone()],
-        ProgramType::UInt32Pointer,
+        ProgramType::UInt32.ptr(),
         7,
     )));
     for wrong in [
@@ -8179,7 +8179,11 @@ fn predicate_and_callback_lookup_share_late_pointer_class_merges() {
             Term::ProgramValue(
                 (ProgramValue::typed_pointer(
                     pointer,
-                    ProgramType::FunctionPointer(CallbackSignature::from_encoded(121_000)),
+                    ProgramType::Function(crate::kernel::ProgramType::function_pointer_signature(
+                        crate::kernel::ProgramType::Int16,
+                        &[],
+                    ))
+                    .ptr(),
                 ))
                 .into(),
             ),
@@ -8230,7 +8234,7 @@ fn pointer_fact_payloads_are_not_revisited_when_fresh_aliases_join_a_large_class
             context = context.assume_proposition(Proposition::Predicate {
                 name: format!("Witness{index}"),
                 arguments: vec![Term::ProgramValue(
-                    (ProgramValue::typed_pointer(target.clone(), ProgramType::Int32Pointer)).into(),
+                    (ProgramValue::typed_pointer(target.clone(), ProgramType::Int32.ptr())).into(),
                 )],
             });
         }
@@ -8616,7 +8620,7 @@ fn complete_pointer_read_source_retains_the_domain_version() {
         cell.clone(),
         ProgramValue::typed_pointer(
             Address::symbolic(Variable(995_033)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         ),
     ));
     let address = Address::loaded_value(&before, &cell);
@@ -8626,8 +8630,8 @@ fn complete_pointer_read_source_retains_the_domain_version() {
             .clone()
             .store(unrelated, crate::kernel::test_terms::int32_literal_value(1)),
     );
-    let old_value = Pointer::from_read(address.clone(), ProgramType::Int32Pointer, &before, &cell);
-    let value = Pointer::from_read(address, ProgramType::Int32Pointer, &after, &cell);
+    let old_value = Pointer::from_read(address.clone(), ProgramType::Int32.ptr(), &before, &cell);
+    let value = Pointer::from_read(address, ProgramType::Int32.ptr(), &after, &cell);
     assert_eq!(old_value.address(), value.address());
     assert_ne!(
         old_value, value,

@@ -48,7 +48,7 @@ pub(in crate::kernel) fn explicit_signed_elements(
     facts: PureFactContext,
 ) -> PureFactContext {
     let law = crate::kernel::prove_separation_elements(
-        Pointer::new(base, ty.pointer_to().unwrap()),
+        Pointer::new(base, ty.ptr()),
         ty.byte_width(),
         MachineIntegerType::Int32,
         i,

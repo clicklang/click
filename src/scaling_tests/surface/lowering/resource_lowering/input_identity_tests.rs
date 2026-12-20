@@ -13,7 +13,7 @@ fn input_pointer_places_are_exact_and_do_not_scan_unrelated_functions() {
             AddressBase::ExternalArgument,
             scale_int32_offset(OldMachineTerm::var(variable), 4),
         ),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     );
     INPUT_POINTER_PLACES.with(|places| {
         places
@@ -49,7 +49,7 @@ fn input_pointer_places_are_exact_and_do_not_scan_unrelated_functions() {
     assert_eq!(
         input_pointer_parameter(
             selected,
-            &pointer.clone().with_type(ProgramType::Int8Pointer)
+            &pointer.clone().with_type(ProgramType::Int8.ptr())
         ),
         Some(1)
     );

@@ -112,13 +112,9 @@ fn scalar_or_pointer(interface_type: InterfaceType) -> bool {
     match interface_type {
         // A value of a type parameter has no fixed size; a pointer to one is
         // a pointer like any other.
-        InterfaceType::Parameter(_) => false,
-        InterfaceType::ParameterPointer(_) => true,
-        InterfaceType::Int128 | InterfaceType::UInt128 => false,
-        InterfaceType::Int8 | InterfaceType::Int8Pointer | InterfaceType::Int8PointerPointer => {
-            true
-        }
-        InterfaceType::Char(_)
+        InterfaceType::Parameter(_) | InterfaceType::Int128 | InterfaceType::UInt128 => false,
+        InterfaceType::Int8
+        | InterfaceType::Char(_)
         | InterfaceType::Bool
         | InterfaceType::Int16
         | InterfaceType::Int32
@@ -129,50 +125,15 @@ fn scalar_or_pointer(interface_type: InterfaceType) -> bool {
         | InterfaceType::UInt64(_)
         | InterfaceType::Float32
         | InterfaceType::Float64
-        | InterfaceType::VoidPointer
-        | InterfaceType::VoidPointerPointer
-        | InterfaceType::Pointer
-        | InterfaceType::CharPointer(_)
-        | InterfaceType::CharPointerPointer(_)
-        | InterfaceType::Int16Pointer
-        | InterfaceType::UInt16Pointer
-        | InterfaceType::Int32Pointer
-        | InterfaceType::UInt8Pointer
-        | InterfaceType::UInt32Pointer
-        | InterfaceType::Int128Pointer
-        | InterfaceType::Int64Pointer(_)
-        | InterfaceType::UInt128Pointer
-        | InterfaceType::UInt64Pointer(_)
-        | InterfaceType::Float32Pointer
-        | InterfaceType::Float64Pointer
-        | InterfaceType::Int16PointerPointer
-        | InterfaceType::UInt16PointerPointer
-        | InterfaceType::Int32PointerPointer
-        | InterfaceType::UInt8PointerPointer
-        | InterfaceType::UInt32PointerPointer
-        | InterfaceType::Int128PointerPointer
-        | InterfaceType::Int64PointerPointer(_)
-        | InterfaceType::UInt128PointerPointer
-        | InterfaceType::UInt64PointerPointer(_)
-        | InterfaceType::Float32PointerPointer
-        | InterfaceType::Float64PointerPointer
-        | InterfaceType::FunctionPointer(_) => true,
-        InterfaceType::Int8Array(_) => false,
-        InterfaceType::PointerArray(_, _, _) => false,
-        InterfaceType::Slice(_) => false,
+        | InterfaceType::Pointer(_) => true,
         InterfaceType::Void
-        | InterfaceType::CharArray(_, _)
-        | InterfaceType::Int32Array(_)
-        | InterfaceType::UInt8Array(_)
-        | InterfaceType::Int16Array(_)
-        | InterfaceType::UInt16Array(_)
-        | InterfaceType::UInt32Array(_)
-        | InterfaceType::Int128Array(_)
-        | InterfaceType::Int64Array(_, _)
-        | InterfaceType::UInt128Array(_)
-        | InterfaceType::UInt64Array(_, _)
-        | InterfaceType::Float32Array(_)
-        | InterfaceType::Float64Array(_) => false,
+        | InterfaceType::Struct(_)
+        | InterfaceType::Union(_)
+        | InterfaceType::Array(..)
+        | InterfaceType::Slice(_)
+        | InterfaceType::Str
+        | InterfaceType::Opaque
+        | InterfaceType::Function(_) => false,
     }
 }
 
@@ -613,9 +574,7 @@ mod tests {
     #[test]
     fn a_pointer_to_a_type_parameter_is_a_scalar_declaration() {
         let parameter = crate::kernel::TypeParameterName::intern("T");
-        assert!(scalar_or_pointer(InterfaceType::ParameterPointer(
-            parameter
-        )));
+        assert!(scalar_or_pointer(InterfaceType::Parameter(parameter).ptr()));
         assert!(!scalar_or_pointer(InterfaceType::Parameter(parameter)));
     }
 

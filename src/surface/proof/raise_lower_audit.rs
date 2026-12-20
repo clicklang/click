@@ -2406,6 +2406,43 @@ void check(struct link* node, struct sized* other) {
 
     #[test]
     #[cfg(not(feature = "fast-gate"))]
+    fn rust_array_reads_and_shadowed_slice_bounds_raise_from_their_declarations() {
+        for (path, function, kind) in [
+            (
+                "examples/rust-array-slices/arrays.click",
+                "local",
+                "condition:Compare(uint8 ==)",
+            ),
+            (
+                "tests/fixtures/rust-verification/shadowed-slice-separation/borrow.click",
+                "use_scalar",
+                "ResourceSeparate",
+            ),
+        ] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
+            let target = crate::cli::load_target_inputs(&path, None).unwrap();
+            let records = capture(|| {
+                crate::surface::verify_project_functions(
+                    &target.project,
+                    &target.inputs.program_inputs(),
+                    [function.to_owned()],
+                )
+                .unwrap();
+            });
+            assert!(
+                records
+                    .iter()
+                    .any(|row| row.split('\t').nth(2) == Some(kind)),
+                "{function}: {records:#?}"
+            );
+            for row in records {
+                assert!(row.starts_with("same\t"), "{function}: {row}");
+            }
+        }
+    }
+
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
     fn an_array_index_can_name_the_contract_result() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("examples/label-build-flags/label.click");
@@ -2587,7 +2624,7 @@ int f(struct node *p) { return 1; }
 verifying "opened_pointer_model_field.c";
 function certified(p: struct node*) -> int32 { 1 }
 resource link(p: struct node*) {
-    field up: int32*;
+    field up: struct node*;
     owns p->parent_word;
     fact certified(up) == 1;
 }
@@ -3792,6 +3829,40 @@ void by_call(int32* p) {
     }
 
     #[test]
+    fn a_record_range_keeps_the_cast_of_its_void_parameter() {
+        let c = r#"struct job { int *out; int value; };
+void worker(void *argument) {
+    struct job *job = argument;
+    *job->out = job->value;
+}"#;
+        let source = r#"verifying "worker.c";
+void worker(void *argument) {
+    views (argument as (struct job *))->out;
+    views (argument as (struct job *))->value;
+    owns *(argument as (struct job *))->out;
+    requires separate(memory(*(argument as (struct job *))), memory(*(argument as (struct job *))->out));
+} by {
+    step();
+    step();
+    have separate(memory(*job), memory(*job->out)) by close();
+    step_until(function.exit);
+    close();
+}"#;
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &[("worker.c", c)]).unwrap();
+        });
+        let mut saw_separation = false;
+        for line in &lines {
+            let fields = line.split('\t').collect::<Vec<_>>();
+            assert_eq!(fields[0], "same", "{line}");
+            if fields[2] == "ResourceSeparate" && fields[7].contains("argument as (struct job *)") {
+                saw_separation = true;
+            }
+        }
+        assert!(saw_separation, "{lines:#?}");
+    }
+
+    #[test]
     fn an_unfolded_struct_range_keeps_its_declared_stride() {
         let records = round_trip_records(
             "struct_span.md",
@@ -4803,7 +4874,7 @@ int32 example() { ensures result == 0; } by {
         });
         let receipt = receipt.unwrap_or_else(|| panic!("{records:#?}"));
         assert_eq!(receipt[0], "same", "{receipt:#?}");
-        assert!(receipt[7].contains("0 as (int32 *)"), "{receipt:#?}");
+        assert!(receipt[7].contains("0 as (struct node *)"), "{receipt:#?}");
     }
 
     /// A null pointer in a constructor's pointer field raises as the literal

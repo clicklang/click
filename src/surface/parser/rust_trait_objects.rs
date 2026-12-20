@@ -921,7 +921,7 @@ fn substituted_segments(
     segments
 }
 
-/// `abstract resource Family(object: *const i32) { field f: T; ... }`, or a
+/// `abstract resource Family(object: Pointer) { field f: T; ... }`, or a
 /// generic block's `abstract resource Family<T>(...)`; nothing for an
 /// instance of a generic block.
 fn object_declaration(object: &ObjectTrait, position: &SourcePosition) -> Vec<Spanned> {
@@ -948,9 +948,7 @@ fn object_declaration(object: &ObjectTrait, position: &SourcePosition) -> Vec<Sp
             Token::LParen,
             ident("object"),
             Token::Colon,
-            Token::Star,
-            ident("const"),
-            ident("i32"),
+            ident("Pointer"),
             Token::RParen,
             Token::LBrace,
         ],

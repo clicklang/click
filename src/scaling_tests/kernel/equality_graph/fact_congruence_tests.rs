@@ -269,7 +269,7 @@ fn simplified_pointer_read_retention_work(count: u64, unrelated: u64) -> usize {
             let read = Address::loaded_value(&memory, &address);
             let named = Address::symbolic(Variable(93000 + index));
             let value =
-                Pointer::new(read.clone(), ProgramType::Int32Pointer).with_address(named.clone());
+                Pointer::new(read.clone(), ProgramType::Int32.ptr()).with_address(named.clone());
             let fact = crate::kernel::ExecutionPureFact::logical_read_equation(value, read.clone());
             (fact, named, read)
         })

@@ -8,6 +8,12 @@ use crate::kernel::{
     RangeIndexKind, RetainedInt32, RetainedUInt64, StoredMachineTerm, Variable,
 };
 
+/// A test binding declared as `int32 *`, with four-byte elements.
+/// A bare address in the kernel carries no such declaration.
+pub(crate) fn int32_pointer(address: Address) -> ProgramValue {
+    ProgramValue::typed_pointer(address, crate::kernel::ProgramType::Int32.ptr())
+}
+
 /// A declared machine integer variable at `format`.
 pub(crate) fn machine_variable(format: MachineIntegerType, variable: Variable) -> KernelTerm {
     KernelTerm::variable(KernelType::Program(format.program_type()), variable)

@@ -27,6 +27,7 @@ use name_table::{NameKind, NameScope, NameTable, ResourceTargets, ShadowRestore}
 use rust_syntax::rust_signature_hint;
 
 use crate::languages::SourceLanguage;
+use crate::languages::interface::StorageDeclaration;
 use tokenizer::tokenize;
 
 struct CheckedExpansionClosers {
@@ -128,9 +129,20 @@ pub(super) fn library_path_modules(source: &str) -> Result<BTreeSet<&'static str
 pub(super) struct QualifiedCObject {
     pub expression: ProgramExpression,
     pub address: Option<ProgramExpression>,
-    pub struct_name: Option<String>,
-    pub array_shape: Option<Vec<u32>>,
+    pub declaration: StorageDeclaration,
     pub ambiguous: bool,
+}
+
+impl QualifiedCObject {
+    fn struct_name(&self) -> Option<&'static str> {
+        let StorageDeclaration::Complete(ty) = self.declaration else {
+            return None;
+        };
+        ty.array_leaf_type()
+            .or_else(|| ty.pointee())
+            .unwrap_or(ty)
+            .struct_name()
+    }
 }
 
 /// Click's recursive-descent proposition and contract-expression parsers use
@@ -175,16 +187,6 @@ const CONTRACT_LET_RECURSION_LIMIT: usize = 8;
 /// the spelling is refused with that direction.
 const RETIRED_CLOSE_INVARIANTS: &str = "`close_invariants` is retired: a `maintain` script closes the loop's invariants and `decreases` when it reaches the back edge, as a function proof closes its `ensures` at the exit, each by `close()`; prove one that needs help with `have <invariant> by { ... }` before the back edge";
 const RETIRED_GUARDED_BY: &str = "`guarded_by` is retired: a mutex protects the resource its checked `pthread_mutex_init` step deposits, so remove the clause and pass the resource to that step";
-/// The index shape and scalar element type of a C global or static array
-/// visible to one function's contract. Resource lowering only knows parameter
-/// types, so the element type travels with the name to give a byte or
-/// halfword slice its physical element width instead of the `int32` default.
-#[derive(Clone, Debug)]
-pub(super) struct GlobalArrayShape {
-    pub(super) shape: Vec<u32>,
-    pub(super) element_type: ProgramType,
-}
-
 /// The output pattern a call step may bind. The single-name form is kept as a
 /// compatibility spelling for calls with exactly one produced instance or a
 /// scalar result.
@@ -217,13 +219,11 @@ pub(super) fn parse_for_target(
 pub(in crate::surface) struct FunctionLocals {
     /// Exact C execution identity; absent when the source spelling is ambiguous.
     pub(in crate::surface) execution_name: Option<String>,
-    /// The struct name of each local of struct-pointer type.
-    pub(in crate::surface) struct_pointers: BTreeMap<String, String>,
+    /// The declared type, when all declarations with this spelling agree.
+    pub(in crate::surface) types: BTreeMap<String, InterfaceType>,
     /// The locals of reference type, which a proof names by their referent
     /// as it names a reference parameter.
     pub(in crate::surface) references: BTreeSet<String>,
-    /// The locals of pointer type, whose arithmetic keeps its C meaning.
-    pub(in crate::surface) pointers: BTreeSet<String>,
     /// For a Rust function, the iterator each loop advances, by loop index.
     pub(in crate::surface) loop_iterators:
         Vec<Option<crate::languages::interface::RustLoopIterator>>,
@@ -233,8 +233,6 @@ pub(in crate::surface) struct FunctionLocals {
 #[derive(Clone, Default)]
 pub(in crate::surface) struct SourceBindingIndex {
     declarations: BTreeMap<crate::kernel::LocalBindingId, SourceBindingInfo>,
-    /// The spellings of each Rust function's slice locals, by function.
-    rust_slice_locals: BTreeMap<String, std::sync::Arc<BTreeSet<String>>>,
     statics: BTreeMap<crate::kernel::StaticBindingId, SourceBindingInfo>,
     static_files: BTreeSet<Option<String>>,
     owners: BTreeMap<String, BTreeSet<Option<String>>>,
@@ -257,9 +255,21 @@ impl SourceBindingIndex {
 
 #[derive(Clone, Default)]
 struct SourceBindingInfo {
-    struct_name: Option<String>,
-    aggregate: bool,
-    array_shape: Option<Vec<u32>>,
+    ty: Option<ProgramType>,
+}
+
+impl SourceBindingInfo {
+    fn struct_name(&self) -> Option<&'static str> {
+        let ty = self.ty?;
+        ty.pointee()
+            .or_else(|| ty.array_leaf_type())
+            .unwrap_or(ty)
+            .struct_name()
+    }
+
+    fn aggregate(&self) -> bool {
+        self.ty.is_some_and(ProgramType::is_aggregate)
+    }
 }
 
 /// The program facts a sidecar is parsed against: its struct and union
@@ -307,15 +317,13 @@ pub(in crate::surface) struct ProgramLayouts {
     /// Each function's aggregate objects that are arrays.
     pub(in crate::surface) aggregate_array_objects: BTreeMap<String, BTreeSet<String>>,
     /// The shapes of the arrays each function's contract may index.
-    pub(in crate::surface) global_array_shapes:
-        BTreeMap<String, BTreeMap<String, GlobalArrayShape>>,
+    pub(in crate::surface) global_arrays: BTreeMap<String, BTreeMap<String, StorageDeclaration>>,
     /// By translation unit, the globals and function statics a contract may
     /// name, `name` or `function::name`.
     pub(in crate::surface) qualified_objects:
         BTreeMap<String, BTreeMap<String, parser::QualifiedCObject>>,
-    /// Each function's locals of struct-pointer or reference type, by its
-    /// source spelling.
-    pub(in crate::surface) local_struct_pointers: BTreeMap<String, FunctionLocals>,
+    /// Each function's local declarations by source spelling.
+    pub(in crate::surface) function_locals: BTreeMap<String, FunctionLocals>,
     /// The signedness the program's C target gives plain `char`. `None` for
     /// a program with no C target, where spelling plain `char` is refused.
     pub(in crate::surface) plain_char: Option<syntax::PlainChar>,
@@ -1211,11 +1219,6 @@ struct Parser {
     /// declaration, so it keeps the C type exactly, `long` apart from
     /// `long long`; a specification type elsewhere names a representation.
     exact_long_rank: bool,
-    /// Rust slice parameters of the current signature, each one slice value
-    /// (`design/rust-slice-values.md`, step 3b), and whether it is a `&str`.
-    rust_slice_params: BTreeMap<String, bool>,
-    /// The spellings of the slice locals of the selected Rust function.
-    rust_slice_locals: std::sync::Arc<BTreeSet<String>>,
     /// The parameters of the declaration being parsed that point at a value
     /// of an abstract type, `value: &T` or `p: *mut T`: `*value` is that
     /// value's whole object, `sizeof(T)` bytes.
@@ -1320,21 +1323,14 @@ struct Parser {
     union_layouts: BTreeMap<String, syntax::CUnionLayout>,
     aggregate_objects_by_function: BTreeMap<String, BTreeMap<String, String>>,
     aggregate_array_objects_by_function: BTreeMap<String, BTreeSet<String>>,
-    global_array_shapes_by_function: BTreeMap<String, BTreeMap<String, GlobalArrayShape>>,
-    /// The struct name of each automatic struct-pointer local of each C
-    /// function, from the C parser. A contract's own parameters come from its
-    /// signature; these are the body's locals, so a `have` or `fact` that
-    /// names one has the same layout the parameter would have. A parameter of
-    /// the same spelling wins: the contract is written against the signature.
-    local_struct_pointers_by_function: BTreeMap<String, FunctionLocals>,
+    global_arrays_by_function: BTreeMap<String, BTreeMap<String, StorageDeclaration>>,
+    /// The signature takes precedence over body locals of the same name.
+    locals_by_function: BTreeMap<String, FunctionLocals>,
     current_reference_result: bool,
     /// The C type of the current function's `result`, which keeps its C
     /// meaning in a comparison when it is a pointer or a float.
     current_result_interface_type: Option<InterfaceType>,
     current_aggregate_result: bool,
-    /// The current function's locals of pointer type that no parameter
-    /// shadows.
-    current_local_pointers: BTreeSet<String>,
     /// The lexical names bound at the cursor that carry no further data:
     /// contract bindings, Integer parameters and lets, theorem parameters
     /// and proof binders (see [`NameKind`]).
@@ -1356,9 +1352,6 @@ struct Parser {
     /// What each `let` in scope is as an arithmetic operand, so a later
     /// binding's arithmetic on it has a meaning.
     let_operands: spec_arithmetic::LetOperands,
-    /// The machine types of the current theorem's or pure function's
-    /// parameters, which a diagnostic names.
-    spec_parameter_types: BinderMap<InterfaceType>,
     /// The casts written as `address(p)`, which convert a C pointer to its
     /// `uint64` address. Arithmetic on them is
     /// pointer-word arithmetic, such as a tag added to an aligned address,
@@ -1367,10 +1360,6 @@ struct Parser {
     /// The `address(...)` terms whose operand has no C form, such as a saved
     /// read: their C form is not known, so they are recorded as written.
     address_terms: std::collections::HashSet<SyntaxTerm>,
-    /// The pointer parameters of the theorem being parsed. Arithmetic on one
-    /// is pointer arithmetic and keeps its C meaning, as it does on a C
-    /// function's pointer parameter.
-    theorem_pointer_params: BTreeSet<String>,
     /// Set immediately before an `if`, `match` or `let` expression that is
     /// the value of a `bool` context, and taken by that expression's parser:
     /// its branches are then `bool` values too.
@@ -1457,8 +1446,6 @@ pub(in crate::surface) enum CalleeResourceBinderKind {
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ParsedType {
     interface_type: InterfaceType,
-    struct_name: Option<String>,
-    struct_pointer: bool,
     constant: bool,
     pointee_constant: bool,
     /// Written `T&`: `interface_type` is the pointer that carries the reference.
@@ -1504,6 +1491,7 @@ pub(super) fn is_c_type_keyword(name: &str) -> bool {
             | "Bool"
             | "Pointer"
             | "struct"
+            | "union"
             | "int32"
             | "int"
             | "int32_t"
@@ -1542,20 +1530,8 @@ pub(in crate::surface) fn algebraic_field_c_type_supported(interface_type: Inter
     !matches!(
         interface_type,
         InterfaceType::Void
-            | InterfaceType::FunctionPointer(_)
-            | InterfaceType::Int8Array(_)
-            | InterfaceType::Int16Array(_)
-            | InterfaceType::Int32Array(_)
-            | InterfaceType::CharArray(_, _)
-            | InterfaceType::UInt8Array(_)
-            | InterfaceType::UInt16Array(_)
-            | InterfaceType::UInt32Array(_)
-            | InterfaceType::Int128Array(_)
-            | InterfaceType::Int64Array(_, _)
-            | InterfaceType::UInt128Array(_)
-            | InterfaceType::UInt64Array(_, _)
-            | InterfaceType::Float32Array(_)
-            | InterfaceType::Float64Array(_)
+            | InterfaceType::Pointer(interned!(InterfaceType::Function(_)))
+            | InterfaceType::Array(..)
     )
 }
 
@@ -1571,13 +1547,10 @@ impl ParsedParameterType {
             parameter: FunctionParameter {
                 click_type: ClickType::Program(self.ty.interface_type),
                 name,
-                struct_name: self.ty.struct_name.clone(),
-                function_pointer_signature: None,
                 constant: self.ty.constant,
                 pointee_constant: self.ty.pointee_constant,
                 reference: self.ty.reference,
             },
-            struct_name: self.ty.struct_name,
             declared_bytes: self.declared_bytes,
             struct_array: self.struct_array,
         }
@@ -1587,7 +1560,6 @@ impl ParsedParameterType {
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ParsedParameter {
     parameter: FunctionParameter,
-    struct_name: Option<String>,
     declared_bytes: Option<u32>,
     struct_array: bool,
 }
@@ -1595,7 +1567,6 @@ struct ParsedParameter {
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ParsedParameters {
     parameters: Vec<FunctionParameter>,
-    struct_params: BTreeMap<String, String>,
     struct_array_params: BTreeSet<String>,
     reference_params: BTreeSet<String>,
     declared_loadable_bytes: Vec<(String, u32)>,
@@ -1604,10 +1575,8 @@ struct ParsedParameters {
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ParsedFunctionSignature {
     signature: FunctionSignature,
-    struct_params: BTreeMap<String, String>,
     struct_array_params: BTreeSet<String>,
     reference_params: BTreeSet<String>,
-    return_struct_name: Option<String>,
     aggregate_result: bool,
 }
 
@@ -1621,12 +1590,7 @@ impl ProgramLayouts {
         // Declarations normally share one owner. Retain the typed owner so a
         // long function/source spelling is copied once, not per temporary.
         let mut last_owner = None;
-        // A Rust slice local is one slice value; its proof reads
-        // `local.len()` and `local[i]` of it, resolved where they are read.
-        let mut slice_locals = BTreeSet::new();
-        let mut record = |binding: &crate::kernel::BindingName,
-                          site: Option<&syntax::CSite>,
-                          materialized: bool| {
+        let mut record = |binding: &crate::kernel::BindingName, site: Option<&syntax::CSite>| {
             let Some(id) = binding.local_id() else {
                 return;
             };
@@ -1645,26 +1609,19 @@ impl ProgramLayouts {
                 .is_parameter()
                 .then(|| function.parameters().get(id.ordinal() as usize))
                 .flatten();
-            let struct_name = id.struct_name().map(str::to_owned).or_else(|| {
-                function
-                    .local_struct_pointers()
-                    .get(binding)
-                    .or_else(|| function.local_struct_values().get(binding))
-                    .cloned()
-                    .or_else(|| parameter.and_then(|p| p.struct_name().map(str::to_owned)))
-            });
-            let aggregate = materialized
-                || id
-                    .program_type()
-                    .is_some_and(|ty| ty.array_element_type().is_some())
-                || function.local_struct_values().contains_key(binding)
-                || parameter.is_some_and(|p| p.is_struct_value());
-            let array_shape = id.array_shape().map(<[u32]>::to_vec);
-            if !aggregate
-                && id.program_type().is_some_and(ProgramType::is_pointer)
-                && let Some(layout) = struct_name
-                    .as_ref()
-                    .and_then(|name| function.structs().get(name))
+            let ty = parameter
+                .map(|p| p.interface_type().to_kernel_type())
+                .or_else(|| {
+                    function
+                        .local_types()
+                        .get(binding)
+                        .map(|ty| ty.to_kernel_type())
+                })
+                .or_else(|| id.program_type());
+            if let Some(layout) = ty
+                .and_then(ProgramType::pointee)
+                .and_then(ProgramType::struct_name)
+                .and_then(|name| function.structs().get(name))
             {
                 index
                     .field_places
@@ -1675,14 +1632,9 @@ impl ProgramLayouts {
                         super::scalar_field_places(layout, function.structs()),
                     );
             }
-            index.declarations.insert(
-                id.clone(),
-                SourceBindingInfo {
-                    struct_name,
-                    aggregate,
-                    array_shape,
-                },
-            );
+            index
+                .declarations
+                .insert(id.clone(), SourceBindingInfo { ty });
             if let Some(path) = site
                 .and_then(syntax::CSite::get)
                 .and_then(|site| site.source_path())
@@ -1700,7 +1652,7 @@ impl ProgramLayouts {
             }
         };
         for parameter in function.parameters() {
-            record(parameter.binding_name(), None, false);
+            record(parameter.binding_name(), None);
         }
         let mut statements = vec![function.body()];
         let mut expressions = Vec::new();
@@ -1709,7 +1661,7 @@ impl ProgramLayouts {
                 match statement {
                     syntax::CStatement::Declare { name, .. }
                     | syntax::CStatement::DeclareStructValue { name, .. } => {
-                        record(name.binding(), statement.site(), false)
+                        record(name.binding(), statement.site())
                     }
                     _ => {}
                 }
@@ -1727,67 +1679,11 @@ impl ProgramLayouts {
                 );
             }
         }
-        if let Some(lowered) = function.prelowered_kernel_function() {
-            use crate::kernel::ProgramStatement;
-            let mut pending = vec![lowered.body()];
-            while let Some(statement) = pending.pop() {
-                crate::instrumentation::record_deterministic_work(1);
-                match statement {
-                    ProgramStatement::Declare {
-                        name, program_type, ..
-                    } => {
-                        if program_type.is_slice_pointer()
-                            && let Some(spelling) = name.binding().source_spelling()
-                        {
-                            slice_locals.insert(spelling.to_owned());
-                        }
-                        record(name.binding(), None, false)
-                    }
-                    ProgramStatement::DeclareAggregate { name, .. } => {
-                        record(name.binding(), None, true)
-                    }
-                    ProgramStatement::TryCatchInt32 {
-                        try_body,
-                        binding,
-                        handler,
-                        ..
-                    } => {
-                        record(binding, None, false);
-                        pending.extend([try_body.as_ref(), handler.as_ref()]);
-                    }
-                    ProgramStatement::UnwindCleanup { body, cleanup } => {
-                        pending.extend([body.as_ref(), cleanup.as_ref()]);
-                    }
-                    ProgramStatement::Seq(sequence) => {
-                        pending.extend(sequence.iter().map(|s| s.as_ref()))
-                    }
-                    ProgramStatement::If {
-                        then_branch,
-                        else_branch,
-                        ..
-                    } => pending.extend([then_branch.as_ref(), else_branch.as_ref()]),
-                    ProgramStatement::Loop {
-                        body, update, test, ..
-                    } => pending.extend(crate::kernel::program_loop_regions(
-                        body,
-                        update.as_deref(),
-                        Some(test),
-                    )),
-                    ProgramStatement::Switch { cases, .. } => {
-                        pending.extend(cases.iter().map(|case| case.body.as_ref()))
-                    }
-                    _ => {}
-                }
+        if function.prelowered_kernel_function().is_some() {
+            for binding in function.local_types().keys() {
+                record(binding, None);
             }
         }
-        if !slice_locals.is_empty() {
-            index.rust_slice_locals.insert(
-                function.source_name().to_owned(),
-                std::sync::Arc::new(slice_locals),
-            );
-        }
-        // A lowering that places declarations at source statements, as
-        // Rust's does a repeated name's, names each by its statement.
         if let Some(sites) = function.source_sites() {
             for (binding, site) in &sites.declarations {
                 crate::instrumentation::record_deterministic_work(1);
@@ -1824,13 +1720,7 @@ impl ProgramLayouts {
                 crate::kernel::SymbolicMemory::string_literal_pointer(&id, literal.bytes());
             std::sync::Arc::make_mut(&mut self.string_literal_values).insert(
                 id,
-                ProgramValue::typed_pointer(
-                    pointer,
-                    literal
-                        .element_type()
-                        .pointer_to()
-                        .expect("character pointer"),
-                ),
+                ProgramValue::typed_pointer(pointer, literal.element_type().ptr()),
             );
         }
     }
@@ -1857,20 +1747,6 @@ fn spec_parameter_types(parameters: &[FunctionParameter]) -> BinderMap<Interface
         .collect()
 }
 
-/// The parameters of the built-in slice type, by name.
-fn slice_value_parameters(parameters: &[FunctionParameter]) -> BTreeSet<String> {
-    parameters
-        .iter()
-        .filter(|parameter| {
-            matches!(
-                parameter.click_type(),
-                ClickType::Program(InterfaceType::Slice(_))
-            )
-        })
-        .map(|parameter| parameter.name().to_string())
-        .collect()
-}
-
 fn algebraic_parameter_types(
     parameters: &[FunctionParameter],
 ) -> BTreeMap<String, (AlgebraicTypeApplication, usize)> {
@@ -1884,7 +1760,6 @@ fn algebraic_parameter_types(
             }
             ClickType::Parameter(_)
             | ClickType::Program(_)
-            | ClickType::CObjectPointer { .. }
             | ClickType::Proposition
             | ClickType::Function { .. }
             | ClickType::Integer => None,
@@ -1896,11 +1771,6 @@ fn algebraic_parameter_types(
 struct ResolvedField {
     interface_type: InterfaceType,
     pointee_constant: bool,
-    struct_name: Option<String>,
-    union_name: Option<String>,
-    function_pointer_signature: Option<crate::languages::interface::CallbackInterface>,
-    array_element_width: Option<u32>,
-    array_shape: Option<Vec<u32>>,
     /// A number, or in a symbolic layout the field's `offsetof` term.
     offset: crate::kernel::LayoutOffset,
     byte_width: u32,
@@ -1911,7 +1781,22 @@ struct ResolvedField {
 
 impl ResolvedField {
     fn is_flat_array(&self) -> bool {
-        self.array_shape.is_none() && self.interface_type.array_length().is_some()
+        self.interface_type
+            .array_element_type()
+            .is_some_and(|ty| ty.array_length().is_none())
+    }
+
+    fn array_element_width(&self) -> Option<u32> {
+        let (InterfaceType::Struct(_), length) = self.interface_type.flat_array_parts()? else {
+            return None;
+        };
+        self.byte_width.checked_div(length)
+    }
+
+    fn indexed_type(&self) -> Option<ProgramType> {
+        let ty = self.interface_type.to_kernel_type();
+        let element = ty.array_element_type()?;
+        (element.array_length().is_some() || self.array_element_width().is_some()).then_some(ty)
     }
 
     /// The field's byte offset in a concrete layout.
@@ -1919,13 +1804,14 @@ impl ResolvedField {
         self.offset.bytes()
     }
 
-    /// The C type a read of the field has, as its declaration gives it. An
-    /// embedded struct or union, or an array of them, has no such type:
-    /// its `interface_type` only stands in for the subobject's storage.
+    /// Only fields with a direct value read supply a scalar expression type.
+    /// An embedded record is accessed through its own members.
     fn value_type(&self) -> Option<InterfaceType> {
-        let embedded_aggregate = (self.struct_name.is_some() || self.union_name.is_some())
-            && !self.interface_type.is_pointer();
-        (!embedded_aggregate && self.array_element_width.is_none()).then_some(self.interface_type)
+        let embedded_aggregate = matches!(
+            self.interface_type,
+            InterfaceType::Struct(_) | InterfaceType::Union(_)
+        );
+        (!embedded_aggregate && self.array_element_width().is_none()).then_some(self.interface_type)
     }
 }
 
@@ -2016,7 +1902,7 @@ impl Parser {
             layouts.union_layouts,
             layouts.aggregate_objects,
             layouts.aggregate_array_objects,
-            layouts.global_array_shapes,
+            layouts.global_arrays,
             container,
             &layouts.rust_trait_instances,
             &layouts.record_spellings,
@@ -2043,7 +1929,7 @@ impl Parser {
         parser.qualified_objects = Some(layouts.qualified_objects);
         parser.qualified_functions = layouts.qualified_functions;
         parser.function_addresses = layouts.function_addresses;
-        parser.local_struct_pointers_by_function = layouts.local_struct_pointers;
+        parser.locals_by_function = layouts.function_locals;
         parser.closure_captures = layouts.closure_captures;
         parser.rust_generic_instances = layouts.rust_generic_instances;
         parser.cpp_overloads = layouts.cpp_overloads;
@@ -2087,7 +1973,7 @@ impl Parser {
             let (tokens, positions) = rust_syntax::rewrite_function_values(
                 std::mem::take(&mut parser.tokens),
                 std::mem::take(&mut parser.positions),
-                &parser.local_struct_pointers_by_function,
+                &parser.locals_by_function,
             );
             parser.tokens = tokens;
             parser.positions = positions;
@@ -2221,7 +2107,7 @@ impl Parser {
         union_layouts: BTreeMap<String, syntax::CUnionLayout>,
         aggregate_objects_by_function: BTreeMap<String, BTreeMap<String, String>>,
         aggregate_array_objects_by_function: BTreeMap<String, BTreeSet<String>>,
-        global_array_shapes_by_function: BTreeMap<String, BTreeMap<String, GlobalArrayShape>>,
+        global_arrays_by_function: BTreeMap<String, BTreeMap<String, StorageDeclaration>>,
         container: Option<&crate::source::SourceContainer>,
         rust_trait_instances: &BTreeMap<String, BTreeSet<Vec<String>>>,
         record_spellings: &BTreeMap<String, String>,
@@ -2384,8 +2270,6 @@ impl Parser {
             plain_char: None,
             int64_t_rank: LongRank::Long,
             exact_long_rank: false,
-            rust_slice_params: BTreeMap::new(),
-            rust_slice_locals: Default::default(),
             abstract_pointer_params: BTreeMap::new(),
             rust_vec_params: BTreeMap::new(),
             rust_declared_values: BTreeMap::new(),
@@ -2447,12 +2331,11 @@ impl Parser {
             symbols,
             aggregate_objects_by_function,
             aggregate_array_objects_by_function,
-            global_array_shapes_by_function,
-            local_struct_pointers_by_function: BTreeMap::new(),
+            global_arrays_by_function,
+            locals_by_function: BTreeMap::new(),
             current_reference_result: false,
             current_result_interface_type: None,
             current_aggregate_result: false,
-            current_local_pointers: BTreeSet::new(),
             names: NameTable::default(),
             entry_resource_targets: ResourceTargets::default(),
             integer_function_names: BTreeSet::new(),
@@ -2460,10 +2343,8 @@ impl Parser {
             pointer_result_functions: BTreeSet::new(),
             integer_parameter_positions: BTreeMap::new(),
             let_operands: Default::default(),
-            spec_parameter_types: BinderMap::new(),
             address_casts: std::collections::HashSet::new(),
             address_terms: std::collections::HashSet::new(),
-            theorem_pointer_params: BTreeSet::new(),
             bool_value_context: false,
             algebraic_variant_fields: BTreeMap::new(),
             integer_arithmetic,
@@ -2624,7 +2505,7 @@ impl Parser {
                 self.error("a C library value declaration requires a const-qualified object")
             );
         }
-        if (ty.struct_name.is_some() && !ty.struct_pointer)
+        if (ty.interface_type.struct_name().is_some())
             || ty.reference
             || !crate::kernel::Global::supports_type(ty.interface_type.to_kernel_type())
         {
@@ -2632,7 +2513,6 @@ impl Parser {
         }
         let mut declaration = CLibraryValue {
             interface_type: ty.interface_type,
-            struct_name: ty.struct_name,
             pointee_constant: ty.pointee_constant,
             linked_value: None,
         };
@@ -2952,6 +2832,17 @@ impl Parser {
                 .iter_mut()
                 .find(|block| !block.is_external() && block.signature().name() == implementation)
             {
+                // The importer established the override. Read the base
+                // interface on the derived receiver, just as for methods
+                // with object state. Keep all other types and qualifiers
+                // from the interface for the kernel's refinement check.
+                if let Some(contract) =
+                    interface.on_override_receiver(block, if cpp { "this" } else { "self" })
+                {
+                    override_contracts
+                        .entry(OverrideImplementation(implementation.clone()))
+                        .or_insert(contract);
+                }
                 let source = if cpp {
                     "the method it overrides"
                 } else {
@@ -3076,7 +2967,7 @@ impl Parser {
         }
         self.position = end;
         let mut program_function_names = self
-            .local_struct_pointers_by_function
+            .locals_by_function
             .iter()
             .filter_map(|(source, info)| {
                 info.execution_name
@@ -3108,41 +2999,47 @@ impl Parser {
             }
         }
         let c_target = self.resolve_c_target(c_target_name, c_mode)?;
-        let file = ClickFile {
-            struct_sizes: std::sync::Arc::new(
-                self.struct_layouts
-                    .iter()
-                    .filter_map(|(name, layout)| Some((name.clone(), layout.size().bytes()?)))
-                    .collect(),
-            ),
-            program_function_names: std::sync::Arc::new(program_function_names),
-            imports,
-            library_imports,
-            verifying_sources,
-            c_library_values,
-            c_target,
-            thread_runtime: thread_runtime.unwrap_or_default(),
-            algebraic_type_definitions,
-            predicate_definitions,
-            click_function_definitions,
-            resource_definitions,
-            theorem_definitions,
-            contract_definitions,
-            function_blocks,
-            cpp_virtual_interfaces,
-            override_contracts,
-            binding_contracts,
-            tactic_definitions,
-            termination_proof,
-            termination_span,
-            declaration_owners: BTreeMap::new(),
-            entry_module: None,
-            source_spans: std::sync::Arc::new(SourceSpans {
-                proof_blocks: std::mem::take(&mut self.proof_block_spans),
-                proof_clauses: std::mem::take(&mut self.proof_clause_spans),
-                implicit_proofs: std::mem::take(&mut self.implicit_proof_spans),
-            }),
-        };
+        let file =
+            ClickFile {
+                record_sizes: std::sync::Arc::new(
+                    self.struct_layouts
+                        .iter()
+                        .filter_map(|(name, layout)| {
+                            Some((ProgramType::struct_type(name), layout.size().bytes()?))
+                        })
+                        .chain(self.union_layouts.iter().map(|(name, layout)| {
+                            (ProgramType::union_type(name), layout.size_bytes())
+                        }))
+                        .collect(),
+                ),
+                program_function_names: std::sync::Arc::new(program_function_names),
+                imports,
+                library_imports,
+                verifying_sources,
+                c_library_values,
+                c_target,
+                thread_runtime: thread_runtime.unwrap_or_default(),
+                algebraic_type_definitions,
+                predicate_definitions,
+                click_function_definitions,
+                resource_definitions,
+                theorem_definitions,
+                contract_definitions,
+                function_blocks,
+                cpp_virtual_interfaces,
+                override_contracts,
+                binding_contracts,
+                tactic_definitions,
+                termination_proof,
+                termination_span,
+                declaration_owners: BTreeMap::new(),
+                entry_module: None,
+                source_spans: std::sync::Arc::new(SourceSpans {
+                    proof_blocks: std::mem::take(&mut self.proof_block_spans),
+                    proof_clauses: std::mem::take(&mut self.proof_clause_spans),
+                    implicit_proofs: std::mem::take(&mut self.implicit_proof_spans),
+                }),
+            };
         Ok(file)
     }
 
@@ -3320,47 +3217,18 @@ impl Parser {
                 "named contracts cannot carry proofs, `decreases`, or `constructs` clauses",
             ));
         }
-        // A named `owns` or `consumes` clause declares one of the contract's
-        // resource handles. In declaration order they are the contract's
-        // proof parameters, which an application binds by name. Named produced
-        // slots also need typed identities in an execution-certificate proof;
-        // call output patterns introduce their actual returned instances.
-        let proof_parameters = function_block
-            .requires()
-            .iter()
-            .filter_map(|requirement| match requirement {
-                Requirement::Resource(parameter @ ResourceClause::Named { .. }) => {
-                    Some(parameter.clone())
-                }
-                _ => None,
-            })
-            .chain(
-                function_block
-                    .ensures()
-                    .iter()
-                    .filter_map(|clause| match clause.ensure() {
-                        Ensure::Resource(parameter @ ResourceClause::Named { .. })
-                            if !clause.borrowed() =>
-                        {
-                            Some(parameter.clone())
-                        }
-                        _ => None,
-                    }),
-            )
-            .collect::<Vec<_>>();
+        let definition = ContractDefinition::from_block(function_block, value_parameters);
         if !self.in_override_contract {
-            let name = function_block.signature().name().to_string();
+            let name = definition.name().to_string();
             self.contract_resource_binders
                 .entry(name.clone())
                 .or_default();
-            self.contract_proof_bindings
-                .insert(name, proof_parameters.clone());
+            self.contract_proof_bindings.insert(
+                name,
+                definition.proof_parameters.clone().unwrap_or_default(),
+            );
         }
-        Ok(ContractDefinition {
-            proof_parameters: (!proof_parameters.is_empty()).then_some(proof_parameters),
-            value_parameters,
-            function_block,
-        })
+        Ok(definition)
     }
 
     fn parse_algebraic_type_definition(&mut self) -> Result<AlgebraicTypeDefinition, ClickError> {
@@ -3536,7 +3404,6 @@ impl Parser {
         {
             return Ok(AlgebraicFieldType::C {
                 interface_type: slice,
-                struct_name: None,
                 object_class: None,
             });
         }
@@ -3559,7 +3426,16 @@ impl Parser {
             self.position += 1;
             if self.peek() == Some(&Token::Star) {
                 self.position += 1;
-                return Ok(AlgebraicFieldType::ParameterPointer(name));
+                let mut ty =
+                    InterfaceType::Parameter(crate::kernel::TypeParameterName::intern(&name)).ptr();
+                while self.peek() == Some(&Token::Star) {
+                    self.position += 1;
+                    ty = ty.ptr();
+                }
+                return Ok(AlgebraicFieldType::C {
+                    interface_type: ty,
+                    object_class: None,
+                });
             }
             return Ok(AlgebraicFieldType::Parameter(name));
         }
@@ -3578,15 +3454,8 @@ impl Parser {
             // `struct tag**` does not point at one either, so neither is a
             // memory base in a match arm.
             let object_class = self.declared_object_class(&parsed);
-            let struct_name =
-                if parsed.struct_pointer && parsed.interface_type == InterfaceType::Int32Pointer {
-                    parsed.struct_name
-                } else {
-                    None
-                };
             return Ok(AlgebraicFieldType::C {
                 interface_type: parsed.interface_type,
-                struct_name,
                 object_class,
             });
         }
@@ -3889,40 +3758,21 @@ impl Parser {
         let expression = self
             .parse_ensure_primary()?
             .to_kernel_specification_expression();
-        // Keep the source spelling, but give a global array's pointer its
-        // scalar element type. Resource lowering otherwise knows only
-        // parameter types and would default a global byte slice to `int32`
-        // cells, letting `owns bytes[0..1]` authorize the neighboring byte.
-        let lowered = self.retype_global_array_pointer(&expression);
-        Ok((SyntaxTerm::ProgramExpression(expression), lowered))
-    }
-
-    /// Wraps a bare global-array name in a cast to its element pointer type.
-    /// A parameter shadowing the global is not in the per-function shape map,
-    /// so it keeps the parameter's own type.
-    fn retype_global_array_pointer(&self, expression: &ProgramExpression) -> ProgramExpression {
-        let ProgramExpression::Variable(crate::kernel::BindingName::Named(name)) = expression
-        else {
-            return expression.clone();
+        // A resource can be lowered outside the declaration's frame.
+        // Retain the global's immediate row type even in that environment.
+        let lowered = match &expression {
+            ProgramExpression::Variable(crate::kernel::BindingName::Named(name))
+                if let Some(row) = self
+                    .names
+                    .global_arrays
+                    .get(name)
+                    .and_then(|array| array.array_element_type()) =>
+            {
+                crate::kernel::program_expression::cast(expression.clone(), row.ptr())
+            }
+            _ => expression.clone(),
         };
-        match self
-            .names
-            .global_array_shapes
-            .get(name)
-            .and_then(|array| array.element_type.pointer_to())
-        {
-            Some(target_type) => ProgramExpression::Cast {
-                expression: Box::new(expression.clone()),
-                target_type,
-                integer_mode: crate::kernel::IntegerCastMode::Standard,
-                pointee_struct: None,
-                pointee_struct_size: None,
-                pointee_volatile: false,
-                pointee_constant: false,
-                explicit_qualification: false,
-            },
-            None => expression.clone(),
-        }
+        Ok((SyntaxTerm::ProgramExpression(expression), lowered))
     }
 
     fn parse_predicate_definition(&mut self) -> Result<PredicateDefinition, ClickError> {
@@ -3937,9 +3787,9 @@ impl Parser {
         let parsed_parameters = self.parse_click_parameters()?;
         self.expect(Token::RParen)?;
         self.expect(Token::LBrace)?;
-        let previous_struct_params = std::mem::replace(
-            &mut self.names.struct_params,
-            parsed_parameters.struct_params,
+        let previous_spec_types = std::mem::replace(
+            &mut self.names.spec_types,
+            spec_parameter_types(&parsed_parameters.parameters),
         );
         let previous_struct_array_params = self.names.replace(
             NameKind::StructArrayParameter,
@@ -3953,18 +3803,13 @@ impl Parser {
             &mut self.names.algebraic_params,
             algebraic_parameter_types(&parsed_parameters.parameters),
         );
-        let previous_slice_value_params = std::mem::replace(
-            &mut self.names.slice_value_params,
-            slice_value_parameters(&parsed_parameters.parameters),
-        );
         let body = self.parse_proposition()?;
-        self.names.struct_params = previous_struct_params;
+        self.names.spec_types = previous_spec_types;
         self.names
             .replace(NameKind::StructArrayParameter, previous_struct_array_params);
         self.names
             .replace(NameKind::ReferenceParameter, previous_reference_params);
         self.names.algebraic_params = previous_algebraic_params;
-        self.names.slice_value_params = previous_slice_value_params;
         self.names
             .replace(NameKind::TypeParameter, previous_type_parameters);
         self.expect(Token::RBrace)?;
@@ -3989,10 +3834,6 @@ impl Parser {
             .parse_parameters_with_resources_and_functions(false, true)
             .map(|(parameters, _)| parameters)?;
         self.expect(Token::RParen)?;
-        // A slice parameter is one value, a binder of the slice type
-        // (`design/rust-slice-values.md`): its methods, `bytes.len()` and
-        // `bytes[i]`, resolve by that type.
-        let previous_slice_params = std::mem::take(&mut self.rust_slice_params);
         self.expect(Token::Arrow)?;
         let (return_type, parsed_c_return_type) = self.parse_click_type()?;
         if matches!(return_type, ClickType::Function { .. }) {
@@ -4005,7 +3846,7 @@ impl Parser {
             .as_ref()
             .and_then(|parsed| self.declared_object_class(parsed));
         if let Some(parsed_return_type) = parsed_c_return_type {
-            if parsed_return_type.struct_name.is_some() && !parsed_return_type.struct_pointer {
+            if parsed_return_type.interface_type.struct_name().is_some() {
                 return Err(self.error("only pointer-to-struct types are supported"));
             }
             if parsed_return_type.interface_type == InterfaceType::Void {
@@ -4034,7 +3875,6 @@ impl Parser {
             self.position += 1;
             self.names
                 .replace(NameKind::TypeParameter, previous_type_parameters);
-            self.rust_slice_params = previous_slice_params;
             return Ok(ClickFunctionDefinition {
                 name,
                 type_parameters,
@@ -4046,9 +3886,9 @@ impl Parser {
             });
         }
         self.expect(Token::LBrace)?;
-        let previous_struct_params = std::mem::replace(
-            &mut self.names.struct_params,
-            parsed_parameters.struct_params,
+        let previous_spec_types = std::mem::replace(
+            &mut self.names.spec_types,
+            spec_parameter_types(&parsed_parameters.parameters),
         );
         let previous_struct_array_params = self.names.replace(
             NameKind::StructArrayParameter,
@@ -4061,14 +3901,6 @@ impl Parser {
         let previous_algebraic_params = std::mem::replace(
             &mut self.names.algebraic_params,
             algebraic_parameter_types(&parsed_parameters.parameters),
-        );
-        let previous_slice_value_params = std::mem::replace(
-            &mut self.names.slice_value_params,
-            slice_value_parameters(&parsed_parameters.parameters),
-        );
-        let previous_spec_parameter_types = std::mem::replace(
-            &mut self.spec_parameter_types,
-            spec_parameter_types(&parsed_parameters.parameters),
         );
         let shadowed_callbacks = parsed_parameters
             .parameters
@@ -4085,7 +3917,6 @@ impl Parser {
             self.parse_branch_value(return_type == ClickType::Program(InterfaceType::Bool))
         };
         self.unbind_let_operands(shadowed_callbacks);
-        self.spec_parameter_types = previous_spec_parameter_types;
         let body = body?;
         // A `-> Integer` body is read where its result is used.
         let body = if return_type == ClickType::Integer {
@@ -4093,16 +3924,14 @@ impl Parser {
         } else {
             body
         };
-        self.names.struct_params = previous_struct_params;
+        self.names.spec_types = previous_spec_types;
         self.names
             .replace(NameKind::StructArrayParameter, previous_struct_array_params);
         self.names
             .replace(NameKind::ReferenceParameter, previous_reference_params);
         self.names.algebraic_params = previous_algebraic_params;
-        self.names.slice_value_params = previous_slice_value_params;
         self.names
             .replace(NameKind::TypeParameter, previous_type_parameters);
-        self.rust_slice_params = previous_slice_params;
         self.expect(Token::RBrace)?;
         Ok(ClickFunctionDefinition {
             name,
@@ -4176,9 +4005,9 @@ impl Parser {
                 return Err(self.error(format!("duplicate resource parameter `{}`", binding.name)));
             }
         }
-        let previous_struct_params = std::mem::replace(
-            &mut self.names.struct_params,
-            parsed_parameters.struct_params,
+        let previous_spec_types = std::mem::replace(
+            &mut self.names.spec_types,
+            spec_parameter_types(&parsed_parameters.parameters),
         );
         let previous_struct_array_params = self.names.replace(
             NameKind::StructArrayParameter,
@@ -4191,10 +4020,6 @@ impl Parser {
         let previous_algebraic_params = std::mem::replace(
             &mut self.names.algebraic_params,
             algebraic_parameter_types(&parsed_parameters.parameters),
-        );
-        let previous_slice_value_params = std::mem::replace(
-            &mut self.names.slice_value_params,
-            slice_value_parameters(&parsed_parameters.parameters),
         );
         let previous_contract_bindings = self.names.take(NameKind::ContractBinding);
         let previous_definition = std::mem::replace(&mut self.in_resource_definition, true);
@@ -4242,13 +4067,12 @@ impl Parser {
                 .insert(name.clone(), body.fields.clone());
             self.record_resource_outputs(&name, body);
         }
-        self.names.struct_params = previous_struct_params;
+        self.names.spec_types = previous_spec_types;
         self.names
             .replace(NameKind::StructArrayParameter, previous_struct_array_params);
         self.names
             .replace(NameKind::ReferenceParameter, previous_reference_params);
         self.names.algebraic_params = previous_algebraic_params;
-        self.names.slice_value_params = previous_slice_value_params;
         self.names.resource_bindings = previous_resource_bindings;
         self.names.resource_targets = previous_resource_targets;
         self.names
@@ -4265,10 +4089,8 @@ impl Parser {
     }
 
     /// Types a match arm's constructor bindings from the indexed datatype.
-    /// A binding of struct-pointer type joins `current_struct_params`, which
-    /// is what makes `parent->left` in the arm resolve against
-    /// `struct tree_node`'s layout; every other binding is recorded only so
-    /// that using it as a memory base is refused with its declared type. A
+    /// Each C binding keeps its declared type for resolving member access.
+    /// Other bindings can still be diagnosed by their declared type. A
     /// pattern this index cannot resolve, because the datatype or the arity is
     /// wrong, is left to the validation that reports exactly that.
     fn bind_arm_binding_types(&mut self, type_name: &str, variant: &str, bindings: &[String]) {
@@ -4283,9 +4105,7 @@ impl Parser {
         for (binding, field) in bindings.iter().zip(fields) {
             // The binding shadows any enclosing name for the arm, so an outer
             // struct parameter must not keep lending it a layout.
-            self.names
-                .set_scoped_struct_param(binding, field.struct_pointer_name().map(str::to_string));
-            self.names.arm_binding_types.insert(binding.clone(), field);
+            self.names.bind_arm_type(binding.clone(), field);
         }
     }
 
@@ -4412,7 +4232,6 @@ impl Parser {
             let (click_type, parsed_c_type) = self.parse_click_type()?;
             if parsed_c_type.as_ref().is_some_and(|ty| {
                 !algebraic_field_c_type_supported(ty.interface_type)
-                    || ty.struct_name.is_some()
                     || ty.constant
                     || ty.pointee_constant
             }) {
@@ -4476,10 +4295,8 @@ impl Parser {
                     self.names.set_scoped(NameKind::ContractBinding, name, true);
                 }
                 self.match_nesting += 1;
-                let saved_arm_binding_types = std::mem::take(&mut self.names.arm_binding_types);
                 self.bind_arm_binding_types(&type_name, &variant, &bindings);
                 let body = self.parse_composite_resource_body(resource_name);
-                self.names.arm_binding_types = saved_arm_binding_types;
                 self.names.end(scope);
                 self.match_nesting -= 1;
                 let body = body?;
@@ -4577,7 +4394,7 @@ impl Parser {
                             "resource witnesses must have a C pointer type, not an algebraic type",
                         ));
                     };
-                    if !interface_type.is_pointer() {
+                    if !interface_type.is_thin_pointer() {
                         return Err(self.error(format!(
                             "resource witness `{}` must have a pointer type",
                             binding.name
@@ -4588,14 +4405,7 @@ impl Parser {
                             self.error(format!("duplicate resource witness `{}`", binding.name))
                         );
                     }
-                    // A struct-pointer witness names its struct in the rest of
-                    // the body, as a struct-pointer parameter does, so its
-                    // fields resolve against that layout.
-                    if let ClickType::CObjectPointer { struct_name, .. } = click_type {
-                        self.names
-                            .struct_params
-                            .insert(binding.name.clone(), struct_name.clone());
-                    }
+                    self.names.spec_types.insert(binding.name.clone(), interface_type);
                     witnesses.push(ResourceWitness {
                         name: binding.name,
                         interface_type,
@@ -4787,10 +4597,10 @@ impl Parser {
         self.abstract_pointer_params = parameters
             .iter()
             .filter_map(|parameter| match parameter.click_type {
-                ClickType::Program(InterfaceType::ParameterPointer(parameter_type))
-                    if parameter_type.has_abstract_size() =>
-                {
-                    Some((parameter.name.clone(), parameter_type))
+                ClickType::Program(InterfaceType::Pointer(
+                    interned!(InterfaceType::Parameter(parameter_type)),
+                )) if parameter_type.has_abstract_size() => {
+                    Some((parameter.name.clone(), *parameter_type))
                 }
                 // A reference to a value of an abstract type refers to its
                 // whole object, as a pointer to one does.
@@ -4843,7 +4653,6 @@ impl Parser {
     ) -> Result<(ParsedParameters, Vec<ResourceClause>), ClickError> {
         let mut resource_parameters = Vec::new();
         let mut parameters = Vec::new();
-        let mut struct_params = BTreeMap::new();
         let mut struct_array_params = BTreeSet::new();
         let mut reference_params = BTreeSet::new();
         let mut declared_loadable_bytes = Vec::new();
@@ -4851,7 +4660,6 @@ impl Parser {
             return Ok((
                 ParsedParameters {
                     parameters,
-                    struct_params,
                     struct_array_params,
                     reference_params,
                     declared_loadable_bytes,
@@ -4894,19 +4702,16 @@ impl Parser {
 
                     let parsed_parameter = if let Some(parsed_type) = parsed_c_type {
                         if self.peek() == Some(&Token::LParen) {
-                            let (interface_type, function_pointer_signature) =
+                            let interface_type =
                                 self.parse_abstract_function_pointer_type(parsed_type)?;
                             ParsedParameter {
                                 parameter: FunctionParameter {
                                     click_type: ClickType::Program(interface_type),
                                     name,
-                                    struct_name: None,
-                                    function_pointer_signature: Some(function_pointer_signature),
                                     constant: false,
                                     pointee_constant: false,
                                     reference: false,
                                 },
-                                struct_name: None,
                                 declared_bytes: None,
                                 struct_array: false,
                             }
@@ -4918,28 +4723,14 @@ impl Parser {
                             parameter: FunctionParameter {
                                 click_type,
                                 name,
-                                struct_name: None,
-                                function_pointer_signature: None,
                                 constant: false,
                                 pointee_constant: false,
                                 reference: false,
                             },
-                            struct_name: None,
                             declared_bytes: None,
                             struct_array: false,
                         }
                     };
-                    if let Some(struct_name) = parsed_parameter.struct_name {
-                        if parsed_parameter.parameter.click_type
-                            == ClickType::Program(InterfaceType::Int32PointerPointer)
-                        {
-                            struct_params.insert(
-                                struct_pointer_pointer_key(&parsed_parameter.parameter.name),
-                                struct_name.clone(),
-                            );
-                        }
-                        struct_params.insert(parsed_parameter.parameter.name.clone(), struct_name);
-                    }
                     if parsed_parameter.struct_array {
                         struct_array_params.insert(parsed_parameter.parameter.name.clone());
                     }
@@ -4963,7 +4754,6 @@ impl Parser {
                     return Ok((
                         ParsedParameters {
                             parameters,
-                            struct_params,
                             struct_array_params,
                             reference_params,
                             declared_loadable_bytes,
@@ -5027,7 +4817,7 @@ impl Parser {
             std::mem::replace(&mut self.integer_literal_context, false);
         let previous_integer_lets = self.names.take(NameKind::IntegerLet);
         let previous_let_operands = self.take_let_operands();
-        let mut execution_struct_params = BTreeMap::new();
+        let mut execution_types = BinderMap::new();
         let mut execution_struct_array_params = BTreeSet::new();
         let mut executed_reference_params = BTreeSet::new();
         let executes = if self.peek_ident() == Some("executes") {
@@ -5036,7 +4826,7 @@ impl Parser {
             self.expect(Token::LParen)?;
             let call_parameters = self.parse_parameters()?;
             self.expect(Token::RParen)?;
-            execution_struct_params = call_parameters.struct_params;
+            execution_types = spec_parameter_types(&call_parameters.parameters);
             execution_struct_array_params = call_parameters.struct_array_params;
             // The proof names the executed function's parameters, so its
             // references are referents there too.
@@ -5070,27 +4860,9 @@ impl Parser {
         let previous_theorem_param_names = self
             .names
             .replace(NameKind::TheoremParameter, parameter_names.clone());
-        let previous_spec_parameter_types = std::mem::replace(
-            &mut self.spec_parameter_types,
+        let previous_spec_types = std::mem::replace(
+            &mut self.names.spec_types,
             spec_parameter_types(&parsed_parameters.parameters),
-        );
-        let previous_theorem_pointer_params = std::mem::replace(
-            &mut self.theorem_pointer_params,
-            parsed_parameters
-                .parameters
-                .iter()
-                .filter(|parameter| {
-                    parameter
-                        .click_type()
-                        .interface_type()
-                        .is_some_and(|interface_type| interface_type.is_pointer())
-                })
-                .map(|parameter| parameter.name().to_string())
-                .collect(),
-        );
-        let previous_struct_params = std::mem::replace(
-            &mut self.names.struct_params,
-            parsed_parameters.struct_params,
         );
         let previous_struct_array_params = self.names.replace(
             NameKind::StructArrayParameter,
@@ -5104,10 +4876,6 @@ impl Parser {
         let previous_algebraic_params = std::mem::replace(
             &mut self.names.algebraic_params,
             algebraic_parameter_types(&parsed_parameters.parameters),
-        );
-        let previous_slice_value_params = std::mem::replace(
-            &mut self.names.slice_value_params,
-            slice_value_parameters(&parsed_parameters.parameters),
         );
         let mut contract_lets = Vec::new();
         let mut contract_let_names = BTreeSet::new();
@@ -5263,9 +5031,8 @@ impl Parser {
                         // Executed arguments are in scope in this proof block,
                         // including the record metadata needed for field paths.
                         let scope = self.names.scope();
-                        for (name, layout) in &execution_struct_params {
-                            self.names
-                                .set_scoped_struct_param(name, Some(layout.clone()));
+                        for (name, ty) in execution_types.iter() {
+                            self.names.set_scoped_spec_type(name, Some(*ty));
                         }
                         for name in &execution_struct_array_params {
                             self.names
@@ -5301,19 +5068,16 @@ impl Parser {
         self.in_pure_theorem = previous_pure_theorem;
         let body_close = self.here();
         self.expect(Token::RBrace)?;
-        self.names.struct_params = previous_struct_params;
+        self.names.spec_types = previous_spec_types;
         self.names
             .replace(NameKind::StructArrayParameter, previous_struct_array_params);
         self.names
             .replace(NameKind::ReferenceParameter, previous_reference_params);
         self.names.algebraic_params = previous_algebraic_params;
-        self.names.slice_value_params = previous_slice_value_params;
         self.names
             .replace(NameKind::TypeParameter, previous_type_parameters);
         self.names
             .replace(NameKind::TheoremParameter, previous_theorem_param_names);
-        self.spec_parameter_types = previous_spec_parameter_types;
-        self.theorem_pointer_params = previous_theorem_pointer_params;
         self.resource_parameters = previous_resource_parameters;
         self.names
             .replace(NameKind::IntegerParameter, previous_integer_params);
@@ -5379,7 +5143,9 @@ impl Parser {
                 .filter(|parameter| {
                     matches!(
                         parameter.click_type(),
-                        ClickType::Program(InterfaceType::ParameterPointer(_))
+                        ClickType::Program(InterfaceType::Pointer(interned!(
+                            InterfaceType::Parameter(_)
+                        )))
                     )
                 })
                 .map(|parameter| parameter.name().to_owned())
@@ -5504,10 +5270,8 @@ impl Parser {
             written_instance || self.rust_written_instances.contains(&self.position);
         let ParsedFunctionSignature {
             signature,
-            mut struct_params,
             struct_array_params,
             mut reference_params,
-            return_struct_name,
             aggregate_result,
         } = {
             let previous = std::mem::replace(&mut self.exact_long_rank, true);
@@ -5548,16 +5312,13 @@ impl Parser {
                 .unwrap_or_else(|| signature.name())
                 .to_string()
         });
-        if let Some(struct_name) = return_struct_name {
-            struct_params.insert("result".to_string(), struct_name);
-        }
         // A local of reference type names its referent in this function's
         // proof, as a reference parameter does. The signature wins a shared
         // spelling: a parameter of that name that is not a reference keeps
         // its own reading.
         for name in table_name
             .as_ref()
-            .and_then(|name| self.local_struct_pointers_by_function.get(name))
+            .and_then(|name| self.locals_by_function.get(name))
             .into_iter()
             .flat_map(|locals| &locals.references)
         {
@@ -5577,17 +5338,9 @@ impl Parser {
         // `iter` there and `loop(i).iter` elsewhere.
         let loop_iterators = table_name
             .as_ref()
-            .and_then(|name| self.local_struct_pointers_by_function.get(name))
+            .and_then(|name| self.locals_by_function.get(name))
             .map(|locals| locals.loop_iterators.clone())
             .unwrap_or_default();
-        let previous_slice_locals = std::mem::replace(
-            &mut self.rust_slice_locals,
-            table_name
-                .as_ref()
-                .and_then(|name| self.local_bindings.rust_slice_locals.get(name))
-                .cloned()
-                .unwrap_or_default(),
-        );
         let signature = signature.with_rust_loop_iterators(&loop_iterators);
         let previous_loop_iterators =
             std::mem::replace(&mut self.rust_loop_iterators, loop_iterators);
@@ -5624,29 +5377,9 @@ impl Parser {
         let mut clause_positions = Vec::new();
         let mut exceptional_ensures = Vec::new();
         let mut exceptional_positions = Vec::new();
-        // A local of struct-pointer type is a memory base in this function's
-        // proof just as a parameter is. The signature wins a shared spelling.
-        for (name, struct_name) in table_name
-            .as_ref()
-            .and_then(|name| self.local_struct_pointers_by_function.get(name))
-            .into_iter()
-            .flat_map(|locals| &locals.struct_pointers)
-        {
-            struct_params
-                .entry(name.clone())
-                .or_insert_with(|| struct_name.clone());
-        }
-        let previous_struct_params =
-            std::mem::replace(&mut self.names.struct_params, struct_params);
-        let previous_void_pointer_params = self.names.replace(
-            NameKind::VoidPointerParameter,
-            signature
-                .parameters()
-                .iter()
-                .filter(|parameter| parameter.interface_type() == InterfaceType::VoidPointer)
-                .map(|parameter| parameter.name().to_string())
-                .collect(),
-        );
+        // Keep local declarations outside the parameter namespace. A
+        // parameter wins if the source reuses a local spelling.
+        let previous_spec_types = std::mem::take(&mut self.names.spec_types);
         let previous_c_object_names = std::mem::replace(
             &mut self.names.program_object_names,
             table_name
@@ -5671,10 +5404,10 @@ impl Parser {
                 .parameters()
                 .iter()
                 .filter_map(|parameter| match parameter.interface_type() {
-                    InterfaceType::ParameterPointer(parameter_type)
+                    InterfaceType::Pointer(interned!(InterfaceType::Parameter(parameter_type)))
                         if parameter_type.has_abstract_size() =>
                     {
-                        Some((parameter.name().to_string(), parameter_type))
+                        Some((parameter.name().to_string(), *parameter_type))
                     }
                     InterfaceType::Parameter(parameter_type)
                         if parameter.is_reference() && parameter_type.has_abstract_size() =>
@@ -5685,10 +5418,10 @@ impl Parser {
                 })
                 // A returned pointer to one, `Box<T>`, as well: `*result`.
                 .chain(match signature.return_type() {
-                    InterfaceType::ParameterPointer(parameter_type)
+                    InterfaceType::Pointer(interned!(InterfaceType::Parameter(parameter_type)))
                         if parameter_type.has_abstract_size() =>
                     {
-                        Some(("result".to_string(), parameter_type))
+                        Some(("result".to_string(), *parameter_type))
                     }
                     _ => None,
                 })
@@ -5713,16 +5446,16 @@ impl Parser {
             std::mem::replace(&mut self.names.aggregate_objects, aggregate_objects);
         // A parameter shadowing a file-scope array hides it inside this
         // function, for indexing shapes and element widths alike.
-        let global_array_shapes = table_name
+        let global_arrays = table_name
             .as_ref()
-            .and_then(|name| self.global_array_shapes_by_function.get(name))
+            .and_then(|name| self.global_arrays_by_function.get(name))
             .cloned()
             .unwrap_or_default()
             .into_iter()
             .filter(|(name, _)| !parameter_names.contains(name))
             .collect();
-        let previous_global_array_shapes =
-            std::mem::replace(&mut self.names.global_array_shapes, global_array_shapes);
+        let previous_global_arrays =
+            std::mem::replace(&mut self.names.global_arrays, global_arrays);
         let mut visible_struct_array_params = struct_array_params;
         if let Some(aggregate_array_objects) = table_name
             .as_ref()
@@ -5750,21 +5483,6 @@ impl Parser {
             .replace(signature.return_type());
         let previous_aggregate_result =
             std::mem::replace(&mut self.current_aggregate_result, aggregate_result);
-        let local_pointers = table_name
-            .as_ref()
-            .and_then(|name| self.local_struct_pointers_by_function.get(name))
-            .into_iter()
-            .flat_map(|locals| &locals.pointers)
-            .filter(|name| {
-                !signature
-                    .parameters()
-                    .iter()
-                    .any(|parameter| parameter.name() == name.as_str())
-            })
-            .cloned()
-            .collect();
-        let previous_local_pointers =
-            std::mem::replace(&mut self.current_local_pointers, local_pointers);
         // The closing braces of `if` blocks whose condition the types fix,
         // `if sizeof(u32) != 0 { ... }` at an instance: their clauses are
         // the function's own.
@@ -5804,7 +5522,7 @@ impl Parser {
                             )));
                         }
                         let click_type = match &binding.click_type {
-                            Some(ClickType::Program(ty)) if !ty.is_pointer() && *ty != InterfaceType::Void => ClickType::Program(*ty),
+                            Some(ClickType::Program(ty)) if !ty.is_thin_pointer() && *ty != InterfaceType::Void => ClickType::Program(*ty),
                             Some(ty @ ClickType::Algebraic(_)) => ty.clone(),
                             _ => return Err(self.error(format!(
                                 "contract value parameter `{}` must have a scalar or algebraic type",
@@ -5814,8 +5532,6 @@ impl Parser {
                         self.contract_value_parameters.push(FunctionParameter {
                             click_type,
                             name: binding.name.clone(),
-                            struct_name: None,
-                            function_pointer_signature: None,
                             constant: false,
                             pointee_constant: false,
                             reference: false,
@@ -6513,21 +6229,18 @@ impl Parser {
                     self.names
                         .aggregate_objects
                         .keys()
-                        .chain(self.names.global_array_shapes.keys())
+                        .chain(self.names.global_arrays.keys())
                         .cloned()
                         .collect(),
                 )
             });
-        self.names.struct_params = previous_struct_params;
-        self.names
-            .replace(NameKind::VoidPointerParameter, previous_void_pointer_params);
+        self.names.spec_types = previous_spec_types;
         self.names.program_parameter_types = previous_c_parameter_types;
         self.abstract_pointer_params = previous_abstract_pointer_params;
         self.names.program_object_names = previous_c_object_names;
         self.reference_binding_function = previous_reference_binding_function;
         self.c_library_names = previous_c_library_names;
         self.rust_loop_iterators = previous_loop_iterators;
-        self.rust_slice_locals = previous_slice_locals;
         let parameter_struct_casts = std::mem::replace(
             &mut self.names.parameter_struct_casts,
             previous_parameter_struct_casts,
@@ -6537,7 +6250,7 @@ impl Parser {
         self.names.resource_bindings = previous_resource_bindings;
         self.names.resource_targets = previous_resource_targets;
         self.names.aggregate_objects = previous_aggregate_objects;
-        self.names.global_array_shapes = previous_global_array_shapes;
+        self.names.global_arrays = previous_global_arrays;
         self.names
             .replace(NameKind::StructArrayParameter, previous_struct_array_params);
         self.names
@@ -6545,7 +6258,6 @@ impl Parser {
         self.current_reference_result = previous_reference_result;
         self.current_result_interface_type = previous_result_c_type;
         self.current_aggregate_result = previous_aggregate_result;
-        self.current_local_pointers = previous_local_pointers;
         self.names
             .replace(NameKind::IntegerParameter, previous_integer_params);
         self.names
@@ -6606,9 +6318,10 @@ impl Parser {
         // signature wins a shared spelling.
         for (name, struct_name) in table_name
             .as_ref()
-            .and_then(|name| self.local_struct_pointers_by_function.get(name))
+            .and_then(|name| self.locals_by_function.get(name))
             .into_iter()
-            .flat_map(|locals| &locals.struct_pointers)
+            .flat_map(|locals| &locals.types)
+            .filter_map(|(name, ty)| Some((name, ty.pointee()?.struct_name()?)))
         {
             if signature
                 .parameters()
@@ -6715,19 +6428,9 @@ impl Parser {
         self.refuse_bool_literal_binder(&name)?;
         let mut click_type = if self.peek() == Some(&Token::Colon) {
             self.position += 1;
-            let (mut click_type, parsed_type) = self.parse_click_type()?;
-            if let Some(parsed_type) = parsed_type
-                && let Some(struct_name) = parsed_type.struct_name
-            {
-                if !parsed_type.struct_pointer {
-                    return Err(self.error("only pointer-to-struct types are supported"));
-                }
-                click_type = ClickType::CObjectPointer {
-                    interface_type: click_type
-                        .interface_type()
-                        .expect("a parsed struct pointer has a C interface type"),
-                    struct_name,
-                };
+            let (click_type, _) = self.parse_click_type()?;
+            if matches!(click_type.interface_type(), Some(InterfaceType::Struct(_))) {
+                return Err(self.error("only pointer-to-struct types are supported"));
             }
             Some(click_type)
         } else {
@@ -6811,7 +6514,6 @@ impl Parser {
                 signature: FunctionSignature {
                     c_source: None,
                     return_type: InterfaceType::Void,
-                    return_struct_name: None,
                     return_pointee_constant: false,
                     return_reference: false,
                     name,
@@ -6821,14 +6523,11 @@ impl Parser {
                     declared_loadable_bytes: parsed_parameters.declared_loadable_bytes,
                     rust_spelling: Default::default(),
                 },
-                struct_params: parsed_parameters.struct_params,
                 struct_array_params: parsed_parameters.struct_array_params,
                 reference_params: parsed_parameters.reference_params,
-                return_struct_name: None,
                 aggregate_result: false,
             });
         }
-        self.rust_slice_params.clear();
         self.rust_vec_params.clear();
         self.rust_declared_values.clear();
         if self.peek_ident() == Some("fn") {
@@ -6844,8 +6543,6 @@ impl Parser {
         let parsed_return_type = if returnless {
             ParsedType {
                 interface_type: InterfaceType::Void,
-                struct_name: None,
-                struct_pointer: false,
                 constant: false,
                 pointee_constant: false,
                 reference: false,
@@ -6858,10 +6555,7 @@ impl Parser {
                 self.error("const-qualified function return types are not supported in this slice")
             );
         }
-        let return_type = if let Some(struct_name) = parsed_return_type
-            .struct_name
-            .as_deref()
-            .filter(|_| !parsed_return_type.struct_pointer)
+        let return_type = if let Some(struct_name) = parsed_return_type.interface_type.struct_name()
         {
             self.scalar_struct_value_type(struct_name)?
         } else {
@@ -6933,26 +6627,17 @@ impl Parser {
                 self.position += 1;
             }
             receiver_constant = constant;
-            let interface_type = if self.struct_layouts.contains_key(&record) {
-                InterfaceType::Int32Pointer
-            } else {
-                InterfaceType::VoidPointer
-            };
+            let interface_type = InterfaceType::struct_type(&record).ptr();
             let this = self.parse_parameter_array_suffix(
                 "this".into(),
                 ParsedType {
                     interface_type,
-                    struct_name: Some(record.clone()),
-                    struct_pointer: true,
                     constant: false,
                     pointee_constant: constant,
                     reference: false,
                 },
             )?;
             parsed_parameters.parameters.insert(0, this.parameter);
-            parsed_parameters
-                .struct_params
-                .insert("this".into(), record);
         }
         // A path several C++ declarations share, as overloads do, names the
         // one whose receiver constness and parameter types the head writes.
@@ -6991,15 +6676,15 @@ impl Parser {
             if parsed.constant
                 || parsed.pointee_constant
                 || parsed.reference
-                || parsed.struct_pointer
+                || parsed.interface_type.is_pointer()
             {
                 return Err(self.error("an exception payload is an unqualified value type"));
             }
-            match (parsed.interface_type, parsed.struct_name) {
-                (_, Some(name)) if self.verifies_cpp() => Some(InterfaceType::Parameter(
-                    crate::languages::cpp::names::opaque_exception_type(&name),
+            match parsed.interface_type {
+                InterfaceType::Struct(id) if self.verifies_cpp() => Some(InterfaceType::Parameter(
+                    crate::languages::cpp::names::opaque_exception_type(id.name()),
                 )),
-                (ty @ (InterfaceType::Int32 | InterfaceType::Parameter(_)), None) => Some(ty),
+                ty @ (InterfaceType::Int32 | InterfaceType::Parameter(_)) => Some(ty),
                 _ => {
                     return Err(self.error(
                         "the exceptional payload must be int32 or a resolved opaque value type",
@@ -7022,7 +6707,6 @@ impl Parser {
         if diverges && self.peek_ident() == Some("throws") {
             return Err(self.error("`throws` must come before `diverges` in a signature"));
         }
-        let struct_params = parsed_parameters.struct_params;
         let struct_array_params = parsed_parameters.struct_array_params;
         let reference_params = parsed_parameters.reference_params;
 
@@ -7030,7 +6714,6 @@ impl Parser {
             signature: FunctionSignature {
                 c_source,
                 return_type,
-                return_struct_name: parsed_return_type.struct_name.clone(),
                 return_pointee_constant: parsed_return_type.pointee_constant,
                 return_reference: parsed_return_type.reference,
                 name,
@@ -7040,12 +6723,9 @@ impl Parser {
                 declared_loadable_bytes: parsed_parameters.declared_loadable_bytes,
                 rust_spelling: Default::default(),
             },
-            struct_params,
             struct_array_params,
             reference_params,
-            aggregate_result: parsed_return_type.struct_name.is_some()
-                && !parsed_return_type.struct_pointer,
-            return_struct_name: parsed_return_type.struct_name,
+            aggregate_result: return_type.struct_name().is_some(),
         };
         if self.verifies_rust() && !self.in_contract_definition {
             let replacement = rust_signature_hint(&parsed)
@@ -7175,14 +6855,12 @@ impl Parser {
 
     fn parse_parameters(&mut self) -> Result<ParsedParameters, ClickError> {
         let mut parameters = Vec::new();
-        let mut struct_params = BTreeMap::new();
         let mut struct_array_params = BTreeSet::new();
         let mut reference_params = BTreeSet::new();
         let mut declared_loadable_bytes = Vec::new();
         if self.peek() == Some(&Token::RParen) {
             return Ok(ParsedParameters {
                 parameters,
-                struct_params,
                 struct_array_params,
                 reference_params,
                 declared_loadable_bytes,
@@ -7203,8 +6881,6 @@ impl Parser {
                         crate::languages::c::variadic::variable_arguments_type(),
                     )),
                     name,
-                    struct_name: None,
-                    function_pointer_signature: None,
                     constant: false,
                     pointee_constant: false,
                     reference: false,
@@ -7214,7 +6890,6 @@ impl Parser {
                 }
                 return Ok(ParsedParameters {
                     parameters,
-                    struct_params,
                     struct_array_params,
                     reference_params,
                     declared_loadable_bytes,
@@ -7227,13 +6902,11 @@ impl Parser {
                 Some(callable) => Some(callable),
                 None => self.parse_program_function_pointer_typedef()?,
             };
-            if let Some((interface_type, function_pointer_signature)) = callable {
+            if let Some(interface_type) = callable {
                 let name = self.expect_ident("parameter name")?;
                 parameters.push(FunctionParameter {
                     click_type: ClickType::Program(interface_type),
                     name,
-                    struct_name: None,
-                    function_pointer_signature: Some(function_pointer_signature),
                     constant: false,
                     pointee_constant: false,
                     reference: false,
@@ -7246,7 +6919,6 @@ impl Parser {
                     Some(Token::RParen) => {
                         return Ok(ParsedParameters {
                             parameters,
-                            struct_params,
                             struct_array_params,
                             reference_params,
                             declared_loadable_bytes,
@@ -7260,8 +6932,6 @@ impl Parser {
                 let name = self.expect_ident("parameter name")?;
                 let parsed_type = ParsedType {
                     interface_type: element,
-                    struct_name: None,
-                    struct_pointer: false,
                     constant,
                     pointee_constant: false,
                     reference: false,
@@ -7281,7 +6951,6 @@ impl Parser {
                     Some(Token::RParen) => {
                         return Ok(ParsedParameters {
                             parameters,
-                            struct_params,
                             struct_array_params,
                             reference_params,
                             declared_loadable_bytes,
@@ -7297,19 +6966,16 @@ impl Parser {
             }
             let parsed_type = self.parse_type()?;
             let parsed_parameter = if self.peek() == Some(&Token::LParen) {
-                let (name, interface_type, function_pointer_signature) =
+                let (name, interface_type) =
                     self.parse_function_pointer_declarator(parsed_type.clone())?;
                 ParsedParameter {
                     parameter: FunctionParameter {
                         click_type: ClickType::Program(interface_type),
                         name,
-                        struct_name: None,
-                        function_pointer_signature: Some(function_pointer_signature),
                         constant: false,
                         pointee_constant: false,
                         reference: false,
                     },
-                    struct_name: None,
                     declared_bytes: None,
                     struct_array: false,
                 }
@@ -7317,17 +6983,6 @@ impl Parser {
                 let name = self.expect_ident("parameter name")?;
                 self.parse_parameter_array_suffix(name, parsed_type)?
             };
-            if let Some(struct_name) = parsed_parameter.struct_name {
-                if parsed_parameter.parameter.click_type
-                    == ClickType::Program(InterfaceType::Int32PointerPointer)
-                {
-                    struct_params.insert(
-                        struct_pointer_pointer_key(&parsed_parameter.parameter.name),
-                        struct_name.clone(),
-                    );
-                }
-                struct_params.insert(parsed_parameter.parameter.name.clone(), struct_name);
-            }
             if parsed_parameter.struct_array {
                 struct_array_params.insert(parsed_parameter.parameter.name.clone());
             }
@@ -7346,7 +7001,6 @@ impl Parser {
                 Some(Token::RParen) => {
                     return Ok(ParsedParameters {
                         parameters,
-                        struct_params,
                         struct_array_params,
                         reference_params,
                         declared_loadable_bytes,
@@ -7400,8 +7054,6 @@ impl Parser {
                 interface_type: InterfaceType::Parameter(crate::kernel::TypeParameterName::intern(
                     "std::ios_base::failure",
                 )),
-                struct_name: None,
-                struct_pointer: false,
                 constant: is_constant,
                 pointee_constant: false,
                 reference: false,
@@ -7423,9 +7075,7 @@ impl Parser {
             if let Some(reference) = indirection {
                 self.position += 1;
                 return Ok(ParsedType {
-                    interface_type: InterfaceType::ParameterPointer(parameter),
-                    struct_name: None,
-                    struct_pointer: false,
+                    interface_type: InterfaceType::Parameter(parameter).ptr(),
                     constant: false,
                     pointee_constant: is_constant,
                     reference,
@@ -7433,8 +7083,6 @@ impl Parser {
             }
             return Ok(ParsedType {
                 interface_type: InterfaceType::Parameter(parameter),
-                struct_name: None,
-                struct_pointer: false,
                 constant: is_constant,
                 pointee_constant: false,
                 reference: false,
@@ -7464,116 +7112,6 @@ impl Parser {
             || (self.verifies_cpp()
                 && (self.struct_layouts.contains_key(&spelling)
                     || self.record_spellings.contains_key(&spelling)));
-        // A function head may write a typedef name of the verified C source
-        // for the type it stands for, where the name is not a standard
-        // spelling; a specification writes Click's type.
-        let typedef_struct = match self.c_typedefs.get(&spelling) {
-            Some(syntax::CHeadTypedef::Struct {
-                name,
-                interface_type,
-                constant,
-                pointee_constant,
-            }) => {
-                self.check_head_typedef(&spelling)?;
-                is_constant |= constant;
-                Some((name.clone(), *interface_type, *pointee_constant))
-            }
-            _ => None,
-        };
-        // A pointer alias has already supplied its `*`s: a `const` written
-        // before it qualifies the pointer, as in C.
-        let alias_pointer = typedef_struct
-            .as_ref()
-            .filter(|(_, interface_type, _)| *interface_type != InterfaceType::Int32)
-            .map(|(_, interface_type, pointee_constant)| (*interface_type, *pointee_constant));
-        if spelling == "struct" || cpp_record || typedef_struct.is_some() {
-            let struct_name = if let Some((name, _, _)) = typedef_struct {
-                name
-            } else if cpp_record {
-                self.record_spellings
-                    .get(&spelling)
-                    .cloned()
-                    .unwrap_or(spelling)
-            } else {
-                self.expect_ident("struct name")?
-            };
-            let mut object_constant = is_constant;
-            if self.peek_ident() == Some("const") {
-                self.position += 1;
-                object_constant = true;
-            }
-            if self.peek() == Some(&Token::Amp) && alias_pointer.is_none() {
-                self.position += 1;
-                let interface_type =
-                    if self.verifies_cpp() && !self.struct_layouts.contains_key(&struct_name) {
-                        InterfaceType::VoidPointer
-                    } else {
-                        InterfaceType::Int32Pointer
-                    };
-                return Ok(ParsedType {
-                    interface_type,
-                    struct_name: Some(struct_name),
-                    struct_pointer: true,
-                    constant: false,
-                    pointee_constant: object_constant,
-                    reference: true,
-                });
-            }
-            if self.peek() == Some(&Token::Star) || alias_pointer.is_some() {
-                let (mut interface_type, mut pointee_constant) =
-                    alias_pointer.unwrap_or((InterfaceType::Int32, false));
-                let mut saw_pointer = alias_pointer.is_some();
-                while self.peek() == Some(&Token::Star) {
-                    if saw_pointer && pointee_constant {
-                        return Err(self.error(
-                            "const qualification beyond the first pointer level is not supported",
-                        ));
-                    }
-                    let base_constant = object_constant;
-                    object_constant = false;
-                    self.position += 1;
-                    interface_type = match interface_type {
-                        InterfaceType::Int32 => InterfaceType::Int32Pointer,
-                        InterfaceType::Int32Pointer => InterfaceType::Int32PointerPointer,
-                        _ => return Err(self.error("pointer depth beyond `**` is not supported")),
-                    };
-                    pointee_constant = base_constant;
-                    if self.peek_ident() == Some("const") {
-                        self.position += 1;
-                        object_constant = true;
-                    }
-                    saw_pointer = true;
-                }
-                if alias_pointer.is_none()
-                    && self.verifies_cpp()
-                    && !self.struct_layouts.contains_key(&struct_name)
-                {
-                    if interface_type != InterfaceType::Int32Pointer {
-                        return Err(
-                            self.error("layout-free C++ records support only one pointer level")
-                        );
-                    }
-                    interface_type = InterfaceType::VoidPointer;
-                }
-                return Ok(ParsedType {
-                    interface_type,
-                    struct_name: Some(struct_name),
-                    struct_pointer: true,
-                    constant: object_constant,
-                    pointee_constant,
-                    reference: false,
-                });
-            }
-            return Ok(ParsedType {
-                interface_type: InterfaceType::Int32Pointer,
-                struct_name: Some(struct_name),
-                struct_pointer: false,
-                constant: object_constant,
-                pointee_constant: false,
-                reference: false,
-            });
-        }
-
         let integer = crate::languages::c::integer_specifiers::parse(
             std::iter::once(spelling.as_str()).chain(
                 self.tokens[self.position..]
@@ -7601,13 +7139,19 @@ impl Parser {
         } else {
             LongRank::Long
         };
-        // A scalar pointer alias's pointee qualification, as for a struct one.
-        let mut alias_scalar_pointer = None;
-        let scalar_type = if let Some((interface_type, count)) = integer {
+        // Parse one base type. A typedef supplies exactly the type denoted
+        // by its declaration, including any pointer constructors.
+        let mut alias_pointer = None;
+        let mut interface_type = if cpp_record {
+            let name = self.record_spellings.get(&spelling).unwrap_or(&spelling);
+            InterfaceType::struct_type(name)
+        } else if let Some((interface_type, count)) = integer {
             self.position += count - 1;
             interface_type
         } else {
             match spelling.as_str() {
+                "struct" => InterfaceType::struct_type(&self.expect_ident("struct name")?),
+                "union" => InterfaceType::union_type(&self.expect_ident("union name")?),
                 "void" => InterfaceType::Void,
                 // Stage 5 (decision D4): a function head restates its
                 // language's declaration, `bool` or `_Bool`; Click's own
@@ -7625,7 +7169,7 @@ impl Parser {
                 // Click's untyped pointer, an address and a provenance with
                 // no pointee type. A function head writes its language's
                 // type, so there the name is left to a C typedef.
-                "Pointer" if !self.exact_long_rank => InterfaceType::Pointer,
+                "Pointer" if !self.exact_long_rank => InterfaceType::Opaque.ptr(),
                 "int8" | "int8_t" => InterfaceType::Int8,
                 "int16" | "int16_t" => InterfaceType::Int16,
                 "int32" | "int32_t" => InterfaceType::Int32,
@@ -7645,22 +7189,18 @@ impl Parser {
                 }
                 _ if let Some(typedef) = self.c_typedefs.get(&spelling) => {
                     self.check_head_typedef(&spelling)?;
-                    let syntax::CHeadTypedef::Scalar {
-                        interface_type,
-                        constant,
-                        pointee_constant,
-                    } = *typedef
+                    let Some((interface_type, constant, pointee_constant)) = typedef.object()
                     else {
                         return Err(self.error(format!(
-                            "the typedef `{spelling}` stands for a union, or volatile or aligned \
+                            "the typedef `{spelling}` stands for a volatile or aligned \
                              type, or for different types in two verified sources, or is an array \
                              or function pointer written other than as a parameter's type; a head \
                              writes its C type"
                         )));
                     };
                     is_constant |= constant;
-                    if interface_type.is_pointer() {
-                        alias_scalar_pointer = Some(pointee_constant);
+                    if interface_type.is_thin_pointer() {
+                        alias_pointer = Some(pointee_constant);
                     }
                     interface_type
                 }
@@ -7671,14 +7211,13 @@ impl Parser {
                 }
             }
         };
-        let mut interface_type = scalar_type;
         let mut object_constant = is_constant;
-        let mut pointee_constant = alias_scalar_pointer.unwrap_or(false);
+        let mut pointee_constant = alias_pointer.unwrap_or(false);
         if self.peek_ident() == Some("const") {
             self.position += 1;
             object_constant = true;
         }
-        let mut saw_pointer = alias_scalar_pointer.is_some();
+        let mut saw_pointer = alias_pointer.is_some();
         // `T&` is carried by a pointer to `T`. A reference to a pointer is
         // not supported.
         let mut reference = false;
@@ -7697,38 +7236,19 @@ impl Parser {
                 InterfaceType::Void if reference => {
                     return Err(self.error("a reference to `void` is not a type"));
                 }
-                InterfaceType::Void => InterfaceType::VoidPointer,
-                InterfaceType::Pointer => {
-                    return Err(self.error(
-                        "a `Pointer` has no pointee type, so `Pointer *` is not a type; a \
-                         pointer to a `Pointer` cell is itself a `Pointer`",
-                    ));
+                InterfaceType::Void => InterfaceType::Void.ptr(),
+                InterfaceType::Struct(_) | InterfaceType::Union(_) => interface_type.ptr(),
+                ty if ty.is_object_pointer()
+                    || crate::kernel::MachineIntegerType::from_program_type(
+                        ty.to_kernel_type(),
+                    )
+                    .is_some()
+                    || (!reference
+                        && matches!(ty, InterfaceType::Float32 | InterfaceType::Float64)) =>
+                {
+                    ty.ptr()
                 }
-                InterfaceType::Int8 => InterfaceType::Int8Pointer,
-                InterfaceType::Int16 => InterfaceType::Int16Pointer,
-                InterfaceType::UInt16 => InterfaceType::UInt16Pointer,
-                InterfaceType::Int32 => InterfaceType::Int32Pointer,
-                InterfaceType::Char(plain) => InterfaceType::CharPointer(plain),
-                InterfaceType::UInt8 => InterfaceType::UInt8Pointer,
-                InterfaceType::UInt32 => InterfaceType::UInt32Pointer,
-                InterfaceType::Int64(rank) => InterfaceType::Int64Pointer(rank),
-                InterfaceType::Int128 => InterfaceType::Int128Pointer,
-                InterfaceType::UInt64(rank) => InterfaceType::UInt64Pointer(rank),
-                InterfaceType::UInt128 => InterfaceType::UInt128Pointer,
-                InterfaceType::Float32 if !reference => InterfaceType::Float32Pointer,
-                InterfaceType::Float64 if !reference => InterfaceType::Float64Pointer,
-                InterfaceType::Int8Pointer => InterfaceType::Int8PointerPointer,
-                InterfaceType::Int16Pointer => InterfaceType::Int16PointerPointer,
-                InterfaceType::UInt16Pointer => InterfaceType::UInt16PointerPointer,
-                InterfaceType::Int32Pointer => InterfaceType::Int32PointerPointer,
-                InterfaceType::CharPointer(plain) => InterfaceType::CharPointerPointer(plain),
-                InterfaceType::UInt8Pointer => InterfaceType::UInt8PointerPointer,
-                InterfaceType::UInt32Pointer => InterfaceType::UInt32PointerPointer,
-                InterfaceType::Int64Pointer(rank) => InterfaceType::Int64PointerPointer(rank),
-                InterfaceType::Int128Pointer => InterfaceType::Int128PointerPointer,
-                InterfaceType::UInt64Pointer(rank) => InterfaceType::UInt64PointerPointer(rank),
-                InterfaceType::UInt128Pointer => InterfaceType::UInt128PointerPointer,
-                _ => return Err(self.error("pointer depth beyond `**` is not supported")),
+                _ => return Err(self.error("unsupported pointee in this declaration")),
             };
             if base_constant {
                 pointee_constant = true;
@@ -7742,10 +7262,13 @@ impl Parser {
             }
             saw_pointer = true;
         }
+        if matches!(interface_type, InterfaceType::Union(_)) {
+            return Err(
+                self.error("a union value has no scalar representation; use a union pointer")
+            );
+        }
         Ok(ParsedType {
             interface_type,
-            struct_name: None,
-            struct_pointer: false,
             constant: object_constant,
             pointee_constant,
             reference,
@@ -7760,14 +7283,7 @@ impl Parser {
         &self,
         parsed: &ParsedType,
     ) -> Option<crate::kernel::effective_type::CAccessClass> {
-        match (&parsed.struct_name, parsed.struct_pointer) {
-            (Some(_), false) => None,
-            (struct_name, _) => syntax::declared_pointee_class(
-                parsed.interface_type,
-                struct_name.as_deref(),
-                &self.struct_layouts,
-            ),
-        }
+        syntax::declared_pointee_class(parsed.interface_type, &self.struct_layouts)
     }
 
     fn parse_click_type(&mut self) -> Result<(ClickType, Option<ParsedType>), ClickError> {
@@ -7852,9 +7368,10 @@ impl Parser {
             if self.peek() == Some(&Token::Star) {
                 self.position += 1;
                 return Ok((
-                    ClickType::Program(InterfaceType::ParameterPointer(
-                        crate::kernel::TypeParameterName::intern(&name),
-                    )),
+                    ClickType::Program(
+                        InterfaceType::Parameter(crate::kernel::TypeParameterName::intern(&name))
+                            .ptr(),
+                    ),
                     None,
                 ));
             }
@@ -7931,7 +7448,7 @@ impl Parser {
         match self.peek_ident() {
             Some("Str") if !self.names.contains(NameKind::TypeParameter, "Str") => {
                 self.position += 1;
-                Ok(Some(InterfaceType::Slice(crate::kernel::SliceElement::Str)))
+                Ok(Some(InterfaceType::Str.ptr()))
             }
             Some("Slice")
                 if self.peek_next() == Some(&Token::LessThan)
@@ -8000,8 +7517,7 @@ impl Parser {
                 self.scalar_struct_value_type(nested_name)?;
                 continue;
             }
-            if field.interface_type() == InterfaceType::Int32
-                && field.struct_name().is_some()
+            if matches!(field.interface_type(), InterfaceType::Struct(_))
                 && field.array_element_width().is_none()
             {
                 self.scalar_struct_value_type(
@@ -8012,7 +7528,7 @@ impl Parser {
                 continue;
             }
             if field.union_name().is_some()
-                || (field.struct_name().is_some() && !field.interface_type().is_pointer())
+                || (field.struct_name().is_some() && !field.interface_type().is_thin_pointer())
                 || !matches!(
                     field.interface_type(),
                     InterfaceType::Int8 | InterfaceType::Int16
@@ -8025,30 +7541,7 @@ impl Parser {
                         | InterfaceType::UInt64(_)
                         | InterfaceType::Float32
                         | InterfaceType::Float64
-                        | InterfaceType::Int32Array(_)
-                        | InterfaceType::UInt32Array(_)
-                        | InterfaceType::Int128Array(_)
-                        | InterfaceType::Int64Array(_, _)
-                        | InterfaceType::UInt128Array(_)
-                        | InterfaceType::UInt64Array(_, _)
-                        | InterfaceType::CharArray(_, _)
-                        | InterfaceType::UInt8Array(_)
-                        | InterfaceType::Float32Array(_)
-                        | InterfaceType::Float64Array(_)
-                        | InterfaceType::Int32Pointer
-                        | InterfaceType::CharPointer(_)
-                        | InterfaceType::UInt8Pointer
-                        | InterfaceType::UInt32Pointer
-                        | InterfaceType::Float32Pointer
-                        | InterfaceType::Float64Pointer
-                        | InterfaceType::Int32PointerPointer
-                        | InterfaceType::CharPointerPointer(_)
-                        | InterfaceType::UInt8PointerPointer
-                        | InterfaceType::Float32PointerPointer
-                        | InterfaceType::Float64PointerPointer
-                        // A callback field is an eight-byte pointer value,
-                        // matching the C boundary's own by-value field set.
-                        | InterfaceType::FunctionPointer(_)
+                        | InterfaceType::Array(..) | InterfaceType::Pointer(_)
                         // A generic Rust struct's field of a type parameter.
                         | InterfaceType::Parameter(_)
                 )
@@ -8058,21 +7551,14 @@ impl Parser {
                 )));
             }
         }
-        Ok(crate::languages::interface::record_value_type(layout))
+        Ok(InterfaceType::struct_type(struct_name))
     }
 
     fn parse_function_pointer_declarator(
         &mut self,
         return_type: ParsedType,
-    ) -> Result<
-        (
-            String,
-            InterfaceType,
-            crate::languages::interface::CallbackInterface,
-        ),
-        ClickError,
-    > {
-        if return_type.struct_name.is_some() && !return_type.struct_pointer {
+    ) -> Result<(String, InterfaceType), ClickError> {
+        if return_type.interface_type.struct_name().is_some() {
             return Err(self.error(
                 "function-pointer return values must use modeled scalars or struct pointers",
             ));
@@ -8081,9 +7567,8 @@ impl Parser {
         self.expect(Token::Star)?;
         let name = self.expect_ident("function-pointer parameter name")?;
         self.expect(Token::RParen)?;
-        let (interface_type, function_pointer_signature) =
-            self.parse_function_pointer_signature_tail(return_type)?;
-        Ok((name, interface_type, function_pointer_signature))
+        let interface_type = self.parse_function_pointer_signature_tail(return_type)?;
+        Ok((name, interface_type))
     }
 
     /// A callable parameter type from a verified C source's typedef. A
@@ -8091,32 +7576,23 @@ impl Parser {
     /// alias stands alone, as in `unary_ptr f`. Other types consume nothing.
     fn parse_program_function_pointer_typedef(
         &mut self,
-    ) -> Result<
-        Option<(
-            InterfaceType,
-            crate::languages::interface::CallbackInterface,
-        )>,
-        ClickError,
-    > {
+    ) -> Result<Option<InterfaceType>, ClickError> {
         let Some(name) = self.peek_ident() else {
             return Ok(None);
         };
-        let Some(syntax::CHeadTypedef::FunctionPointer {
-            interface_type,
-            signature,
-            requires_star,
-        }) = self.c_typedefs.get(name)
+        let Some(syntax::CHeadTypedef::Type { interface_type, .. }) = self.c_typedefs.get(name)
         else {
             return Ok(None);
         };
-        let type_tokens = if *requires_star && self.peek_next() == Some(&Token::Star) {
-            2
-        } else if !requires_star && matches!(self.peek_next(), Some(Token::Ident(_))) {
-            1
-        } else {
-            return Ok(None);
+        let (callable, type_tokens) = match *interface_type {
+            ty @ InterfaceType::Function(_) if self.peek_next() == Some(&Token::Star) => {
+                (ty.ptr(), 2)
+            }
+            ty if ty.is_function_pointer() && matches!(self.peek_next(), Some(Token::Ident(_))) => {
+                (ty, 1)
+            }
+            _ => return Ok(None),
         };
-        let callable = (*interface_type, signature.clone());
         self.check_head_typedef(name)?;
         self.position += type_tokens;
         Ok(Some(callable))
@@ -8129,18 +7605,21 @@ impl Parser {
         let Some(name) = self.peek_ident() else {
             return Ok(None);
         };
-        let Some(syntax::CHeadTypedef::Array {
-            element,
-            length,
+        let Some(syntax::CHeadTypedef::Type {
+            interface_type,
             constant,
+            ..
         }) = self.c_typedefs.get(name)
         else {
+            return Ok(None);
+        };
+        let Some((element, length)) = interface_type.array_parts() else {
             return Ok(None);
         };
         if !matches!(self.peek_next(), Some(Token::Ident(_))) {
             return Ok(None);
         }
-        let array = (*element, *length, *constant);
+        let array = (element, length, *constant);
         self.check_head_typedef(name)?;
         self.position += 1;
         Ok(Some(array))
@@ -8149,15 +7628,7 @@ impl Parser {
     /// A C++ `std::function<R(A...)>` parameter type, possibly `const` and
     /// taken by reference: the callable type of its signature. `None`, with
     /// nothing consumed, when the type is not one.
-    fn parse_cpp_std_function_type(
-        &mut self,
-    ) -> Result<
-        Option<(
-            InterfaceType,
-            crate::languages::interface::CallbackInterface,
-        )>,
-        ClickError,
-    > {
+    fn parse_cpp_std_function_type(&mut self) -> Result<Option<InterfaceType>, ClickError> {
         if !self.verifies_cpp() {
             return Ok(None);
         }
@@ -8188,14 +7659,8 @@ impl Parser {
     fn parse_abstract_function_pointer_type(
         &mut self,
         return_type: ParsedType,
-    ) -> Result<
-        (
-            InterfaceType,
-            crate::languages::interface::CallbackInterface,
-        ),
-        ClickError,
-    > {
-        if return_type.struct_name.is_some() && !return_type.struct_pointer {
+    ) -> Result<InterfaceType, ClickError> {
+        if return_type.interface_type.struct_name().is_some() {
             return Err(self.error(
                 "function-pointer return values must use modeled scalars or struct pointers",
             ));
@@ -8209,13 +7674,7 @@ impl Parser {
     fn parse_function_pointer_signature_tail(
         &mut self,
         return_type: ParsedType,
-    ) -> Result<
-        (
-            InterfaceType,
-            crate::languages::interface::CallbackInterface,
-        ),
-        ClickError,
-    > {
+    ) -> Result<InterfaceType, ClickError> {
         self.expect(Token::LParen)?;
         let mut parameters = Vec::new();
         if self.peek() != Some(&Token::RParen) {
@@ -8224,7 +7683,7 @@ impl Parser {
                 if parsed_type.interface_type == InterfaceType::Void {
                     return Err(self.error("function-pointer parameters cannot have type `void`"));
                 }
-                if parsed_type.struct_name.is_some() && !parsed_type.struct_pointer {
+                if parsed_type.interface_type.struct_name().is_some() {
                     return Err(
                         self.error("function-pointer parameters cannot pass structs by value")
                     );
@@ -8235,7 +7694,6 @@ impl Parser {
                 let parameter = self.parse_parameter_type_suffix(parsed_type)?.ty;
                 parameters.push(crate::languages::interface::CallbackParameter::new(
                     parameter.interface_type,
-                    parameter.struct_name,
                     parameter.pointee_constant,
                 ));
                 match self.peek() {
@@ -8256,33 +7714,15 @@ impl Parser {
         if parameters.len() > 13 {
             return Err(self.error("function-pointer signatures support at most 13 parameters"));
         }
-        let parameter_types = parameters
-            .iter()
-            .map(|parameter| {
-                (
-                    parameter.interface_type().to_kernel_type(),
-                    parameter.pointee_is_constant(),
-                )
-            })
-            .collect::<Vec<_>>();
-        let signature = crate::kernel::ProgramType::qualified_function_pointer_signature(
-            return_type.interface_type.to_kernel_type(),
-            return_type.pointee_constant,
-            &parameter_types,
-        );
-        if signature == crate::kernel::CallbackSignature::UNSPECIFIED {
-            return Err(self.error("function-pointer signature uses an unsupported modeled type"));
-        }
-        let function_pointer_signature = crate::languages::interface::CallbackInterface::new(
+        let signature = crate::languages::interface::CallbackInterface::new(
             return_type.interface_type,
-            return_type.struct_name,
             parameters,
             return_type.pointee_constant,
         );
-        Ok((
-            InterfaceType::FunctionPointer(signature),
-            function_pointer_signature,
-        ))
+        if signature.kernel_signature() == crate::kernel::CallbackSignature::UNSPECIFIED {
+            return Err(self.error("function-pointer signature uses an unsupported modeled type"));
+        }
+        Ok(signature.pointer_type())
     }
 
     fn parse_parameter_array_suffix(
@@ -8304,9 +7744,7 @@ impl Parser {
             return Err(self.error("parameters cannot have type `void`"));
         }
         if self.peek() != Some(&Token::LBracket) {
-            if let Some(struct_name) = ty.struct_name.as_deref()
-                && !ty.struct_pointer
-            {
+            if let Some(struct_name) = ty.interface_type.struct_name() {
                 ty.interface_type = self.scalar_struct_value_type(struct_name)?;
             }
             return Ok(ParsedParameterType {
@@ -8315,8 +7753,8 @@ impl Parser {
                 struct_array: false,
             });
         }
-        let struct_array = ty.struct_name.is_some();
-        if struct_array && ty.struct_pointer {
+        let struct_array = ty.interface_type.base_type().struct_name().is_some();
+        if struct_array && ty.interface_type.is_pointer() {
             return Err(self.error("only arrays of struct values are supported"));
         }
         self.position += 1;
@@ -8330,8 +7768,7 @@ impl Parser {
         };
         self.expect(Token::RBracket)?;
         if struct_array {
-            ty.interface_type = InterfaceType::Int32Pointer;
-            ty.struct_pointer = true;
+            ty.interface_type = ty.interface_type.ptr();
             ty.pointee_constant |= ty.constant;
             ty.constant = false;
             ty.reference = false;
@@ -8352,37 +7789,19 @@ impl Parser {
         parsed_type: ParsedType,
         length: Option<u32>,
     ) -> Result<ParsedParameterType, ClickError> {
-        let (pointer_type, element_width) = match parsed_type.interface_type {
-            InterfaceType::Int8 => (InterfaceType::Int8Pointer, 1),
-            InterfaceType::Int16 => (InterfaceType::Int16Pointer, 2),
-            InterfaceType::Int32 => (InterfaceType::Int32Pointer, 4),
-            InterfaceType::Char(plain) => (InterfaceType::CharPointer(plain), 1),
-            InterfaceType::UInt8 => (InterfaceType::UInt8Pointer, 1),
-            InterfaceType::UInt16 => (InterfaceType::UInt16Pointer, 2),
-            InterfaceType::UInt32 => (InterfaceType::UInt32Pointer, 4),
-            InterfaceType::Int64(rank) => (InterfaceType::Int64Pointer(rank), 8),
-            InterfaceType::Int128 => (InterfaceType::Int128Pointer, 16),
-            InterfaceType::UInt64(rank) => (InterfaceType::UInt64Pointer(rank), 8),
-            InterfaceType::UInt128 => (InterfaceType::UInt128Pointer, 16),
-            InterfaceType::Int8Pointer => (InterfaceType::Int8PointerPointer, 8),
-            InterfaceType::Int16Pointer => (InterfaceType::Int16PointerPointer, 8),
-            InterfaceType::UInt16Pointer => (InterfaceType::UInt16PointerPointer, 8),
-            InterfaceType::Int32Pointer => (InterfaceType::Int32PointerPointer, 8),
-            InterfaceType::CharPointer(plain) => (InterfaceType::CharPointerPointer(plain), 8),
-            InterfaceType::UInt8Pointer => (InterfaceType::UInt8PointerPointer, 8),
-            InterfaceType::UInt32Pointer => (InterfaceType::UInt32PointerPointer, 8),
-            InterfaceType::Int64Pointer(rank) => (InterfaceType::Int64PointerPointer(rank), 8),
-            InterfaceType::Int128Pointer => (InterfaceType::Int128PointerPointer, 8),
-            InterfaceType::UInt64Pointer(rank) => (InterfaceType::UInt64PointerPointer(rank), 8),
-            InterfaceType::UInt128Pointer => (InterfaceType::UInt128PointerPointer, 8),
-            _ => return Err(self.error("only scalar array parameters are supported")),
-        };
+        let element = parsed_type.interface_type;
+        if !element.is_object_pointer()
+            && crate::kernel::MachineIntegerType::from_program_type(element.to_kernel_type())
+                .is_none()
+        {
+            return Err(self.error("only scalar array parameters are supported"));
+        }
+        let pointer_type = element.ptr();
+        let element_width = element.abi_size_bytes();
         let declared_bytes = length.and_then(|length| length.checked_mul(element_width));
         Ok(ParsedParameterType {
             ty: ParsedType {
                 interface_type: pointer_type,
-                struct_name: None,
-                struct_pointer: false,
                 constant: false,
                 pointee_constant: parsed_type.constant || parsed_type.pointee_constant,
                 reference: false,
@@ -8464,27 +7883,17 @@ impl Parser {
         self.position += 2;
         let parsed = self.parse_type()?;
         self.expect(Token::GreaterThan)?;
-        // A struct type parses as its pointer carrier; `struct_pointer` says
-        // whether the written type is the struct itself or a pointer to it.
-        let pointer_type = match (&parsed.struct_name, parsed.interface_type) {
-            (Some(_), InterfaceType::Int32Pointer) if !parsed.struct_pointer => {
-                InterfaceType::Int32Pointer
-            }
-            (Some(_), InterfaceType::Int32Pointer) if parsed.struct_pointer => {
-                InterfaceType::Int32PointerPointer
-            }
-            _ => {
-                return Err(self.error(
-                    "`is_a<T>(p)` names a struct type `struct S` or a pointer to one, `struct S*`",
-                ));
-            }
-        };
-        let class = syntax::declared_pointee_class(
-            pointer_type,
-            parsed.struct_name.as_deref(),
-            &self.struct_layouts,
-        )
-        .ok_or_else(|| self.error("`is_a<T>(p)` has no object class for this type"))?;
+        if !matches!(
+            parsed.interface_type,
+            InterfaceType::Struct(_) | InterfaceType::Pointer(interned!(InterfaceType::Struct(_)))
+        ) {
+            return Err(self.error(
+                "`is_a<T>(p)` names a struct type `struct S` or a pointer to one, `struct S*`",
+            ));
+        }
+        let class =
+            syntax::declared_pointee_class(parsed.interface_type.ptr(), &self.struct_layouts)
+                .ok_or_else(|| self.error("`is_a<T>(p)` has no object class for this type"))?;
         self.expect(Token::LParen)?;
         let pointer = self.parse_contract_expression()?;
         self.expect(Token::RParen)?;
@@ -8639,7 +8048,12 @@ impl Parser {
         if self.peek_ident() == Some("memory") && self.peek_next() == Some(&Token::LParen) {
             self.position += 1;
             self.expect(Token::LParen)?;
-            // `memory(R.parameter(name))`: the call's whole parameter object.
+            if self.peek() == Some(&Token::LBrace) {
+                let span = self.parse_field_span()?;
+                self.expect(Token::RParen)?;
+                return Ok(ResourceSubject::Memory(span));
+            }
+            // `memory(R.parameter(name))` denotes the call's whole parameter object.
             if self.looks_like_region_result() {
                 let saved = self.position;
                 if let Ok(SyntaxTerm::RegionParameter { region, name }) =
@@ -9439,7 +8853,7 @@ impl Parser {
                         kind: ResourceKind::Token,
                         name: family.to_owned(),
                         arguments: vec![SyntaxTerm::ProgramExpression((**mutex).clone())],
-                        parameter_types: vec![InterfaceType::VoidPointer],
+                        parameter_types: vec![InterfaceType::Void.ptr()],
                     }),
                 };
                 self.record_callee_resource_binder(
@@ -10863,8 +10277,7 @@ impl Parser {
                         self.expect(Token::Colon)?;
                         let (click_type, parsed_type) = self.parse_click_type()?;
                         if let Some(parsed_type) = &parsed_type
-                            && parsed_type.struct_name.is_some()
-                            && !parsed_type.struct_pointer
+                            && parsed_type.interface_type.struct_name().is_some()
                         {
                             return Err(self.error("only pointer-to-struct types are supported"));
                         }
@@ -10889,7 +10302,7 @@ impl Parser {
                                     .set_scoped(NameKind::IntegerParameter, &name, true);
                                 self.integer_literal_context = true;
                             }
-                            ClickType::Program(_) | ClickType::CObjectPointer { .. } => {
+                            ClickType::Program(_) => {
                                 self.names
                                     .set_scoped(NameKind::IntegerParameter, &name, false);
                                 self.names.set_scoped(NameKind::IntegerLet, &name, false);
@@ -11173,7 +10586,7 @@ impl Parser {
     fn is_click_valued_receiver(&self, expression: &SyntaxTerm) -> bool {
         match expression {
             SyntaxTerm::Binding(name) => {
-                !self.names.global_array_shapes.contains_key(name)
+                !self.names.global_arrays.contains_key(name)
                     && !self.names.resource_bindings.contains_key(name)
             }
             SyntaxTerm::AlgebraicVariable { .. }
@@ -12523,7 +11936,6 @@ impl Parser {
                 // lowers as a width-unknown load, which reads a different cell
                 // from the `p->word` the same arm's `fact p == id` identifies
                 // it with.
-                let saved_arm_binding_types = std::mem::take(&mut self.names.arm_binding_types);
                 let value_scope = self.loop_proof_value_names.clone();
                 for binding in &bindings {
                     self.bind_proof_name(binding, false)?;
@@ -12531,7 +11943,6 @@ impl Parser {
                 self.bind_arm_binding_types(&type_name, &variant, &bindings);
                 let tactics = self.parse_possibly_empty_tactic_block();
                 self.names.end(scope);
-                self.names.arm_binding_types = saved_arm_binding_types;
                 self.loop_proof_value_names = value_scope;
                 arms.push(ProofInductionArm {
                     type_name,
@@ -14136,6 +13547,50 @@ impl Parser {
         Ok(segment)
     }
 
+    /// Read the grouped fields printed for a normalized memory range.
+    /// Form only the exact span of the named slots, never a larger range
+    /// from the first and last names alone.
+    fn parse_field_span(&mut self) -> Result<ContractSegment, ClickError> {
+        self.expect(Token::LBrace)?;
+        let mut span = self.parse_current_contract_segment()?;
+        let width = span
+            .scalar_field_value_bytes()
+            .filter(|width| *width > 0)
+            .ok_or_else(|| {
+                self.error("a memory field group needs scalar fields with a known layout")
+            })?;
+        let ContractSegmentSurface::Field {
+            base,
+            name,
+            ty: Some(first),
+        } = span.surface
+        else {
+            return Err(self.error("a memory field group needs named fields"));
+        };
+        let mut fields = vec![(name, first)];
+        while self.peek() == Some(&Token::Comma) {
+            self.position += 1;
+            let next = self.parse_current_contract_segment()?;
+            if next.base != span.base
+                || next.start != span.end
+                || next.scalar_field_value_bytes() != Some(width)
+            {
+                return Err(self.error("a memory field group needs adjacent fields of equal width on one object, in layout order"));
+            }
+            let ContractSegmentSurface::Field {
+                name, ty: Some(ty), ..
+            } = next.surface
+            else {
+                return Err(self.error("a memory field group needs named fields"));
+            };
+            fields.push((name, ty));
+            span.end = next.end;
+        }
+        self.expect(Token::RBrace)?;
+        span.surface = ContractSegmentSurface::FieldSpan { base, fields };
+        Ok(span)
+    }
+
     fn parse_current_contract_segment(&mut self) -> Result<ContractSegment, ClickError> {
         let segments = self.parse_current_contract_segments_inner(false)?;
         let [segment] = segments.as_slice() else {
@@ -14234,8 +13689,11 @@ impl Parser {
             }
             _ => None,
         };
-        if rust_slice.is_some() {
-            base = ProgramExpression::SliceData(Box::new(base));
+        if (rust_slice.is_some() || (self.verifies_rust() && self.peek() == Some(&Token::LBracket)))
+            && let Some(SyntaxTerm::ProgramExpression(data)) =
+                self.rust_element_pointer(&surface_base, true)
+        {
+            base = data;
             surface_base = SyntaxTerm::ProgramExpression(base.clone());
             // The data pointer may also be written, `bytes.as_ptr()[k]`.
             if self.peek() == Some(&Token::Dot)
@@ -14246,60 +13704,9 @@ impl Parser {
                 self.position += 4;
             }
         }
-        let mut struct_name = match &surface_base {
-            SyntaxTerm::Field { .. } => self.contract_expression_struct_name(&surface_base),
-            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                binding @ (crate::kernel::BindingName::ReferenceCarrier(_)
-                | crate::kernel::BindingName::Local(_)
-                | crate::kernel::BindingName::Static(_)),
-            )) => self.binding_struct_name(binding).cloned(),
-            SyntaxTerm::Binding(name)
-            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                crate::kernel::BindingName::Named(name),
-            )) => self
-                .names
-                .struct_params
-                .get(name)
-                .or_else(|| self.names.aggregate_objects.get(name))
-                .or_else(|| {
-                    self.qualified_object(name)
-                        .and_then(|object| object.struct_name.as_ref())
-                })
-                .cloned(),
-            SyntaxTerm::CUnary {
-                op: CUnaryOp::Cast(CastShape { pointee_struct, .. }),
-                ..
-            }
-            | SyntaxTerm::ProgramExpression(ProgramExpression::Cast { pointee_struct, .. }) => {
-                pointee_struct.clone()
-            }
-            _ => None,
-        };
-        if let SyntaxTerm::Binding(name)
-        | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-            crate::kernel::BindingName::Named(name),
-        )) = &surface_base
-            && self
-                .names
-                .struct_params
-                .contains_key(&struct_pointer_pointer_key(name))
-        {
-            struct_name = None;
-        }
-        // `b.value` for a Rust reference to a box, `b: &Box<S>`, is the
-        // field of the struct the box holds: its base is one load of `b`.
-        if self.language == SourceLanguage::Rust
-            && self.peek() == Some(&Token::Dot)
-            && let SyntaxTerm::Binding(name)
-            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                crate::kernel::BindingName::Named(name),
-            )) = &surface_base
-            && let Some(boxed) = self
-                .names
-                .struct_params
-                .get(&struct_pointer_pointer_key(name))
-        {
-            struct_name = Some(boxed.clone());
+        let mut struct_name = self.contract_expression_struct_name(&surface_base);
+        if let Some(boxed) = self.rust_boxed_record(&surface_base) {
+            struct_name = Some(boxed.to_owned());
             base = ProgramExpression::Load(Box::new(base));
         }
         let names_aggregate_object = match &surface_base {
@@ -14313,13 +13720,13 @@ impl Parser {
                 crate::kernel::BindingName::Named(name),
             )) => {
                 self.names.aggregate_objects.contains_key(name)
-                    || self.names.global_array_shapes.contains_key(name)
+                    || self.names.global_arrays.contains_key(name)
                     || self.qualified_object(name).is_some()
             }
             _ => false,
         };
         let mut dereferences_pointer = !names_aggregate_object;
-        let mut union_name: Option<String> = None;
+        let mut union_name = self.contract_expression_union_name(&surface_base);
         let mut struct_array_element_width = match &surface_base {
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 binding @ (crate::kernel::BindingName::ReferenceCarrier(_)
@@ -14328,8 +13735,8 @@ impl Parser {
             )) => self
                 .local_bindings
                 .info(binding)
-                .filter(|info| info.array_shape.is_some())
-                .and_then(|info| info.struct_name.as_ref())
+                .filter(|info| info.ty.is_some_and(|ty| ty.array_length().is_some()))
+                .and_then(SourceBindingInfo::struct_name)
                 .and_then(|name| self.struct_layouts.get(name))
                 .and_then(|layout| layout.size().bytes()),
             SyntaxTerm::Binding(name)
@@ -14343,13 +13750,16 @@ impl Parser {
                 crate::kernel::BindingName::Named(name),
             )) => self
                 .qualified_object(name)
-                .filter(|object| object.struct_name.is_some() && object.array_shape.is_some())
-                .and_then(|object| object.struct_name.as_ref())
+                .filter(|object| {
+                    object.struct_name().is_some()
+                        && object.declaration.array_element_type().is_some()
+                })
+                .and_then(|object| object.struct_name())
                 .and_then(|name| self.struct_layouts.get(name))
                 .and_then(|layout| layout.size().bytes()),
             _ => None,
         };
-        let mut struct_array_shape = match &surface_base {
+        let mut struct_array_type = match &surface_base {
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 binding @ (crate::kernel::BindingName::ReferenceCarrier(_)
                 | crate::kernel::BindingName::Local(_)
@@ -14357,17 +13767,17 @@ impl Parser {
             )) => self
                 .local_bindings
                 .info(binding)
-                .filter(|info| info.struct_name.is_some())
-                .and_then(|info| info.array_shape.clone()),
+                .filter(|info| info.struct_name().is_some())
+                .and_then(|info| info.ty.filter(|ty| ty.array_length().is_some())),
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(name),
             )) => self
                 .qualified_object(name)
-                .filter(|object| object.struct_name.is_some())
-                .and_then(|object| object.array_shape.clone()),
+                .filter(|object| object.struct_name().is_some())
+                .and_then(|object| object.declaration.index_type()),
             _ => None,
         };
-        let mut scalar_array_shape = match &surface_base {
+        let mut scalar_array_type = match &surface_base {
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 binding @ (crate::kernel::BindingName::ReferenceCarrier(_)
                 | crate::kernel::BindingName::Local(_)
@@ -14375,19 +13785,19 @@ impl Parser {
             )) => self
                 .local_bindings
                 .info(binding)
-                .filter(|info| info.struct_name.is_none())
-                .and_then(|info| info.array_shape.clone()),
+                .filter(|info| info.struct_name().is_none())
+                .and_then(|info| info.ty.filter(|ty| ty.array_length().is_some())),
             SyntaxTerm::Binding(name)
             | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(name),
             )) => self
                 .names
-                .global_array_shapes
+                .global_arrays
                 .get(name)
-                .map(|array| array.shape.clone())
+                .and_then(|array| array.index_type())
                 .or_else(|| {
                     self.qualified_object(name)
-                        .and_then(|object| object.array_shape.clone())
+                        .and_then(|object| object.declaration.index_type())
                 }),
             _ => None,
         };
@@ -14431,7 +13841,7 @@ impl Parser {
                     // A single complete element retains typed indexing. Byte
                     // arithmetic below is for navigating further into a struct;
                     // its pointer result is not a place to take the address of.
-                    if struct_array_shape.is_none()
+                    if struct_array_type.is_none()
                         && !matches!(
                             self.peek(),
                             Some(Token::Arrow | Token::Dot | Token::LBracket)
@@ -14449,7 +13859,7 @@ impl Parser {
                     }
                     let mut indexes = vec![index.clone()];
                     let mut surface_indexes = vec![SyntaxTerm::ProgramExpression(index.clone())];
-                    while struct_array_shape.is_some() && self.peek() == Some(&Token::LBracket) {
+                    while struct_array_type.is_some() && self.peek() == Some(&Token::LBracket) {
                         self.position += 1;
                         let next_index = self.parse_contract_expression()?;
                         self.expect(Token::RBracket)?;
@@ -14460,15 +13870,18 @@ impl Parser {
                         indexes.push(next_index.clone());
                         surface_indexes.push(SyntaxTerm::ProgramExpression(next_index));
                     }
-                    let offset = if let Some(shape) = struct_array_shape.take() {
-                        if indexes.len() != shape.len() {
+                    let offset = if let Some(array_type) = struct_array_type.take() {
+                        let strides = array_type
+                            .index_strides()
+                            .ok_or_else(|| self.error("array stride overflow"))?;
+                        if indexes.len() != strides.len() {
                             return Err(self.error(format!(
                                 "multidimensional struct array field requires {} indices, got {}",
-                                shape.len(),
+                                strides.len(),
                                 indexes.len()
                             )));
                         }
-                        flatten_array_indices(indexes, &shape)
+                        flatten_array_indices(indexes, &strides)
                     } else {
                         index
                     };
@@ -14482,7 +13895,10 @@ impl Parser {
                         });
                     struct_array_element_width = None;
                     indexed_scalar_field = None;
-                } else if let Some(shape) = struct_array_shape.take() {
+                } else if let Some(array_type) = struct_array_type.take() {
+                    let strides = array_type
+                        .index_strides()
+                        .ok_or_else(|| self.error("array stride overflow"))?;
                     let mut indexes = vec![index.clone()];
                     let mut surface_indexes = vec![SyntaxTerm::ProgramExpression(index)];
                     while self.peek() == Some(&Token::LBracket) && !self.contract_bracket_is_range()
@@ -14497,18 +13913,19 @@ impl Parser {
                         indexes.push(next_index.clone());
                         surface_indexes.push(SyntaxTerm::ProgramExpression(next_index));
                     }
-                    if indexes.len() != shape.len() {
+                    if indexes.len() != strides.len() {
                         return Err(self.error(format!(
                             "multidimensional scalar array field requires {} indices, got {}",
-                            shape.len(),
+                            strides.len(),
                             indexes.len()
                         )));
                     }
-                    let offset = flatten_array_indices(indexes, &shape);
+                    let offset = flatten_array_indices(indexes, &strides);
+                    base = flattened_array_base(base, array_type);
                     surface_base = shaped_index_surface(
                         surface_base_before_index,
                         surface_indexes,
-                        &shape,
+                        array_type,
                         &base,
                         &offset,
                     );
@@ -14516,7 +13933,10 @@ impl Parser {
                     struct_name = None;
                     union_name = None;
                     struct_array_element_width = None;
-                } else if let Some(shape) = scalar_array_shape.take() {
+                } else if let Some(array_type) = scalar_array_type.take() {
+                    let strides = array_type
+                        .index_strides()
+                        .ok_or_else(|| self.error("array stride overflow"))?;
                     let mut indexes = vec![index.clone()];
                     let mut surface_indexes = vec![SyntaxTerm::ProgramExpression(index)];
                     while self.peek() == Some(&Token::LBracket) && !self.contract_bracket_is_range()
@@ -14533,18 +13953,21 @@ impl Parser {
                     }
                     let has_following_range =
                         self.peek() == Some(&Token::LBracket) && self.contract_bracket_is_range();
-                    if indexes.len() != shape.len() && !has_following_range {
+                    if indexes.len() > strides.len()
+                        || (indexes.len() != strides.len() && !has_following_range)
+                    {
                         return Err(self.error(format!(
                             "multidimensional global array requires {} indices, got {}",
-                            shape.len(),
+                            strides.len(),
                             indexes.len()
                         )));
                     }
-                    let offset = flatten_array_indices(indexes, &shape);
+                    let offset = flatten_array_indices(indexes, &strides);
+                    base = flattened_array_base(base, array_type);
                     surface_base = shaped_index_surface(
                         surface_base_before_index,
                         surface_indexes,
-                        &shape,
+                        array_type,
                         &base,
                         &offset,
                     );
@@ -14566,8 +13989,8 @@ impl Parser {
                     );
                     struct_name = None;
                     union_name = None;
-                    struct_array_shape = None;
-                    scalar_array_shape = None;
+                    struct_array_type = None;
+                    scalar_array_type = None;
                     indexed_scalar_field = None;
                 }
                 continue;
@@ -14588,11 +14011,10 @@ impl Parser {
                     let field = self.resolve_union_field_metadata(base_union_name, &field_name)?;
                     // Owning a union field covers its opaque storage in ABI byte units.
                     // It does not authorize reading or copying a typed union value.
-                    let field = if field.union_name.is_some() {
+                    let field = if field.interface_type.union_name().is_some() {
                         ResolvedField {
                             interface_type: InterfaceType::UInt8,
                             byte_width: 1,
-                            union_name: None,
                             ..field
                         }
                     } else {
@@ -14612,7 +14034,9 @@ impl Parser {
                 {
                     let field =
                         self.resolve_struct_field_metadata(base_struct_name, &field_name)?;
-                    if field.struct_name.is_some() && !field.interface_type.is_pointer() {
+                    if field.interface_type.base_type().struct_name().is_some()
+                        && !field.interface_type.is_thin_pointer()
+                    {
                         if !allow_aggregates {
                             return Err(self.error(
                                 "aggregate contract segments are only supported in resource clauses",
@@ -14627,11 +14051,10 @@ impl Parser {
                     }
                     // Owning a union field covers its opaque storage in ABI byte units.
                     // It does not authorize reading or copying a typed union value.
-                    let field = if field.union_name.is_some() {
+                    let field = if field.interface_type.union_name().is_some() {
                         ResolvedField {
                             interface_type: InterfaceType::UInt8,
                             byte_width: 1,
-                            union_name: None,
                             ..field
                         }
                     } else {
@@ -14657,14 +14080,14 @@ impl Parser {
                 next_struct_name,
                 next_union_name,
                 next_array_element_width,
-                next_array_shape,
+                next_array_type,
                 field_memory_pointer,
                 field_offset_bytes,
             ) = if let Some(base_union_name) = &union_name
                 && self.union_layouts.contains_key(base_union_name)
             {
                 let field = self.resolve_union_field_metadata(base_union_name, &field_name)?;
-                dereferences_pointer = field.interface_type.is_pointer();
+                dereferences_pointer = field.interface_type.is_thin_pointer();
                 field_type = field.value_type();
                 let pointer = self.union_member_pointer(base, &field);
                 let field_memory_pointer = field_has_direct_memory_place(&field);
@@ -14683,7 +14106,11 @@ impl Parser {
                     );
                 (
                     lowered_field_expression(pointer, &field),
-                    field.struct_name,
+                    field
+                        .interface_type
+                        .base_type()
+                        .struct_name()
+                        .map(str::to_owned),
                     None,
                     None,
                     None,
@@ -14694,7 +14121,7 @@ impl Parser {
                 && self.struct_layouts.contains_key(base_struct_name)
             {
                 let field = self.resolve_struct_field_metadata(base_struct_name, &field_name)?;
-                dereferences_pointer = field.interface_type.is_pointer();
+                dereferences_pointer = field.interface_type.is_thin_pointer();
                 field_type = field.value_type();
                 let pointer = self.member_field_pointer(base, &field);
                 let field_memory_pointer = field_has_direct_memory_place(&field);
@@ -14714,10 +14141,18 @@ impl Parser {
                 indexed_scalar_field = scalar_array_field_element(&field).map(|(_, ty)| ty);
                 (
                     lowered_field_expression(pointer, &field),
-                    field.struct_name,
-                    field.union_name,
-                    field.array_element_width,
-                    field.array_shape,
+                    field
+                        .interface_type
+                        .base_type()
+                        .struct_name()
+                        .map(str::to_owned),
+                    field
+                        .interface_type
+                        .base_type()
+                        .union_name()
+                        .map(str::to_owned),
+                    field.array_element_width(),
+                    field.indexed_type(),
                     field_memory_pointer,
                     field.offset,
                 )
@@ -14751,19 +14186,7 @@ impl Parser {
                     // pointer would index the range in four-byte cells. Keep
                     // the typed base so the slice keeps the element width.
                     ProgramExpression::TypedLoad {
-                        value_type:
-                            ProgramType::Int32Array(_)
-                            | ProgramType::UInt8Array(_)
-                            | ProgramType::Float32Array(_)
-                            | ProgramType::Float64Array(_)
-                            | ProgramType::Int8Array(_)
-                            | ProgramType::Int16Array(_)
-                            | ProgramType::UInt16Array(_)
-                            | ProgramType::UInt32Array(_)
-                            | ProgramType::Int128Array(_)
-                            | ProgramType::Int64Array(_)
-                            | ProgramType::UInt128Array(_)
-                            | ProgramType::UInt64Array(_),
+                        value_type: ProgramType::Array(..),
                         ..
                     } => None,
                     ProgramExpression::TypedLoad { pointer, .. } => Some((**pointer).clone()),
@@ -14773,7 +14196,6 @@ impl Parser {
                 None
             };
             surface_base = SyntaxTerm::Field {
-                pointee_struct: next_struct_name.clone().filter(|_| dereferences_pointer),
                 base: Box::new(surface_base),
                 field: field_name,
                 field_type,
@@ -14784,9 +14206,11 @@ impl Parser {
             struct_name = next_struct_name;
             union_name = next_union_name;
             struct_array_element_width = next_array_element_width;
-            struct_array_shape = next_array_shape;
+            struct_array_type = next_array_type;
         }
-        if let Some(element_type) = indexed_scalar_field {
+        if let Some(element_type) = indexed_scalar_field
+            && self.peek() != Some(&Token::LBracket)
+        {
             // The lowered base already addresses the selected scalar element.
             // Retain the complete written place, including every subscript,
             // instead of losing it in the field's byte-address arithmetic.
@@ -14949,7 +14373,7 @@ impl Parser {
                 crate::kernel::program_expression::int32_literal(0),
                 crate::kernel::program_expression::int32_literal(1),
             );
-            let Some(struct_name) = struct_name else {
+            let Some(layout) = self.record_range_layout(struct_name, union_name)? else {
                 return Ok(vec![ContractSegment {
                     element_type: None,
                     uninitialized: false,
@@ -14964,11 +14388,10 @@ impl Parser {
                     },
                 }]);
             };
-            return Ok(vec![self.object_segment(base, struct_name)?]);
+            return Ok(vec![Self::object_segment(base, layout)]);
         }
-        // A declared struct object owns all of its storage, with the same
-        // word-based size as `*p` for a pointer to that struct. Retain its
-        // imported ABI so input cells use the actual field types.
+        // A declared record owns all its storage. Retain its imported ABI
+        // so input cells use the declared field types.
         if postfixes == 0
             && self.peek() != Some(&Token::LBracket)
             && let SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) = &surface_base
@@ -14976,8 +14399,8 @@ impl Parser {
             let object = if name.named().is_none() {
                 self.local_bindings
                     .info(name)
-                    .filter(|info| info.aggregate)
-                    .and_then(|info| info.struct_name.as_ref())
+                    .filter(|info| info.aggregate())
+                    .and_then(SourceBindingInfo::struct_name)
                     .map(|name| (name, ProgramExpression::AddressOf(Box::new(base.clone()))))
             } else if let Some(name) = name.named() {
                 if !self.names.program_parameter_types.contains_key(name)
@@ -14985,30 +14408,38 @@ impl Parser {
                     && let Some(struct_name) = self.names.aggregate_objects.get(name)
                 {
                     Some((
-                        struct_name,
+                        struct_name.as_str(),
                         ProgramExpression::AddressOf(Box::new(base.clone())),
                     ))
                 } else {
                     self.qualified_object(name)
-                        .filter(|object| object.address.is_none() && object.array_shape.is_none())
-                        .and_then(|object| {
-                            Some((object.struct_name.as_ref()?, object.expression.clone()))
+                        .filter(|object| {
+                            object.address.is_none()
+                                && object.declaration.array_element_type().is_none()
                         })
+                        .and_then(|object| Some((object.struct_name()?, object.expression.clone())))
                 }
             } else {
                 None
             };
             if let Some((struct_name, address)) = object {
-                let mut segment = self.object_segment(address, struct_name.clone())?;
+                let layout = self
+                    .record_range_layout(Some(struct_name.to_owned()), None)?
+                    .expect("a named struct has a layout");
+                let mut segment = Self::object_segment(address, layout.clone());
                 segment.surface = ContractSegmentSurface::ObjectPlace {
                     name: name.clone(),
-                    layout: std::sync::Arc::new(StructRangeLayout {
-                        name: struct_name.clone(),
-                        layout: self.struct_layouts[struct_name].clone(),
-                    }),
+                    layout,
                 };
                 return Ok(vec![segment]);
             }
+        }
+        // A range with no preceding subscript names a flat run of cells.
+        // Project it before retaining the qualified spelling and its value.
+        if self.peek() == Some(&Token::LBracket)
+            && let Some(ty) = scalar_array_type
+        {
+            base = flattened_array_base(base, ty);
         }
         // A range over a qualified object keeps its written spelling with
         // the object it resolves to, as a qualified name elsewhere in a
@@ -15029,7 +14460,7 @@ impl Parser {
         // address.
         if self.peek() != Some(&Token::LBracket) {
             if let ProgramExpression::Variable(crate::kernel::BindingName::Named(name)) = &base
-                && self.names.struct_params.contains_key(name)
+                && self.named_struct(name).is_some()
                 && !names_aggregate_object
             {
                 return Err(self.error(format!(
@@ -15091,20 +14522,7 @@ impl Parser {
         // Preserve object counts. Multiplying source int32 bounds by the
         // struct's word count invents a signed-overflow obligation for a
         // perfectly valid pointer range; the kernel range carries its stride.
-        let range_layout = struct_name
-            .as_ref()
-            .map(|name| {
-                let layout = self.struct_layouts.get(name).ok_or_else(|| {
-                    self.error(format!(
-                        "a range of `struct {name}` needs an imported layout for it"
-                    ))
-                })?;
-                Ok::<_, ClickError>(std::sync::Arc::new(StructRangeLayout {
-                    name: name.clone(),
-                    layout: layout.clone(),
-                }))
-            })
-            .transpose()?;
+        let range_layout = self.record_range_layout(struct_name, union_name)?;
         self.expect(Token::LBracket)?;
         let start_expression = self.parse_contract_expression()?;
         let mut start = resource_body_program_expression(&start_expression).ok_or_else(|| {
@@ -15132,7 +14550,7 @@ impl Parser {
             start,
             end,
             surface: match range_layout {
-                Some(layout) => ContractSegmentSurface::StructRange {
+                Some(layout) => ContractSegmentSurface::RecordRange {
                     base: surface_base,
                     start: start_expression,
                     end: end_expression,
@@ -15147,25 +14565,49 @@ impl Parser {
         }])
     }
 
-    /// One complete struct object at `base`.
-    fn object_segment(
+    fn record_range_layout(
         &self,
+        struct_name: Option<String>,
+        union_name: Option<String>,
+    ) -> Result<Option<std::sync::Arc<RecordRangeLayout>>, ClickError> {
+        let layout = if let Some(tag) = struct_name {
+            self.struct_layouts
+                .get(&tag)
+                .ok_or_else(|| {
+                    self.error(format!(
+                        "a whole object needs an imported layout for `struct {tag}`"
+                    ))
+                })?
+                .clone()
+                .named(&tag)
+        } else if let Some(tag) = union_name {
+            self.union_layouts
+                .get(&tag)
+                .ok_or_else(|| {
+                    self.error(format!(
+                        "a whole object needs an imported layout for `union {tag}`"
+                    ))
+                })?
+                .record_layout(&tag)
+        } else {
+            return Ok(None);
+        };
+        Ok(Some(std::sync::Arc::new(RecordRangeLayout { layout })))
+    }
+
+    /// One complete object at `base`.
+    fn object_segment(
         base: ProgramExpression,
-        struct_name: String,
-    ) -> Result<ContractSegment, ClickError> {
-        let layout = self.struct_layouts.get(&struct_name).ok_or_else(|| {
-            self.error(format!(
-                "a whole object needs an imported layout for `struct {struct_name}`"
-            ))
-        })?;
+        layout: std::sync::Arc<RecordRangeLayout>,
+    ) -> ContractSegment {
         // A symbolic struct's object is its `sizeof` bytes from `p`.
-        if let crate::kernel::LayoutSize::Of(symbolic) = layout.size() {
+        if let crate::kernel::LayoutSize::Of(symbolic) = layout.layout.size() {
             let start = crate::kernel::program_expression::uint64_literal(0);
             let end = symbolic.size_expression();
             let surface_base = SyntaxTerm::ProgramExpression(base.clone());
             // The range is in bytes, as its `sizeof` end says; the base keeps
             // the pointer's own bounds.
-            return Ok(ContractSegment {
+            return ContractSegment {
                 element_type: None,
                 uninitialized: false,
                 state: ContractSegmentState::Current,
@@ -15177,26 +14619,17 @@ impl Parser {
                     start: SyntaxTerm::ProgramExpression(start),
                     end: SyntaxTerm::ProgramExpression(end),
                 },
-            });
+            };
         }
-        if layout.size_bytes() % 4 != 0 {
-            return Err(self.error(format!(
-                "a whole object cannot represent the {}-byte `struct {struct_name}` as an int32-aligned memory segment",
-                layout.size_bytes()
-            )));
-        }
-        Ok(ContractSegment {
+        ContractSegment {
             element_type: None,
             uninitialized: false,
             state: ContractSegmentState::Current,
             base,
             start: crate::kernel::program_expression::int32_literal(0),
-            end: crate::kernel::program_expression::int32_literal(layout.size_bytes() / 4),
-            surface: ContractSegmentSurface::Object(std::sync::Arc::new(StructRangeLayout {
-                name: struct_name,
-                layout: layout.clone(),
-            })),
-        })
+            end: crate::kernel::program_expression::int32_literal(1),
+            surface: ContractSegmentSurface::Object(layout),
+        }
     }
 
     fn aggregate_field_segments(
@@ -15206,7 +14639,7 @@ impl Parser {
         field_name: &str,
         field: &ResolvedField,
     ) -> Result<Vec<ContractSegment>, ClickError> {
-        let Some(struct_name) = field.struct_name.as_deref() else {
+        let Some(struct_name) = field.interface_type.base_type().struct_name() else {
             return Err(self.error(format!(
                 "aggregate field `{field_name}` has no embedded struct layout"
             )));
@@ -15223,19 +14656,12 @@ impl Parser {
             }
             segments
         };
-        if let Some(element_width) = field.array_element_width {
-            let shape = field.array_shape.as_deref().ok_or_else(|| {
-                self.error(format!(
-                    "embedded struct array field `{field_name}` has no shape metadata"
-                ))
-            })?;
-            let element_count = shape.iter().try_fold(1u32, |count, length| {
-                count.checked_mul(*length).ok_or_else(|| {
-                    self.error(format!(
-                        "embedded struct array field `{field_name}` is too large"
-                    ))
-                })
-            })?;
+        if let Some(element_width) = field.array_element_width() {
+            let (_, element_count) = field
+                .interface_type
+                .flat_array_parts()
+                .expect("struct array");
+            let shape = &field.interface_type.array_shape().expect("struct array");
             let mut segments = Vec::new();
             for flat_index in 0..element_count {
                 let element_offset = flat_index.checked_mul(element_width).ok_or_else(|| {
@@ -15279,11 +14705,12 @@ impl Parser {
             let resolved = self.resolve_struct_field_metadata(struct_name, field_name)?;
             let full_name = format!("{name_prefix}.{field_name}");
             if let Some(nested_name) = resolved
-                .struct_name
-                .as_deref()
-                .filter(|_| !resolved.interface_type.is_pointer())
+                .interface_type
+                .base_type()
+                .struct_name()
+                .filter(|_| !resolved.interface_type.is_thin_pointer())
             {
-                if resolved.array_element_width.is_some() {
+                if resolved.array_element_width().is_some() {
                     self.append_aggregate_array_leaf_segments(
                         segments,
                         base.clone(),
@@ -15308,7 +14735,7 @@ impl Parser {
                 }
                 continue;
             }
-            if resolved.union_name.is_some() {
+            if resolved.interface_type.union_name().is_some() {
                 return Err(self.error(format!(
                     "aggregate field `{full_name}` contains an unsupported union"
                 )));
@@ -15347,21 +14774,16 @@ impl Parser {
         struct_name: &str,
         name_prefix: &str,
     ) -> Result<(), ClickError> {
-        let element_width = field.array_element_width.ok_or_else(|| {
+        let element_width = field.array_element_width().ok_or_else(|| {
             self.error(format!(
                 "aggregate field `{name_prefix}` has no element width"
             ))
         })?;
-        let shape = field.array_shape.as_deref().ok_or_else(|| {
-            self.error(format!(
-                "aggregate field `{name_prefix}` has no shape metadata"
-            ))
-        })?;
-        let element_count = shape.iter().try_fold(1u32, |count, length| {
-            count
-                .checked_mul(*length)
-                .ok_or_else(|| self.error(format!("aggregate field `{name_prefix}` is too large")))
-        })?;
+        let (_, element_count) = field
+            .interface_type
+            .flat_array_parts()
+            .expect("struct array");
+        let shape = &field.interface_type.array_shape().expect("struct array");
         for flat_index in 0..element_count {
             let offset =
                 base_offset
@@ -15402,11 +14824,9 @@ impl Parser {
                 start: crate::kernel::program_expression::int32_literal(0),
                 end: crate::kernel::program_expression::int32_literal(1),
                 surface: ContractSegmentSurface::Field {
-                    value_bytes: None,
                     base: surface_base.map(Box::new),
                     name: field_name.to_string(),
-                    element_width: None,
-                    element_type: None,
+                    ty: None,
                 },
             });
         };
@@ -15425,21 +14845,7 @@ impl Parser {
         field_name: &str,
         field: &ResolvedField,
     ) -> ContractSegment {
-        let array = match field.interface_type {
-            InterfaceType::Int32Array(length) => Some((length, 4, ProgramType::Int32)),
-            InterfaceType::Int64Array(_, length) => Some((length, 8, ProgramType::Int64)),
-            InterfaceType::Int128Array(length) => Some((length, 16, ProgramType::Int128)),
-            InterfaceType::UInt64Array(_, length) => Some((length, 8, ProgramType::UInt64)),
-            InterfaceType::UInt128Array(length) => Some((length, 16, ProgramType::UInt128)),
-            InterfaceType::CharArray(crate::languages::c::syntax::PlainChar::Unsigned, length)
-            | InterfaceType::UInt8Array(length) => Some((length, 1, ProgramType::UInt8)),
-            InterfaceType::CharArray(crate::languages::c::syntax::PlainChar::Signed, length)
-            | InterfaceType::Int8Array(length) => Some((length, 1, ProgramType::Int8)),
-            InterfaceType::Float32Array(length) => Some((length, 4, ProgramType::Float32)),
-            InterfaceType::Float64Array(length) => Some((length, 8, ProgramType::Float64)),
-            _ => None,
-        };
-        if let Some((length, element_width, element_type)) = array {
+        if let Some((_, length)) = field.interface_type.flat_array_parts() {
             let field_base =
                 crate::kernel::program_expression::pointer_offset_bytes(base, field.offset);
             return ContractSegment {
@@ -15457,24 +14863,13 @@ impl Parser {
                 start: crate::kernel::program_expression::int32_literal(0),
                 end: crate::kernel::program_expression::int32_literal(length),
                 surface: ContractSegmentSurface::Field {
-                    value_bytes: None,
                     base: surface_base.map(Box::new),
                     name: field_name.to_string(),
-                    element_width: Some(element_width),
-                    element_type: Some(element_type),
+                    ty: Some(field.interface_type.to_kernel_type()),
                 },
             };
         }
-        let element_width = match field.interface_type {
-            InterfaceType::Char(_) => 1,
-            InterfaceType::UInt8 => 1,
-            InterfaceType::Int8 => 1,
-            InterfaceType::Int16 | InterfaceType::UInt16 => 2,
-            InterfaceType::Int64(_) | InterfaceType::UInt64(_) => 8,
-            InterfaceType::Float32 => 4,
-            InterfaceType::Float64 => 8,
-            _ => 4,
-        };
+        let element_width = field.interface_type.to_kernel_type().byte_width();
         let Some(offset_bytes) = field.offset_bytes() else {
             // A symbolic layout's field, at its `offsetof`. A value of an
             // abstract type is the bytes of its extent, as a dereference of
@@ -15497,9 +14892,7 @@ impl Parser {
                     surface: ContractSegmentSurface::Field {
                         base: surface_base.map(Box::new),
                         name: field_name.to_string(),
-                        element_width: Some(1),
-                        element_type: Some(ProgramType::UInt8),
-                        value_bytes: None,
+                        ty: Some(field.interface_type.to_kernel_type()),
                     },
                 };
             }
@@ -15515,9 +14908,7 @@ impl Parser {
                 surface: ContractSegmentSurface::Field {
                     base: surface_base.map(Box::new),
                     name: field_name.to_string(),
-                    element_width: Some(element_width),
-                    element_type: Some(field.interface_type.to_kernel_type()),
-                    value_bytes: Some(element_width),
+                    ty: Some(field.interface_type.to_kernel_type()),
                 },
             };
         };
@@ -15533,12 +14924,7 @@ impl Parser {
             surface: ContractSegmentSurface::Field {
                 base: surface_base.map(Box::new),
                 name: field_name.to_string(),
-                // Non-array fields use their ABI width as the resource slot
-                // width. Smaller integer fields retain their natural
-                // two-byte/one-byte units so a typed load is covered exactly.
-                element_width: Some(element_width),
-                element_type: Some(field.interface_type.to_kernel_type()),
-                value_bytes: Some(element_width),
+                ty: Some(field.interface_type.to_kernel_type()),
             },
         }
     }
@@ -15585,51 +14971,39 @@ impl Parser {
         }
         let struct_name = match &base {
             CExpression::Variable(base_name) => self.binding_struct_name(base_name),
-            CExpression::Field {
-                field_struct_name, ..
-            } => field_struct_name.as_ref(),
-            CExpression::AggregateAddress { struct_name, .. } => Some(struct_name),
-            CExpression::Cast { struct_name, .. } => struct_name.as_ref(),
+            CExpression::Field { field_type, .. } => {
+                field_type.pointee().and_then(InterfaceType::struct_name)
+            }
+            CExpression::AggregateAddress { struct_name, .. } => Some(struct_name.as_str()),
+            CExpression::Cast { interface_type, .. } => interface_type
+                .pointee()
+                .and_then(InterfaceType::struct_name),
             _ => None,
         };
         if let Some(struct_name) = struct_name {
             let field = self.resolve_struct_field_metadata(struct_name, field_name)?;
             let pointer = self.offset_c_field_pointer(base.clone(), field.offset.concrete());
-            return Ok(Some(if let Some(union_name) = field.union_name {
-                CExpression::UnionAddress {
-                    pointer: Box::new(pointer),
-                    union_name,
-                }
-            } else if field.interface_type == InterfaceType::Int32 {
-                if let Some(struct_name) = field.struct_name {
+            return Ok(Some(
+                if let Some(union_name) = field.interface_type.union_name() {
+                    CExpression::UnionAddress {
+                        pointer: Box::new(pointer),
+                        union_name: union_name.to_owned(),
+                    }
+                } else if let Some(struct_name) = field.interface_type.struct_name() {
                     CExpression::AggregateAddress {
                         pointer: Box::new(pointer),
-                        struct_name,
+                        struct_name: struct_name.to_owned(),
                     }
                 } else {
                     CExpression::Field {
                         pointer: Box::new(pointer),
                         field_type: field.interface_type,
                         pointee_constant: field.pointee_constant,
-                        field_struct_name: None,
-                        function_pointer_signature: None,
-                        array_shape: None,
                         source: None,
                         access_class: None,
                     }
-                }
-            } else {
-                CExpression::Field {
-                    pointer: Box::new(pointer),
-                    field_type: field.interface_type,
-                    pointee_constant: field.pointee_constant,
-                    field_struct_name: field.struct_name,
-                    function_pointer_signature: field.function_pointer_signature.clone(),
-                    array_shape: field.array_shape,
-                    source: None,
-                    access_class: None,
-                }
-            }));
+                },
+            ));
         }
         if let CExpression::UnionAddress { union_name, .. } = &base {
             let field = self.resolve_union_field_metadata(union_name, field_name)?;
@@ -15677,39 +15051,20 @@ impl Parser {
     /// the layout through an entry-state or recorded-state wrapper. The
     /// pointer value may come from another state while a later field load
     /// still reads the surrounding state.
-    fn binding_struct_name(&self, binding: &crate::kernel::BindingName) -> Option<&String> {
+    fn binding_struct_name(&self, binding: &crate::kernel::BindingName) -> Option<&str> {
         match binding {
             crate::kernel::BindingName::ReferenceCarrier(referent) => {
                 self.binding_struct_name(referent)
             }
             crate::kernel::BindingName::ContractException => None,
-            crate::kernel::BindingName::Generated(id) => match self.let_operands.types.get(id) {
-                Some(ClickType::CObjectPointer { struct_name, .. }) => Some(struct_name),
-                _ => None,
-            },
-            crate::kernel::BindingName::ContractResult => self
-                .names
-                .struct_params
-                .get("result")
-                .or_else(|| self.names.aggregate_objects.get("result")),
-            crate::kernel::BindingName::Static(id) => {
-                self.local_bindings.statics.get(id)?.struct_name.as_ref()
+            crate::kernel::BindingName::Generated(id) => {
+                self.let_operands.types.get(id)?.pointed_struct()
             }
-            crate::kernel::BindingName::Local(id) => self
-                .local_bindings
-                .declarations
-                .get(id)?
-                .struct_name
-                .as_ref(),
-            crate::kernel::BindingName::Named(name) => self
-                .names
-                .struct_params
-                .get(name)
-                .or_else(|| self.names.aggregate_objects.get(name))
-                .or_else(|| {
-                    self.qualified_object(name)
-                        .and_then(|object| object.struct_name.as_ref())
-                }),
+            crate::kernel::BindingName::ContractResult => self.named_struct("result"),
+            crate::kernel::BindingName::Static(_) | crate::kernel::BindingName::Local(_) => {
+                self.local_bindings.info(binding)?.struct_name()
+            }
+            crate::kernel::BindingName::Named(name) => self.named_struct(name),
         }
     }
     fn binding_is_aggregate(&self, binding: &crate::kernel::BindingName) -> bool {
@@ -15724,28 +15079,16 @@ impl Parser {
                 .local_bindings
                 .statics
                 .get(id)
-                .is_some_and(|info| info.aggregate),
+                .is_some_and(|info| info.aggregate()),
             crate::kernel::BindingName::Local(id) => self
                 .local_bindings
                 .declarations
                 .get(id)
-                .is_some_and(|info| info.aggregate),
+                .is_some_and(|info| info.aggregate()),
             crate::kernel::BindingName::Named(name) => {
                 self.names.aggregate_objects.contains_key(name)
             }
         }
-    }
-
-    /// Whether `pointer` is a struct double pointer's slot, whose `*`
-    /// reads a pointer, not a struct.
-    fn contract_expression_designates_struct_pointer_slot(&self, pointer: &SyntaxTerm) -> bool {
-        matches!(pointer, SyntaxTerm::Binding(name)
-            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                crate::kernel::BindingName::Named(name),
-            )) if self
-                .names
-                .struct_params
-                .contains_key(&struct_pointer_pointer_key(name)))
     }
 
     /// The name of the datatype whose one constructor is a value of struct
@@ -15772,16 +15115,15 @@ impl Parser {
                 )));
             }
             fields.push(match field.struct_name() {
-                Some(nested) if !field.interface_type().is_pointer() => {
+                Some(nested) if !field.interface_type().is_thin_pointer() => {
                     let nested = nested.to_string();
                     AlgebraicFieldType::Algebraic {
                         name: self.struct_value_type(&nested)?,
                         arguments: Vec::new(),
                     }
                 }
-                pointee => AlgebraicFieldType::C {
+                _ => AlgebraicFieldType::C {
                     interface_type: field.interface_type(),
-                    struct_name: pointee.map(str::to_string),
                     object_class: None,
                 },
             });
@@ -15846,8 +15188,8 @@ impl Parser {
         {
             return Ok(Alignment::Of(parameter));
         }
-        match &parsed_type.struct_name {
-            Some(name) if !parsed_type.struct_pointer => struct_alignment(self, name),
+        match parsed_type.interface_type.struct_name() {
+            Some(name) => struct_alignment(self, name),
             _ => Ok(Alignment::Bytes(
                 parsed_type.interface_type.abi_alignment_bytes(),
             )),
@@ -15861,10 +15203,7 @@ impl Parser {
         } else {
             self.parse_type()?
         };
-        let Some(name) = parsed_type
-            .struct_name
-            .filter(|_| !parsed_type.struct_pointer)
-        else {
+        let Some(name) = parsed_type.interface_type.struct_name() else {
             return Err(self.error("`offsetof` expects a record type"));
         };
         self.expect(Token::Comma)?;
@@ -15872,7 +15211,7 @@ impl Parser {
         self.expect(Token::RParen)?;
         let layout = self
             .struct_layouts
-            .get(&name)
+            .get(name)
             .ok_or_else(|| self.error(format!("unknown struct declaration `{name}`")))?;
         let offset = layout
             .field(&field)
@@ -15982,9 +15321,9 @@ impl Parser {
         }))
     }
 
-    /// A by-value struct parameter compared whole, `value` or `old(value)`,
-    /// is its struct value: the constructor of `value.field` for each field.
-    /// Anything else is itself.
+    /// A by-value struct parameter or result compared whole denotes the
+    /// constructor applied to each field. A local object's nominal type
+    /// supports field selection but gives it no such contract value.
     fn by_value_struct_value(&mut self, operand: SyntaxTerm) -> Result<SyntaxTerm, ClickError> {
         let wrapped = |inner: SyntaxTerm, outer: &SyntaxTerm| match outer {
             SyntaxTerm::Old(_) => SyntaxTerm::Old(Box::new(inner)),
@@ -16010,27 +15349,19 @@ impl Parser {
         else {
             return Ok(operand);
         };
-        let Some(struct_name) = self.names.struct_params.get(name).cloned() else {
-            return Ok(operand);
-        };
-        let by_value = if name == "result" {
-            // The function's own result, a struct by value: never a local
-            // of that name, which is a struct pointer.
-            self.current_aggregate_result
-                || matches!(
-                    self.current_result_interface_type,
-                    Some(InterfaceType::UInt8Array(_) | InterfaceType::Parameter(_))
-                )
-        } else {
-            self.names
-                .program_parameter_types
-                .get(name)
-                .is_some_and(|ty| !ty.is_pointer())
-        };
-        if !by_value || !self.struct_layouts.contains_key(&struct_name) {
+        if name != "result" && !self.names.program_parameter_types.contains_key(name) {
             return Ok(operand);
         }
-        let value = self.struct_value_expression(place.clone(), &struct_name)?;
+        let Some(struct_name) = self
+            .named_operand_type(name)
+            .and_then(InterfaceType::struct_name)
+        else {
+            return Ok(operand);
+        };
+        if !self.struct_layouts.contains_key(struct_name) {
+            return Ok(operand);
+        }
+        let value = self.struct_value_expression(place.clone(), struct_name)?;
         Ok(wrapped(value, &operand))
     }
 
@@ -16063,20 +15394,14 @@ impl Parser {
             let field = self.resolve_struct_field_metadata(struct_name, &field_name)?;
             let pointer = self.member_field_pointer(base.clone(), &field);
             let access = SyntaxTerm::Field {
-                pointee_struct: field
-                    .struct_name
-                    .clone()
-                    .filter(|_| field.interface_type.is_pointer()),
                 base: Box::new(surface_base.clone()),
                 field: field_name,
                 field_type: field.value_type(),
                 lowered: lowered_field_expression(pointer, &field),
                 offset_bytes: field.offset,
             };
-            arguments.push(match &field.struct_name {
-                Some(nested) if !field.interface_type.is_pointer() => {
-                    self.struct_value_expression(access, nested)?
-                }
+            arguments.push(match field.interface_type.struct_name() {
+                Some(nested) => self.struct_value_expression(access, nested)?,
                 _ => access,
             });
         }
@@ -16087,33 +15412,51 @@ impl Parser {
         })
     }
 
+    fn named_struct(&self, name: &str) -> Option<&str> {
+        if let Some(ty) = self.named_operand_type(name) {
+            return ty
+                .pointee()
+                .or_else(|| ty.array_leaf_type())
+                .unwrap_or(ty)
+                .struct_name();
+        }
+        self.names
+            .aggregate_objects
+            .get(name)
+            .map(String::as_str)
+            .or_else(|| self.qualified_object(name)?.struct_name())
+    }
+
+    // A Rust reference to a box stores the box pointer. The implicit
+    // dereference for field access applies to precisely this extra layer.
+    fn rust_boxed_record(&self, expression: &SyntaxTerm) -> Option<&'static str> {
+        if self.language != SourceLanguage::Rust || self.peek() != Some(&Token::Dot) {
+            return None;
+        }
+        self.machine_operand_type(expression)?
+            .pointee()?
+            .pointee()?
+            .struct_name()
+    }
+
+    fn contract_expression_union_name(&self, expression: &SyntaxTerm) -> Option<String> {
+        let ty = self.machine_operand_type(expression)?;
+        ty.pointee().unwrap_or(ty).union_name().map(str::to_owned)
+    }
+
     fn contract_expression_struct_name(&self, expression: &SyntaxTerm) -> Option<String> {
         crate::instrumentation::record_deterministic_work(1);
         match expression {
-            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                binding @ (crate::kernel::BindingName::ReferenceCarrier(_)
-                | crate::kernel::BindingName::Local(_)
-                | crate::kernel::BindingName::Static(_)),
-            )) => self.binding_struct_name(binding).cloned(),
-            SyntaxTerm::CUnary {
-                op: CUnaryOp::Cast(CastShape { pointee_struct, .. }),
-                ..
+            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(binding)) => {
+                self.binding_struct_name(binding).map(str::to_owned)
             }
-            | SyntaxTerm::ProgramExpression(ProgramExpression::Cast { pointee_struct, .. }) => {
-                pointee_struct.clone()
+            SyntaxTerm::Binding(name) | SyntaxTerm::ProgramBinding(name) => {
+                self.named_struct(name).map(str::to_owned)
             }
             SyntaxTerm::QualifiedC { name, .. } => self
-                .qualified_object(name)
-                .and_then(|object| object.struct_name.clone()),
-            SyntaxTerm::Binding(name)
-            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                crate::kernel::BindingName::Named(name),
-            )) => self
-                .names
-                .struct_params
-                .get(name)
-                .or_else(|| self.names.aggregate_objects.get(name))
-                .cloned(),
+                .qualified_object(name)?
+                .struct_name()
+                .map(str::to_owned),
             SyntaxTerm::Field { base, field, .. } => {
                 let struct_name = self.contract_expression_struct_name(base)?;
                 // Only nominal identity is needed here. Read the exact
@@ -16130,7 +15473,10 @@ impl Parser {
             | SyntaxTerm::At {
                 expression: inner, ..
             } => self.contract_expression_struct_name(inner),
-            _ => None,
+            _ => {
+                let ty = self.machine_operand_type(expression)?;
+                ty.pointee().unwrap_or(ty).struct_name().map(str::to_owned)
+            }
         }
     }
 
@@ -16196,11 +15542,6 @@ impl Parser {
         Ok(ResolvedField {
             interface_type: field.interface_type(),
             pointee_constant: field.pointee_is_constant(),
-            struct_name: field.struct_name().map(str::to_string),
-            union_name: field.union_name().map(str::to_string),
-            function_pointer_signature: field.function_pointer_signature().cloned(),
-            array_element_width: field.array_element_width(),
-            array_shape: field.array_shape().map(|shape| shape.to_vec()),
             offset: field.offset(),
             byte_width: field.byte_width(),
             slot_end_bytes,
@@ -16226,11 +15567,6 @@ impl Parser {
         Ok(ResolvedField {
             interface_type: field.interface_type(),
             pointee_constant: field.pointee_is_constant(),
-            struct_name: None,
-            union_name: None,
-            function_pointer_signature: None,
-            array_element_width: None,
-            array_shape: field.array_shape().map(<[u32]>::to_vec),
             offset: field.offset_bytes().into(),
             byte_width: field.byte_width(),
             slot_end_bytes: layout.size_bytes(),
@@ -16243,39 +15579,23 @@ impl Parser {
         let Some(offset_bytes) = field.offset_bytes() else {
             return Ok(());
         };
-        if field.array_element_width.is_some() {
+        if field.array_element_width().is_some() {
             return Err(
                 self.error("arrays of embedded structs require an index before a resource segment")
             );
         }
-        if field.interface_type == InterfaceType::Int32
-            && (field.struct_name.is_some() || field.union_name.is_some())
-        {
+        if matches!(
+            field.interface_type,
+            InterfaceType::Struct(_) | InterfaceType::Union(_)
+        ) {
             return Err(self.error(
                 "aggregate struct and union field places are not supported; name a leaf field instead",
             ));
         }
-        if matches!(
-            field.interface_type,
-            InterfaceType::Int32Array(_)
-                | InterfaceType::CharArray(_, _)
-                | InterfaceType::UInt8Array(_)
-                | InterfaceType::Int128Array(_)
-                | InterfaceType::Int64Array(_, _)
-                | InterfaceType::UInt128Array(_)
-                | InterfaceType::UInt64Array(_, _)
-                | InterfaceType::Float32Array(_)
-                | InterfaceType::Float64Array(_)
-        ) {
-            let width = match field.interface_type {
-                InterfaceType::Int64Array(_, _)
-                | InterfaceType::UInt64Array(_, _)
-                | InterfaceType::Float64Array(_) => 8,
-                InterfaceType::Int128Array(_) | InterfaceType::UInt128Array(_) => 16,
-                InterfaceType::Int32Array(_) => 4,
-                _ => 1,
-            };
-            if !offset_bytes.is_multiple_of(width)
+        if let Some(element) = field.interface_type.array_leaf_type() {
+            let width = element.abi_size_bytes();
+            if width == 0
+                || !offset_bytes.is_multiple_of(width)
                 || field.slot_end_bytes < offset_bytes
                 || !(field.slot_end_bytes - offset_bytes).is_multiple_of(width)
             {
@@ -16283,50 +15603,14 @@ impl Parser {
             }
             return Ok(());
         }
-        if matches!(
-            field.interface_type,
-            InterfaceType::Int16 | InterfaceType::UInt16
-        ) {
-            if !offset_bytes.is_multiple_of(2)
-                || field.byte_width != 2
-                || field.slot_end_bytes < offset_bytes
-                || !(field.slot_end_bytes - offset_bytes).is_multiple_of(2)
-            {
-                return Err(self.error("16-bit field places require two-byte alignment and width"));
-            }
-            return Ok(());
-        }
-        if matches!(
-            field.interface_type,
-            InterfaceType::Int64(_) | InterfaceType::UInt64(_)
-        ) {
-            if !offset_bytes.is_multiple_of(8)
-                || field.byte_width != 8
-                || field.slot_end_bytes < offset_bytes
-                || !(field.slot_end_bytes - offset_bytes).is_multiple_of(8)
-            {
-                return Err(
-                    self.error("64-bit field places require eight-byte alignment and width")
-                );
-            }
-            return Ok(());
-        }
-        if matches!(
-            field.interface_type,
-            InterfaceType::Int8 | InterfaceType::Char(_) | InterfaceType::UInt8
-        ) {
-            if field.byte_width != 1 || field.slot_end_bytes < offset_bytes {
-                return Err(self.error("byte field places require one-byte width"));
-            }
-            return Ok(());
-        }
-        if !offset_bytes.is_multiple_of(4)
-            || !field.byte_width.is_multiple_of(4)
-            || !field.slot_end_bytes.is_multiple_of(4)
+        let width = field.interface_type.to_kernel_type().byte_width();
+        if width == 0
+            || field.byte_width != width
+            || !offset_bytes.is_multiple_of(width)
+            || field.slot_end_bytes < offset_bytes
+            || !(field.slot_end_bytes - offset_bytes).is_multiple_of(width)
         {
-            return Err(
-                self.error("field places currently require int32-aligned offsets and widths")
-            );
+            return Err(self.error("field place does not span aligned cells of its declared type"));
         }
         Ok(())
     }
@@ -16443,7 +15727,9 @@ impl Parser {
         )?;
         matches!(
             source.to_kernel_type(),
-            ProgramType::VoidPointer | ProgramType::UInt8Pointer | ProgramType::Int8Pointer
+            ProgramType::Pointer(interned!(ProgramType::Void))
+                | ProgramType::Pointer(interned!(ProgramType::UInt8))
+                | ProgramType::Pointer(interned!(ProgramType::Int8))
         )
         .then(|| {
             self.struct_layouts
@@ -16475,15 +15761,15 @@ impl Parser {
         if matches!(
             operand,
             ProgramExpression::Cast {
-                target_type: ProgramType::VoidPointer
-                    | ProgramType::UInt8Pointer
-                    | ProgramType::Int8Pointer,
+                target_type: ProgramType::Pointer(interned!(ProgramType::Void))
+                    | ProgramType::Pointer(interned!(ProgramType::UInt8))
+                    | ProgramType::Pointer(interned!(ProgramType::Int8)),
                 ..
             }
         ) {
             return Ok(());
         }
-        if matches!(operand, ProgramExpression::Variable(name) if name.named().is_none() && name.program_type() == Some(ProgramType::VoidPointer))
+        if matches!(operand, ProgramExpression::Variable(name) if name.named().is_none() && name.program_type() == Some(ProgramType::Void.ptr()))
         {
             return Ok(());
         }
@@ -16491,9 +15777,9 @@ impl Parser {
             ProgramExpression::Variable(name) => name.named(),
             _ => None,
         };
-        let Some(name) =
-            name.filter(|name| self.names.contains(NameKind::VoidPointerParameter, name))
-        else {
+        let Some(name) = name.filter(|name| {
+            self.names.program_parameter_types.get(*name) == Some(&InterfaceType::Void.ptr())
+        }) else {
             return Err(self.error(
                 "a struct pointer cast applies to a `void *` parameter of the function under contract",
             ));
@@ -16571,7 +15857,7 @@ impl Parser {
         if parsed.reference {
             return Err(self.error("`load<T>` reads an object; `T` cannot be a reference"));
         }
-        if parsed.struct_name.is_some() && !parsed.struct_pointer {
+        if parsed.interface_type.struct_name().is_some() {
             return Err(self.error(
                 "`load<T>` reads a scalar, a pointer, or a function pointer; read a struct's fields",
             ));
@@ -16581,9 +15867,9 @@ impl Parser {
             && self.tokens.get(self.position + 2) == Some(&Token::RParen)
         {
             self.position += 3;
-            (self.parse_function_pointer_signature_tail(parsed)?.0, false)
+            (self.parse_function_pointer_signature_tail(parsed)?, false)
         } else {
-            if parsed.constant && !parsed.interface_type.is_pointer() {
+            if parsed.constant && !parsed.interface_type.is_thin_pointer() {
                 return Err(self.error("`const` in `load<T>` qualifies a pointer's pointee"));
             }
             (parsed.interface_type, parsed.pointee_constant)
@@ -16616,7 +15902,7 @@ impl Parser {
         let target_type = parsed_type.interface_type.to_kernel_type();
         if parsed_type.reference
             || parsed_type.constant
-            || (!target_type.is_pointer() && (constant || volatile))
+            || (!target_type.is_thin_pointer() && (constant || volatile))
         {
             return Err(self.error("contract cast qualifiers apply to a pointer's pointee"));
         }
@@ -16652,10 +15938,9 @@ impl Parser {
             source_operand,
             ProgramExpression::Cast {
                 expression: Box::new(operand),
-                target_type: ProgramType::Int32Pointer,
+                target_type: ProgramType::struct_type(&cast.struct_name).ptr(),
                 integer_mode: crate::kernel::IntegerCastMode::Standard,
                 pointee_struct_size,
-                pointee_struct: Some(cast.struct_name),
                 pointee_volatile: false,
                 pointee_constant: cast.pointee_constant,
                 explicit_qualification: false,
@@ -16684,13 +15969,13 @@ impl Parser {
                 pointer,
                 value_type,
                 ..
-            } if value_type.is_pointer() => Self::is_recorded_pointer_source(pointer),
+            } if value_type.is_thin_pointer() => Self::is_recorded_pointer_source(pointer),
             SyntaxTerm::Field { base, .. } => Self::is_recorded_pointer_source(base),
             SyntaxTerm::CUnary { operand, op }
                 if matches!(op, CUnaryOp::PointerOffsetBytes(_))
                     || op
                         .cast()
-                        .is_some_and(|shape| shape.target_type.is_pointer()) =>
+                        .is_some_and(|shape| shape.target_type.is_thin_pointer()) =>
             {
                 Self::is_recorded_pointer_source(operand)
             }
@@ -16727,7 +16012,7 @@ impl Parser {
         if historical && !numeric_target {
             return Err(self.error("scalar cast expects a current expression; put old(...) around the whole cast for an entry-state value"));
         }
-        if target_type == ProgramType::VoidPointer && !recorded_pointer_source {
+        if target_type == ProgramType::Void.ptr() && !recorded_pointer_source {
             let expression = contract_expression_as_program_expression(&operand)
                 .unwrap_or(crate::kernel::program_expression::int32_literal(0));
             crate::surface::validation::validate_void_pointer_cast_source(
@@ -16767,7 +16052,7 @@ impl Parser {
                 })
                 .collect::<Vec<_>>()
                 .join(" ");
-            return Err(self.legacy_cast_error(&target, target_type.is_pointer()));
+            return Err(self.legacy_cast_error(&target, target_type.is_thin_pointer()));
         }
         if self.peek() == Some(&Token::Minus) {
             self.check_unary_nesting_limit(depth)?;
@@ -16803,7 +16088,6 @@ impl Parser {
             // its address.
             if let Some(struct_name) = self.contract_expression_struct_name(&pointer)
                 && self.struct_layouts.contains_key(&struct_name)
-                && !self.contract_expression_designates_struct_pointer_slot(&pointer)
             {
                 return self.struct_value_expression(pointer, &struct_name);
             }
@@ -16871,9 +16155,7 @@ impl Parser {
                 // `&p->f` (`design/pointer-subobject-bounds.md`), so a
                 // contract's `&pair->second` is the program's pointer value
                 // and is not equal to `&pair->first + 1`.
-                if let ProgramExpression::TypedLoad { value_type, .. } = lowered
-                    && value_type.pointer_to().is_some()
-                {
+                if let ProgramExpression::TypedLoad { .. } = lowered {
                     let address =
                         ProgramExpression::AddressOf(Box::new(contract_member_lvalue(lowered)));
                     return Ok(SyntaxTerm::CUnary {
@@ -17017,7 +16299,7 @@ impl Parser {
         {
             let name = name.clone();
             let carrier = self.reference_binding_carrier(&name);
-            let is_struct = self.names.struct_params.contains_key(carrier.source_name());
+            let is_struct = self.named_struct(carrier.source_name()).is_some();
             if is_struct && !matches!(self.peek(), Some(Token::Arrow | Token::Dot)) {
                 return Err(self.error(format!(
                     "`{name}` is a struct reference; name a field as `{name}.field`, or its address as `&{name}`"
@@ -17039,6 +16321,14 @@ impl Parser {
         Ok(expression)
     }
 
+    fn has_contract_postfix(&self) -> bool {
+        match self.peek() {
+            Some(Token::LBracket | Token::Arrow | Token::Dot) => true,
+            Some(Token::LParen) => !self.certificate_operand_boundary,
+            _ => false,
+        }
+    }
+
     // Keep postfix metadata and field-lowering temporaries out of the
     // recursive expression parser frame. Nested `match` expressions only
     // retain this small dispatcher while their primary is parsed.
@@ -17054,70 +16344,18 @@ impl Parser {
             return self.parse_region_parameter_suffix(expression);
         }
         expression = self.resolve_reference_parameter(expression)?;
-        let mut struct_name = match &expression {
-            SyntaxTerm::Field { .. } => self.contract_expression_struct_name(&expression),
-            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                binding @ (crate::kernel::BindingName::ReferenceCarrier(_)
-                | crate::kernel::BindingName::Local(_)
-                | crate::kernel::BindingName::Static(_)),
-            )) => self.binding_struct_name(binding).cloned(),
-            SyntaxTerm::CUnary {
-                op: CUnaryOp::Cast(CastShape { pointee_struct, .. }),
-                ..
-            }
-            | SyntaxTerm::ProgramExpression(ProgramExpression::Cast { pointee_struct, .. }) => {
-                pointee_struct.clone()
-            }
-            SyntaxTerm::QualifiedC { name, .. } => self
-                .qualified_object(name)
-                .and_then(|object| object.struct_name.clone()),
-            SyntaxTerm::Binding(name)
-            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                crate::kernel::BindingName::Named(name),
-            )) => self
-                .names
-                .struct_params
-                .get(name)
-                .or_else(|| self.names.aggregate_objects.get(name))
-                .cloned(),
-            SyntaxTerm::Old(inner)
-            | SyntaxTerm::Exact(inner)
-            | SyntaxTerm::At {
-                expression: inner, ..
-            } => self.contract_expression_struct_name(inner),
-            _ => None,
+        // Plain bindings do not need any field or array layout queries.
+        if !self.has_contract_postfix() {
+            return Ok(expression);
+        }
+        let mut struct_name = self.contract_expression_struct_name(&expression);
+        let mut box_reference = if let Some(boxed) = self.rust_boxed_record(&expression) {
+            struct_name = Some(boxed.to_owned());
+            true
+        } else {
+            false
         };
-        // A struct double pointer indexes pointer slots, not struct objects.
-        if let SyntaxTerm::Binding(name)
-        | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-            crate::kernel::BindingName::Named(name),
-        )) = &expression
-            && self
-                .names
-                .struct_params
-                .contains_key(&struct_pointer_pointer_key(name))
-        {
-            struct_name = None;
-        }
-        // A Rust reference to a box, `b: &Box<S>`, is a `struct S**`, and
-        // `b.value` reads the field of the struct the box holds, as Rust's
-        // auto-dereference does: through one load of `b`.
-        let mut box_reference = false;
-        if self.language == SourceLanguage::Rust
-            && self.peek() == Some(&Token::Dot)
-            && let SyntaxTerm::Binding(name)
-            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                crate::kernel::BindingName::Named(name),
-            )) = &expression
-            && let Some(boxed) = self
-                .names
-                .struct_params
-                .get(&struct_pointer_pointer_key(name))
-        {
-            struct_name = Some(boxed.clone());
-            box_reference = true;
-        }
-        let mut union_name: Option<String> = None;
+        let mut union_name = self.contract_expression_union_name(&expression);
         let mut struct_array_element_width = match &expression {
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 binding @ (crate::kernel::BindingName::ReferenceCarrier(_)
@@ -17126,8 +16364,8 @@ impl Parser {
             )) => self
                 .local_bindings
                 .info(binding)
-                .filter(|info| info.array_shape.is_some())
-                .and_then(|info| info.struct_name.as_ref())
+                .filter(|info| info.ty.is_some_and(|ty| ty.array_length().is_some()))
+                .and_then(SourceBindingInfo::struct_name)
                 .and_then(|name| self.struct_layouts.get(name))
                 .and_then(|layout| layout.size().bytes()),
             SyntaxTerm::Binding(name)
@@ -17145,13 +16383,16 @@ impl Parser {
                 .flatten(),
             SyntaxTerm::QualifiedC { name, .. } => self
                 .qualified_object(name)
-                .filter(|object| object.struct_name.is_some() && object.array_shape.is_some())
-                .and_then(|object| object.struct_name.as_ref())
+                .filter(|object| {
+                    object.struct_name().is_some()
+                        && object.declaration.array_element_type().is_some()
+                })
+                .and_then(|object| object.struct_name())
                 .and_then(|name| self.struct_layouts.get(name))
                 .and_then(|layout| layout.size().bytes()),
             _ => None,
         };
-        let mut struct_array_shape = match &expression {
+        let mut struct_array_type = match &expression {
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 binding @ (crate::kernel::BindingName::ReferenceCarrier(_)
                 | crate::kernel::BindingName::Local(_)
@@ -17159,15 +16400,15 @@ impl Parser {
             )) => self
                 .local_bindings
                 .info(binding)
-                .filter(|info| info.struct_name.is_some())
-                .and_then(|info| info.array_shape.clone()),
+                .filter(|info| info.struct_name().is_some())
+                .and_then(|info| info.ty.filter(|ty| ty.array_length().is_some())),
             SyntaxTerm::QualifiedC { name, .. } => self
                 .qualified_object(name)
-                .filter(|object| object.struct_name.is_some())
-                .and_then(|object| object.array_shape.clone()),
+                .filter(|object| object.struct_name().is_some())
+                .and_then(|object| object.declaration.index_type()),
             _ => None,
         };
-        let mut scalar_array_shape = match &expression {
+        let mut scalar_array_type = match &expression {
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 binding @ (crate::kernel::BindingName::ReferenceCarrier(_)
                 | crate::kernel::BindingName::Local(_)
@@ -17175,31 +16416,24 @@ impl Parser {
             )) => self
                 .local_bindings
                 .info(binding)
-                .filter(|info| info.struct_name.is_none())
-                .and_then(|info| info.array_shape.clone()),
+                .filter(|info| info.struct_name().is_none())
+                .and_then(|info| info.ty.filter(|ty| ty.array_length().is_some())),
             SyntaxTerm::QualifiedC { name, .. } => self
                 .qualified_object(name)
-                .and_then(|object| object.array_shape.clone()),
+                .and_then(|object| object.declaration.index_type()),
             SyntaxTerm::Binding(name)
             | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(name),
             )) => self
                 .names
-                .global_array_shapes
+                .global_arrays
                 .get(name)
-                .map(|array| array.shape.clone()),
+                .and_then(|array| array.index_type()),
             _ => None,
         };
         let mut postfixes = 0;
         loop {
-            if self.certificate_operand_boundary && self.peek() == Some(&Token::LParen) {
-                return Ok(expression);
-            }
-
-            if !matches!(
-                self.peek(),
-                Some(Token::LBracket | Token::Arrow | Token::Dot | Token::LParen)
-            ) {
+            if !self.has_contract_postfix() {
                 return Ok(expression);
             }
             self.check_expression_chain_limit(postfixes)?;
@@ -17232,14 +16466,10 @@ impl Parser {
                 {
                     expression = self.parse_method_index(expression)?;
                 }
-                // A Rust slice's index `bytes[i]` reads through its data
-                // pointer, `bytes.as_ptr()`, as Rust's does.
+                // A Rust index reads through the data pointer, for both
+                // a fixed array reference and a wide slice.
                 Some(Token::LBracket)
-                    if let Some(data) = self.rust_slice_data(&expression)
-                        && !matches!(
-                            expression,
-                            SyntaxTerm::ProgramExpression(ProgramExpression::SliceData(_))
-                        ) =>
+                    if let Some(data) = self.rust_element_pointer(&expression, true) =>
                 {
                     expression = data;
                     postfixes -= 1;
@@ -17274,8 +16504,7 @@ impl Parser {
                                 self.error("struct array indices must be current C expressions")
                             })?;
                         let mut indexes = vec![source_index];
-                        while struct_array_shape.is_some() && self.peek() == Some(&Token::LBracket)
-                        {
+                        while struct_array_type.is_some() && self.peek() == Some(&Token::LBracket) {
                             self.position += 1;
                             let next_index = self.parse_contract_expression()?;
                             self.expect(Token::RBracket)?;
@@ -17284,12 +16513,17 @@ impl Parser {
                             )?;
                             indexes.push(next_index);
                         }
-                        let dimensions = struct_array_shape.clone().unwrap_or_else(|| vec![1]);
-                        let offset = if let Some(shape) = struct_array_shape.take() {
-                            if indexes.len() != shape.len() {
+                        let array_type = struct_array_type
+                            .take()
+                            .unwrap_or_else(|| ProgramType::struct_type(base_struct_name).ptr());
+                        let offset = if array_type.array_length().is_some() || indexes.len() > 1 {
+                            let strides = array_type
+                                .index_strides()
+                                .ok_or_else(|| self.error("array stride overflow"))?;
+                            if indexes.len() != strides.len() {
                                 return Err(self.error(format!(
                                     "multidimensional struct array field requires {} indices, got {}",
-                                    shape.len(),
+                                    strides.len(),
                                     indexes.len()
                                 )));
                             }
@@ -17301,7 +16535,7 @@ impl Parser {
                                             .expect("validated C index")
                                     })
                                     .collect(),
-                                &shape,
+                                &strides,
                             )
                         } else {
                             index
@@ -17313,31 +16547,24 @@ impl Parser {
                         expression = SyntaxTerm::ArrayIndex {
                             base: Box::new(expression),
                             indexes,
-                            dimensions,
+                            array_type,
                             lowered: {
-                                let address = ProgramExpression::Add(
+                                if !matches!(self.peek(), Some(Token::Arrow | Token::Dot)) {
+                                    return Err(self.error(format!(
+                                        "a subscript of `struct {base_struct_name}` yields a struct; name a field after the subscript"
+                                    )));
+                                }
+                                ProgramExpression::Add(
                                     Box::new(struct_byte_base(base)),
                                     Box::new(stride),
-                                );
-                                if matches!(self.peek(), Some(Token::Arrow | Token::Dot)) {
-                                    address
-                                } else {
-                                    // A bare struct subscript retains the legacy
-                                    // first-word read; a following field uses the
-                                    // byte-scaled address of the whole element.
-                                    ProgramExpression::TypedLoad {
-                                        pointer: Box::new(address),
-                                        value_type: crate::kernel::ProgramType::Int32,
-                                        volatile: false,
-                                        pointee_constant: false,
-                                        access_class: None,
-                                        source: Default::default(),
-                                    }
-                                }
+                                )
                             },
                         };
                         struct_array_element_width = None;
-                    } else if let Some(shape) = struct_array_shape.take() {
+                    } else if let Some(array_type) = struct_array_type.take() {
+                        let strides = array_type
+                            .index_strides()
+                            .ok_or_else(|| self.error("array stride overflow"))?;
                         contract_expression_as_program_expression(&index).ok_or_else(|| {
                             self.error("struct array indices must be current C expressions")
                         })?;
@@ -17353,10 +16580,10 @@ impl Parser {
                             )?;
                             indexes.push(next_index);
                         }
-                        if indexes.len() != shape.len() {
+                        if indexes.len() != strides.len() {
                             return Err(self.error(format!(
                                 "multidimensional scalar array field requires {} indices, got {}",
-                                shape.len(),
+                                strides.len(),
                                 indexes.len()
                             )));
                         }
@@ -17368,7 +16595,7 @@ impl Parser {
                                         .expect("validated C index")
                                 })
                                 .collect(),
-                            &shape,
+                            &strides,
                         );
                         // Keep the source rank of a multidimensional field
                         // access, as a global array access does: the
@@ -17378,25 +16605,17 @@ impl Parser {
                             Some(lowered_base) if indexes.len() > 1 => SyntaxTerm::ArrayIndex {
                                 base: Box::new(expression),
                                 indexes,
-                                dimensions: shape.clone(),
+                                array_type,
                                 lowered: ProgramExpression::Index(
-                                    Box::new(lowered_base),
+                                    Box::new(flattened_array_base(lowered_base, array_type)),
                                     Box::new(offset),
                                 ),
                             },
                             _ => {
                                 let offset = indexes
                                     .into_iter()
-                                    .enumerate()
-                                    .map(|(index, expression)| {
-                                        let stride = shape[index + 1..].iter().fold(
-                                            1u32,
-                                            |stride, dimension| {
-                                                stride
-                                                    .checked_mul(*dimension)
-                                                    .expect("validated array stride")
-                                            },
-                                        );
+                                    .zip(&strides)
+                                    .map(|(expression, &stride)| {
                                         if stride == 1 {
                                             expression
                                         } else {
@@ -17418,7 +16637,10 @@ impl Parser {
                         struct_name = None;
                         union_name = None;
                         struct_array_element_width = None;
-                    } else if let Some(shape) = scalar_array_shape.take() {
+                    } else if let Some(array_type) = scalar_array_type.take() {
+                        let strides = array_type
+                            .index_strides()
+                            .ok_or_else(|| self.error("array stride overflow"))?;
                         contract_expression_as_program_expression(&index).ok_or_else(|| {
                             self.error("global array indices must be current C expressions")
                         })?;
@@ -17434,10 +16656,10 @@ impl Parser {
                             )?;
                             indexes.push(next_index);
                         }
-                        if indexes.len() != shape.len() {
+                        if indexes.len() != strides.len() {
                             return Err(self.error(format!(
                                 "multidimensional global array requires {} indices, got {}",
-                                shape.len(),
+                                strides.len(),
                                 indexes.len()
                             )));
                         }
@@ -17453,14 +16675,14 @@ impl Parser {
                                         .expect("validated C index")
                                 })
                                 .collect(),
-                            &shape,
+                            &strides,
                         );
                         expression = SyntaxTerm::ArrayIndex {
                             base: Box::new(expression),
                             indexes,
-                            dimensions: shape.clone(),
+                            array_type,
                             lowered: ProgramExpression::Index(
-                                Box::new(lowered_base),
+                                Box::new(flattened_array_base(lowered_base, array_type)),
                                 Box::new(offset),
                             ),
                         };
@@ -17472,8 +16694,8 @@ impl Parser {
                         struct_name = None;
                         union_name = None;
                         struct_array_element_width = None;
-                        struct_array_shape = None;
-                        scalar_array_shape = None;
+                        struct_array_type = None;
+                        scalar_array_type = None;
                     }
                 }
                 Some(Token::Arrow | Token::Dot) => {
@@ -17624,15 +16846,15 @@ impl Parser {
                         let field =
                             self.resolve_union_field_metadata(base_union_name, &field_name)?;
                         let pointer = self.union_member_pointer(base, &field);
-                        struct_name = field.struct_name.clone();
+                        struct_name = field
+                            .interface_type
+                            .base_type()
+                            .struct_name()
+                            .map(str::to_owned);
                         union_name = None;
                         struct_array_element_width = None;
-                        struct_array_shape = None;
+                        struct_array_type = None;
                         expression = SyntaxTerm::Field {
-                            pointee_struct: field
-                                .struct_name
-                                .clone()
-                                .filter(|_| field.interface_type.is_pointer()),
                             base: Box::new(surface_base),
                             field: field_name,
                             field_type: field.value_type(),
@@ -17645,16 +16867,20 @@ impl Parser {
                         let field =
                             self.resolve_struct_field_metadata(base_struct_name, &field_name)?;
                         let pointer = self.member_field_pointer(base, &field);
-                        struct_name = field.struct_name.clone();
-                        union_name = field.union_name.clone();
-                        struct_array_element_width = field.array_element_width;
-                        struct_array_shape = field.array_shape.clone();
-                        scalar_array_shape = None;
+                        struct_name = field
+                            .interface_type
+                            .base_type()
+                            .struct_name()
+                            .map(str::to_owned);
+                        union_name = field
+                            .interface_type
+                            .base_type()
+                            .union_name()
+                            .map(str::to_owned);
+                        struct_array_element_width = field.array_element_width();
+                        struct_array_type = field.indexed_type();
+                        scalar_array_type = None;
                         expression = SyntaxTerm::Field {
-                            pointee_struct: field
-                                .struct_name
-                                .clone()
-                                .filter(|_| field.interface_type.is_pointer()),
                             base: Box::new(surface_base),
                             field: field_name,
                             field_type: field.value_type(),
@@ -17663,7 +16889,6 @@ impl Parser {
                         };
                     } else {
                         expression = SyntaxTerm::Field {
-                            pointee_struct: None,
                             base: Box::new(surface_base),
                             field: field_name.clone(),
                             field_type: None,
@@ -17671,8 +16896,8 @@ impl Parser {
                             offset_bytes: crate::kernel::LayoutOffset::Bytes(0),
                         };
                         struct_array_element_width = None;
-                        struct_array_shape = None;
-                        scalar_array_shape = None;
+                        struct_array_type = None;
+                        scalar_array_type = None;
                     }
                 }
                 _ => unreachable!("postfix expression token checked above"),
@@ -17939,7 +17164,7 @@ impl Parser {
                         crate::kernel::AddressBase::StaticObject { binding: id },
                         crate::kernel::AddressOffset::constant(0),
                     ),
-                    ProgramType::UInt8Pointer,
+                    ProgramType::UInt8.ptr(),
                 ),
             )));
         }
@@ -18183,7 +17408,7 @@ impl Parser {
                         },
                         crate::kernel::AddressOffset::constant(0),
                     ),
-                    ProgramType::UInt8Pointer,
+                    ProgramType::UInt8.ptr(),
                 )),
             )));
         }
@@ -18246,8 +17471,8 @@ impl Parser {
             && self.peek_next() == Some(&Token::Dot)
             // A source record named `outer` still has ordinary field
             // accesses in proofs, including expanded postconditions.
-            && !self.names.struct_params.contains_key("outer")
-            && !self.names.struct_params.contains_key("&outer")
+            && self.named_struct("outer").is_none()
+            && self.named_struct("&outer").is_none()
             && !self.names.aggregate_objects.contains_key("outer")
         {
             let start = self.position;
@@ -18342,7 +17567,7 @@ impl Parser {
             return Ok(SyntaxTerm::ProgramExpression(ProgramExpression::value(
                 ProgramValue::typed_pointer(
                     Address::new(block, crate::kernel::AddressOffset::constant(0)),
-                    ProgramType::UInt8Pointer,
+                    ProgramType::UInt8.ptr(),
                 ),
             )));
         }
@@ -18396,7 +17621,7 @@ impl Parser {
                 self.names
                     .set_scoped(NameKind::IntegerParameter, name, *ty == ClickType::Integer);
                 self.names.set_scoped(NameKind::IntegerLet, name, false);
-                self.names.set_scoped_struct_param(name, None);
+                self.names.set_scoped_spec_type(name, ty.interface_type());
                 shadowed.push(self.bind_let_operand(name, Some(ty), None));
             }
             let body = if result == ClickType::Proposition {
@@ -18507,9 +17732,8 @@ impl Parser {
                 if let InterfaceType::Parameter(parameter) = parsed_type.interface_type {
                     return Ok(SyntaxTerm::ProgramExpression(parameter.size_expression()));
                 }
-                match &parsed_type.struct_name {
-                    // A C++ record named as the source names it, `Node`.
-                    Some(name) if !parsed_type.struct_pointer => {
+                match parsed_type.interface_type.struct_name() {
+                    Some(name) => {
                         // A symbolic struct's size is its `sizeof` term, a
                         // number the instance fixes, as `sizeof(T)` is.
                         if let Some(crate::kernel::LayoutSize::Of(layout)) =
@@ -18852,7 +18076,7 @@ impl Parser {
                 }
                 if self.names.contains_any(NameKind::VALUES, &name)
                     || self.specification_binding_kind(&name).is_some()
-                    || self.names.slice_value_params.contains(&name)
+                    || self.names.spec_types.get(&name).is_some_and(|ty| ty.is_slice_pointer())
                 {
                     Ok(SyntaxTerm::Binding(name))
                 } else {
@@ -19298,15 +18522,19 @@ impl Parser {
         let Some(Token::Ident(pointee)) = self.peek_next() else {
             return None;
         };
-        let pointer = match rust_syntax::rust_scalar_type(pointee)? {
-            InterfaceType::Int8 => InterfaceType::Int8Pointer,
-            InterfaceType::UInt8 => InterfaceType::UInt8Pointer,
-            InterfaceType::Int16 => InterfaceType::Int16Pointer,
-            InterfaceType::UInt16 => InterfaceType::UInt16Pointer,
-            InterfaceType::Int32 => InterfaceType::Int32Pointer,
-            InterfaceType::UInt32 => InterfaceType::UInt32Pointer,
-            _ => return None,
-        };
+        let element = rust_syntax::rust_scalar_type(pointee)?;
+        if !matches!(
+            element,
+            InterfaceType::Int8
+                | InterfaceType::UInt8
+                | InterfaceType::Int16
+                | InterfaceType::UInt16
+                | InterfaceType::Int32
+                | InterfaceType::UInt32
+        ) {
+            return None;
+        }
+        let pointer = element.ptr();
         self.position += 2;
         Some(ClickType::Program(pointer))
     }
@@ -19339,19 +18567,11 @@ impl Parser {
                     _ => return Err(self.error("expected `,` or `>` after datatype argument")),
                 }
             }
-            let (mut argument, parsed_c_type) = self.parse_click_type()?;
-            if let Some(parsed) = parsed_c_type {
-                if !algebraic_field_c_type_supported(parsed.interface_type) {
-                    return Err(self.error("algebraic datatype arguments must be value types"));
-                }
-                if parsed.interface_type.is_pointer()
-                    && let Some(struct_name) = parsed.struct_name
-                {
-                    argument = ClickType::CObjectPointer {
-                        interface_type: parsed.interface_type,
-                        struct_name,
-                    };
-                }
+            let (argument, parsed_c_type) = self.parse_click_type()?;
+            if let Some(parsed) = parsed_c_type
+                && !algebraic_field_c_type_supported(parsed.interface_type)
+            {
+                return Err(self.error("algebraic datatype arguments must be value types"));
             }
             arguments.push(argument);
             match self.peek() {
@@ -19787,7 +19007,7 @@ impl Parser {
             }
             Some(Token::Ident(name)) if self.is_reference_binding(&name) => {
                 let carrier = self.reference_binding_carrier(&name);
-                let is_struct = self.names.struct_params.contains_key(carrier.source_name());
+                let is_struct = self.named_struct(carrier.source_name()).is_some();
                 let carrier = CExpression::Variable(carrier);
                 Ok(if is_struct {
                     carrier
@@ -19831,8 +19051,7 @@ impl Parser {
                     )?;
                     return Ok(CExpression::Cast {
                         expression: Box::new(operand),
-                        interface_type: InterfaceType::VoidPointer,
-                        struct_name: None,
+                        interface_type: InterfaceType::Void.ptr(),
                         struct_size: None,
                         pointee_volatile: false,
                         pointee_constant: false,
@@ -19851,9 +19070,8 @@ impl Parser {
                     );
                     return Ok(CExpression::Cast {
                         expression: Box::new(operand),
-                        interface_type: InterfaceType::Int32Pointer,
+                        interface_type: InterfaceType::struct_type(&cast.struct_name).ptr(),
                         struct_size,
-                        struct_name: Some(cast.struct_name),
                         pointee_volatile: false,
                         pointee_constant: cast.pointee_constant,
                         explicit_qualification: false,
@@ -20194,9 +19412,12 @@ impl Parser {
             index += 1;
         }
         match self.tokens.get(index) {
+            Some(Token::Ident(name)) if matches!(name.as_str(), "struct" | "union") => {
+                matches!(self.tokens.get(index + 1), Some(Token::Ident(_)))
+                    && matches!(self.tokens.get(index + 2), Some(Token::Star))
+            }
             Some(Token::Ident(name)) if matches!(name.as_str(), "void" | "float" | "double") => {
-                (self.tokens.get(index + 1) == Some(&Token::Star)
-                    && self.tokens.get(index + 2) == Some(&Token::RParen))
+                self.tokens.get(index + 1) == Some(&Token::Star)
                     || (index == self.position + 1
                         && matches!(name.as_str(), "float" | "double")
                         && self.tokens.get(index + 1) == Some(&Token::RParen))
@@ -20275,7 +19496,7 @@ impl Parser {
             }
             Some(Token::LParen) => matches!(
                 self.tokens.get(index + 2),
-                Some(Token::Ident(name)) if matches!(name.as_str(), "void" | "struct" | "const" | "volatile")
+                Some(Token::Ident(name)) if matches!(name.as_str(), "void" | "struct" | "union" | "const" | "volatile")
                     || rust_syntax::click_numeric_cast_type(name).is_some()
             ),
             // A Rust raw pointer type, `p as *mut u32`.
@@ -20472,20 +19693,31 @@ fn named_place_base(expression: &ProgramExpression) -> Option<&crate::kernel::Bi
     }
 }
 
+/// A flattened index counts cells instead of rows. Make that projection
+/// explicit so the expression and the source declaration keep their types.
+pub(in crate::surface) fn flattened_array_base(
+    base: ProgramExpression,
+    array_type: ProgramType,
+) -> ProgramExpression {
+    let row = array_type
+        .array_element_type()
+        .or_else(|| array_type.pointee());
+    match row.and_then(ProgramType::array_leaf_type) {
+        Some(cell) => crate::kernel::program_expression::array_data(base, cell),
+        None => base,
+    }
+}
+
 pub(in crate::surface) fn flatten_array_indices(
     indexes: Vec<ProgramExpression>,
-    dimensions: &[u32],
+    strides: &[u32],
 ) -> ProgramExpression {
+    assert!(
+        indexes.len() <= strides.len(),
+        "more subscripts than dimensions"
+    );
     let mut terms = Vec::with_capacity(indexes.len());
-    for (index, expression) in indexes.into_iter().enumerate() {
-        let stride = dimensions[index + 1..]
-            .iter()
-            .copied()
-            .fold(1u32, |stride, dimension| {
-                stride
-                    .checked_mul(dimension)
-                    .expect("validated array shape has a representable stride")
-            });
+    for (expression, &stride) in indexes.into_iter().zip(strides) {
         terms.push(if stride == 1 {
             expression
         } else {
@@ -20549,9 +19781,10 @@ fn lowered_field_expression(
     pointer: ProgramExpression,
     field: &ResolvedField,
 ) -> ProgramExpression {
-    if field.interface_type == InterfaceType::Int32
-        && (field.struct_name.is_some() || field.union_name.is_some())
-    {
+    if matches!(
+        field.interface_type,
+        InterfaceType::Struct(_) | InterfaceType::Union(_)
+    ) {
         pointer
     } else {
         ProgramExpression::TypedLoad {
@@ -20567,12 +19800,10 @@ fn lowered_field_expression(
 
 /// The key under which the struct-parameter map records that a parameter is
 /// a `struct T**`. It is not an identifier, so no name lookup finds it.
-fn struct_pointer_pointer_key(name: &str) -> String {
-    format!("{name}**")
-}
-
 fn field_has_direct_memory_place(field: &ResolvedField) -> bool {
-    if field.struct_name.is_some() || field.union_name.is_some() {
+    if field.interface_type.base_type().struct_name().is_some()
+        || field.interface_type.base_type().union_name().is_some()
+    {
         return false;
     }
     matches!(
@@ -20586,15 +19817,7 @@ fn field_has_direct_memory_place(field: &ResolvedField) -> bool {
             | InterfaceType::UInt32
             | InterfaceType::Int64(_)
             | InterfaceType::UInt64(_)
-            | InterfaceType::Int32Array(_)
-            | InterfaceType::Int128Array(_)
-            | InterfaceType::Int64Array(_, _)
-            | InterfaceType::UInt128Array(_)
-            | InterfaceType::UInt64Array(_, _)
-            | InterfaceType::CharArray(_, _)
-            | InterfaceType::UInt8Array(_)
-            | InterfaceType::Float32Array(_)
-            | InterfaceType::Float64Array(_)
+            | InterfaceType::Array(..)
     )
 }
 
@@ -20605,11 +19828,15 @@ fn field_has_direct_memory_place(field: &ResolvedField) -> bool {
 fn shaped_index_surface(
     base: SyntaxTerm,
     indexes: Vec<SyntaxTerm>,
-    shape: &[u32],
+    array_type: ProgramType,
     lowered_base: &ProgramExpression,
     offset: &ProgramExpression,
 ) -> SyntaxTerm {
-    if shape.len() < 2 {
+    if !array_type
+        .array_element_type()
+        .or_else(|| array_type.pointee())
+        .is_some_and(|row| row.array_length().is_some())
+    {
         return indexes.into_iter().fold(base, |base, index| {
             SyntaxTerm::Index(Box::new(base), Box::new(index))
         });
@@ -20617,27 +19844,20 @@ fn shaped_index_surface(
     SyntaxTerm::ArrayIndex {
         base: Box::new(base),
         indexes,
-        dimensions: shape.to_vec(),
+        array_type,
         lowered: ProgramExpression::Index(Box::new(lowered_base.clone()), Box::new(offset.clone())),
     }
 }
 
 fn scalar_array_field_element(field: &ResolvedField) -> Option<(u32, ProgramType)> {
-    if field.struct_name.is_some() || field.union_name.is_some() || field.array_shape.is_none() {
+    if field.interface_type.base_type().struct_name().is_some()
+        || field.interface_type.base_type().union_name().is_some()
+        || field.indexed_type().is_none()
+    {
         return None;
     }
-    match field.interface_type {
-        InterfaceType::Int32Array(_) => Some((4, ProgramType::Int32)),
-        InterfaceType::Int64Array(_, _) => Some((8, ProgramType::Int64)),
-        InterfaceType::Int128Array(_) => Some((16, ProgramType::Int128)),
-        InterfaceType::UInt64Array(_, _) => Some((8, ProgramType::UInt64)),
-        InterfaceType::UInt128Array(_) => Some((16, ProgramType::UInt128)),
-        InterfaceType::CharArray(plain, _) => Some((1, plain.byte_type().to_kernel_type())),
-        InterfaceType::UInt8Array(_) => Some((1, ProgramType::UInt8)),
-        InterfaceType::Float32Array(_) => Some((4, ProgramType::Float32)),
-        InterfaceType::Float64Array(_) => Some((8, ProgramType::Float64)),
-        _ => None,
-    }
+    let element = field.interface_type.array_leaf_type()?.to_kernel_type();
+    Some((element.byte_width(), element))
 }
 
 fn validate_parenthesis_nesting(
@@ -20839,7 +20059,6 @@ fn aligned_proposition(pointer: ProgramExpression, alignment: u64) -> SyntaxProp
                 expression: Box::new(pointer),
                 target_type: ProgramType::UInt64,
                 integer_mode: crate::kernel::IntegerCastMode::Standard,
-                pointee_struct: None,
                 pointee_struct_size: None,
                 pointee_volatile: false,
                 pointee_constant: false,
@@ -21112,7 +20331,6 @@ fn struct_byte_stride(index: ProgramExpression, width: u32) -> ProgramExpression
             expression: Box::new(index),
             target_type: crate::kernel::ProgramType::Int64,
             integer_mode: crate::kernel::IntegerCastMode::Standard,
-            pointee_struct: None,
             pointee_struct_size: None,
             pointee_volatile: false,
             pointee_constant: false,
@@ -21127,9 +20345,8 @@ fn struct_byte_stride(index: ProgramExpression, width: u32) -> ProgramExpression
 fn struct_byte_base(base: ProgramExpression) -> ProgramExpression {
     ProgramExpression::Cast {
         expression: Box::new(base),
-        target_type: crate::kernel::ProgramType::UInt8Pointer,
+        target_type: crate::kernel::ProgramType::UInt8.ptr(),
         integer_mode: crate::kernel::IntegerCastMode::Standard,
-        pointee_struct: None,
         pointee_struct_size: None,
         pointee_volatile: false,
         pointee_constant: false,
@@ -22005,9 +21222,7 @@ impl ProgramLayouts {
         index.statics.insert(
             id.clone(),
             SourceBindingInfo {
-                struct_name: id.struct_name().map(str::to_owned),
-                aggregate: metadata.aggregate || metadata.array_shape.is_some(),
-                array_shape: id.array_shape().map(<[u32]>::to_vec),
+                ty: Some(metadata.program_type),
             },
         );
     }
@@ -22106,13 +21321,8 @@ mod layout_query_syntax_tests {
                 (
                     "value".into(),
                     InterfaceType::Parameter(crate::kernel::TypeParameterName::intern("T")),
-                    None,
                 ),
-                (
-                    "next".into(),
-                    InterfaceType::Int32Pointer,
-                    Some(name.into()),
-                ),
+                ("next".into(), InterfaceType::struct_type(name).ptr()),
             ],
             8,
         )

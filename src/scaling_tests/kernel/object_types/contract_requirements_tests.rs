@@ -8,7 +8,7 @@ fn nested_typed_uses_share_pointer_origin_analysis() {
         for _ in 0..count {
             expression = SpecExpression::PureFunctionApplication {
                 name: "pointer_identity".to_string(),
-                result_type: ProgramType::Int32Pointer,
+                result_type: ProgramType::Int32.ptr(),
                 result_object_class: None,
                 pointer_result: Some(Arc::new(PurePointerResult {
                     classes: Default::default(),
@@ -55,7 +55,7 @@ fn conditional_origins_form_a_shared_graph_instead_of_expanded_prefix_sets() {
         let mut interface = FunctionContractInterface::new(
             ProgramType::Void,
             (0..count)
-                .map(|i| ProgramParameter::new(format!("p{i}"), ProgramType::Int32Pointer))
+                .map(|i| ProgramParameter::new(format!("p{i}"), ProgramType::Int32.ptr()))
                 .collect(),
         );
         interface.set_contract_ensures(vec![SpecProposition::Defined(typed(expression))]);

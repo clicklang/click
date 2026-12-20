@@ -701,7 +701,7 @@ fn pointer_fact_source_order_queries_ignore_unrelated_admissions() {
         for id in 0..size {
             let domain = crate::kernel::Pointer::new(
                 Address::symbolic(Variable(9_000_000 + id)),
-                crate::kernel::ProgramType::Int32Pointer,
+                crate::kernel::ProgramType::Int32.ptr(),
             );
             let fact = std::sync::Arc::new(crate::kernel::ExecutionPureFact::certified(
                 domain

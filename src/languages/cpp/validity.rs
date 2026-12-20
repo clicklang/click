@@ -65,7 +65,7 @@ impl CppType {
             | Self::Array {
                 element: pointee, ..
             } => pointee.check_aliases(accepts_source),
-            Self::FunctionPointer {
+            Self::Function {
                 return_type,
                 parameters,
                 ..

@@ -142,7 +142,7 @@ fn heap_pointer_arguments_refuse_a_symbolic_match_without_exporting_its_arms() {
             ),
             execute_program_realloc_result_paths(
                 &state,
-                Some(ProgramType::UInt8Pointer),
+                Some(ProgramType::UInt8.ptr()),
                 &[expression, size],
                 &facts,
                 &mut ExecutionBudget::for_new_execution(),
@@ -170,7 +170,7 @@ fn heap_allocation_and_realloc_refuse_a_wide_match_without_exporting_its_arms() 
             ));
             let exports = KernelTermExport::machine_export_count();
             let outputs = KernelMatch::scalar_output_count();
-            let target = ProgramType::UInt8Pointer;
+            let target = ProgramType::UInt8.ptr();
             let base = Address::symbolic(Variable(996_019));
             let memory = SymbolicMemory::new()
                 .with_heap_allocation_claim(base.clone(), AllocationSize::int32(4))
@@ -306,7 +306,7 @@ fn heap_sizes_refuse_unbounded_word_matches_without_assembling_their_arms() {
             for (expression, zeroed) in [(&word, false), (&count, true)] {
                 let paths = execute_program_heap_allocate_to_paths(
                     &ExecutionState::new(),
-                    AllocationDestination::Value(ProgramType::UInt8Pointer),
+                    AllocationDestination::Value(ProgramType::UInt8.ptr()),
                     expression,
                     zeroed,
                     None,

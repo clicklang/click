@@ -617,7 +617,7 @@ fn immutable_type(
                 ProgramExpression::Load(pointer) | ProgramExpression::Index(pointer, _) => {
                     immutable_type(pointer, types)
                 }
-                ProgramExpression::TypedLoad { value_type, .. } => value_type.pointer_to(),
+                ProgramExpression::TypedLoad { value_type, .. } => Some(value_type.ptr()),
                 _ => None,
             }
         }

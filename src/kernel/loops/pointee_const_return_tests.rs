@@ -4,12 +4,12 @@ use super::*;
 #[test]
 fn pointee_const_rebinding_keeps_the_destinations_declared_qualifier() {
     let value =
-        ProgramValue::typed_pointer(Address::symbolic(Variable(916)), ProgramType::Int32Pointer);
+        ProgramValue::typed_pointer(Address::symbolic(Variable(916)), ProgramType::Int32.ptr());
     let mut state = ExecutionState::new().with_local("p", value.clone());
     state.locals.set_typed_with_all_qualifiers(
         "q",
         value,
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
         false,
         false,
         false,
@@ -39,19 +39,19 @@ fn pointee_const_rebinding_keeps_the_destinations_declared_qualifier() {
 #[test]
 fn pointee_const_return_inline_call_preserves_pointer_identity() {
     let function = ProgramFunction::new(
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
         "view",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         program_return(crate::kernel::program_expression::variable("p")),
     )
     .with_return_pointee_constant(true)
     .with_inline_body();
     let value =
-        ProgramValue::typed_pointer(Address::symbolic(Variable(917)), ProgramType::Int32Pointer);
+        ProgramValue::typed_pointer(Address::symbolic(Variable(917)), ProgramType::Int32.ptr());
     let state = ExecutionState::new().with_local("p", value.clone());
     let environment = ExecutionEnvironment::new().with_function(function);
     let paths = call_then_assign_paths(
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
         &state,
         "temporary",
         "view",
@@ -79,7 +79,7 @@ fn pointee_const_return_inline_call_preserves_pointer_identity() {
 #[test]
 fn pointee_const_return_direct_and_callback_calls_preserve_const() {
     let function = ProgramFunction::new(
-        ProgramType::UInt8Pointer,
+        ProgramType::UInt8.ptr(),
         "text",
         Vec::new(),
         program_return(crate::kernel::program_expression::int32_literal(0)),
@@ -88,7 +88,7 @@ fn pointee_const_return_direct_and_callback_calls_preserve_const() {
     let function_type = function.function_pointer_type();
     let environment = ExecutionEnvironment::new().with_function((function).with_inline_body());
     let paths = call_then_assign_paths(
-        ProgramType::UInt8Pointer,
+        ProgramType::UInt8.ptr(),
         &ExecutionState::new(),
         "temporary",
         "text",
@@ -111,7 +111,7 @@ fn pointee_const_return_direct_and_callback_calls_preserve_const() {
         ),
     );
     let paths = call_then_assign_paths(
-        ProgramType::UInt8Pointer,
+        ProgramType::UInt8.ptr(),
         &state,
         "temporary",
         "callback",
@@ -124,10 +124,11 @@ fn pointee_const_return_direct_and_callback_calls_preserve_const() {
     assert!(matches!(&paths[0].outcome, StatementOutcome::Normal(state)
             if matches!(state.locals.binding("temporary"), Some(LocalBinding::Object { pointee_constant: true, .. }))));
 
-    let incompatible = ProgramType::FunctionPointer(ProgramType::function_pointer_signature(
-        ProgramType::UInt8Pointer,
+    let incompatible = ProgramType::Function(ProgramType::function_pointer_signature(
+        ProgramType::UInt8.ptr(),
         &[],
-    ));
+    ))
+    .ptr();
     let state = ExecutionState::new().with_local(
         "callback",
         ProgramValue::typed_pointer(
@@ -139,7 +140,7 @@ fn pointee_const_return_direct_and_callback_calls_preserve_const() {
         ),
     );
     let paths = call_then_assign_paths(
-        ProgramType::UInt8Pointer,
+        ProgramType::UInt8.ptr(),
         &state,
         "temporary",
         "callback",
@@ -213,13 +214,13 @@ fn pointee_const_return_assignment_preserves_destination_and_temporary_qualifier
             for immutable in [false, true] {
                 let value = ProgramValue::typed_pointer(
                     Address::symbolic(Variable(912)),
-                    ProgramType::UInt8Pointer,
+                    ProgramType::UInt8.ptr(),
                 );
                 let mut state = ExecutionState::new();
                 state.locals.set_typed_with_all_qualifiers(
                     "text",
                     value.clone(),
-                    ProgramType::UInt8Pointer,
+                    ProgramType::UInt8.ptr(),
                     false,
                     false,
                     immutable,
@@ -245,7 +246,7 @@ fn pointee_const_return_assignment_preserves_destination_and_temporary_qualifier
         }
     }
     let value =
-        ProgramValue::typed_pointer(Address::symbolic(Variable(913)), ProgramType::UInt8Pointer);
+        ProgramValue::typed_pointer(Address::symbolic(Variable(913)), ProgramType::UInt8.ptr());
     let mut state = ExecutionState::new();
     assert!(
         assign_call_result(
@@ -291,7 +292,7 @@ fn call_result_cannot_overwrite_reserved_mutex_storage() {
 #[test]
 fn pointee_const_return_symbolic_callback_checks_signature_and_destination() {
     let template = ProgramFunction::new(
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
         "view",
         vec![],
         ProgramStatement::Skip,
@@ -300,10 +301,11 @@ fn pointee_const_return_symbolic_callback_checks_signature_and_destination() {
     .with_contract(vec![], vec![], vec![], vec![], true);
     let contract = FunctionContract::new("View", template).unwrap();
     let qualified = contract.function_pointer_type();
-    let unqualified = ProgramType::FunctionPointer(ProgramType::function_pointer_signature(
-        ProgramType::Int32Pointer,
+    let unqualified = ProgramType::Function(ProgramType::function_pointer_signature(
+        ProgramType::Int32.ptr(),
         &[],
-    ));
+    ))
+    .ptr();
     let pointer = Address::new(
         AddressBase::FunctionSymbolic(Variable(890)),
         AddressOffset::constant(0),
@@ -331,11 +333,11 @@ fn pointee_const_return_symbolic_callback_checks_signature_and_destination() {
         if mutable_destination {
             state = state.with_local(
                 "temporary",
-                ProgramValue::typed_pointer(Address::null(), ProgramType::Int32Pointer),
+                ProgramValue::typed_pointer(Address::null(), ProgramType::Int32.ptr()),
             );
         }
         let paths = call_then_assign_paths(
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
             &state,
             "temporary",
             "callback",

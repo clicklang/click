@@ -645,10 +645,11 @@ impl Adapter<'_> {
                 "function item of non-scalar parameters or result",
             ));
         }
-        Ok(Type::FnPointer {
+        Ok(Type::Function {
             parameters,
             result: Box::new(result),
-        })
+        }
+        .ptr())
     }
 
     /// Whether `id` is a closure's state type.
@@ -685,10 +686,11 @@ impl Adapter<'_> {
         {
             return Err(unsupported("closure of non-scalar parameters or result"));
         }
-        Ok(Type::FnPointer {
+        Ok(Type::Function {
             parameters,
             result: Box::new(result),
-        })
+        }
+        .ptr())
     }
 
     /// The callable type of each type parameter of `generics`: one bound by
@@ -753,10 +755,13 @@ impl Adapter<'_> {
                         return Err(unsupported("Fn bound of non-scalar parameters or result"));
                     }
                     if callable[id.index()]
-                        .replace(Type::FnPointer {
-                            parameters,
-                            result: Box::new(result),
-                        })
+                        .replace(
+                            Type::Function {
+                                parameters,
+                                result: Box::new(result),
+                            }
+                            .ptr(),
+                        )
                         .is_some()
                     {
                         return Err(unsupported("type parameter with two Fn bounds"));

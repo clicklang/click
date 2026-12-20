@@ -384,7 +384,7 @@ struct Printer<'a> {
     /// data pointer is spelled `s.as_ptr()`, never `s`, which is the slice
     /// (`design/rust-slice-values.md`). Binder variables are never reused,
     /// so an entry outliving its scope names nothing else.
-    slice_bound: std::collections::BTreeMap<Variable, crate::kernel::SliceElement>,
+    slice_bound: std::collections::BTreeMap<Variable, crate::kernel::ProgramType>,
 }
 
 impl Printer<'_> {
@@ -498,7 +498,12 @@ impl Printer<'_> {
                     match (&pointer.address().base, pointer.program_type()) {
                         (
                             crate::kernel::AddressBase::Symbolic(variable),
-                            crate::kernel::ProgramType::SlicePointer(element),
+                            element @ crate::kernel::ProgramType::Pointer(
+                                interned!(
+                                    crate::kernel::ProgramType::Slice(_)
+                                        | crate::kernel::ProgramType::Str
+                                ),
+                            ),
                         ) => {
                             self.slice_bound.insert(*variable, element);
                             Some(*variable)
@@ -665,7 +670,13 @@ impl Printer<'_> {
                 body,
                 name,
             } => {
-                if let Some(crate::kernel::ProgramType::SlicePointer(element)) = sort.pointer_type()
+                if let Some(
+                    element @ crate::kernel::ProgramType::Pointer(
+                        interned!(
+                            crate::kernel::ProgramType::Slice(_) | crate::kernel::ProgramType::Str
+                        ),
+                    ),
+                ) = sort.pointer_type()
                 {
                     self.slice_bound.insert(**var, element);
                 }
@@ -684,7 +695,13 @@ impl Printer<'_> {
                 sort,
                 body,
             } => {
-                if let Some(crate::kernel::ProgramType::SlicePointer(element)) = sort.pointer_type()
+                if let Some(
+                    element @ crate::kernel::ProgramType::Pointer(
+                        interned!(
+                            crate::kernel::ProgramType::Slice(_) | crate::kernel::ProgramType::Str
+                        ),
+                    ),
+                ) = sort.pointer_type()
                 {
                     self.slice_bound.insert(**var, element);
                 }
@@ -2551,11 +2568,10 @@ impl Printer<'_> {
             let data = atom(slice_component(
                 "as_ptr",
                 &name,
-                element == crate::kernel::SliceElement::Str,
+                element == crate::kernel::ProgramType::Str.ptr(),
             ));
             let width = element
-                .thin_pointer_type()
-                .pointee_type()
+                .slice_element()
                 .map(|element| i64::from(element.byte_width()))
                 .filter(|width| *width != 0)?;
             return Some(match pointer.offset.view() {
@@ -2633,7 +2649,7 @@ impl Printer<'_> {
                 Some(element) => atom(slice_component(
                     "as_ptr",
                     &call.text,
-                    element == crate::kernel::SliceElement::Str,
+                    element == crate::kernel::ProgramType::Str.ptr(),
                 )),
                 None => call,
             };
@@ -2652,7 +2668,7 @@ impl Printer<'_> {
                 }
                 OffsetView::Constant(bytes)
                     if let Some(width) = slice_element
-                        .and_then(|element| element.thin_pointer_type().pointee_type())
+                        .and_then(|element| element.slice_element())
                         .map(|element| i64::from(element.byte_width()))
                         .filter(|width| *width != 0)
                         .or_else(|| instance_element_width(application.name()))
@@ -2807,7 +2823,7 @@ impl Printer<'_> {
                     atom(format!(
                         "load<{}>({})",
                         crate::surface::diagnostics::typed_load_type_argument(
-                            crate::kernel::ProgramType::Pointer,
+                            crate::kernel::ProgramType::Opaque.ptr(),
                             false,
                             false,
                         ),
@@ -2925,10 +2941,7 @@ impl Printer<'_> {
                     return None;
                 }
                 let referent = parameter.name();
-                match parameter
-                    .pointee_struct_layout()
-                    .or_else(|| parameter.struct_layout())
-                {
+                match parameter.struct_layout() {
                     None => Some(referent.to_owned()),
                     Some(layout) => layout
                         .leaf_field_offsets()
@@ -3000,7 +3013,10 @@ impl Printer<'_> {
             // A slice's byte offsets are from its data pointer.
             None if matches!(
                 parameter.interface_type(),
-                crate::languages::interface::InterfaceType::Slice(_)
+                crate::languages::interface::InterfaceType::Pointer(interned!(
+                    crate::languages::interface::InterfaceType::Slice(_)
+                        | crate::languages::interface::InterfaceType::Str
+                ))
             ) =>
             {
                 spelled(
@@ -3410,8 +3426,7 @@ impl Printer<'_> {
     /// built as written, `bytes[a..b]`, and any other slice as its
     /// construction, `slice::from_raw_parts(p, n)`.
     fn slice(&mut self, slice: &crate::kernel::Pointer, depth: usize) -> Option<Spelled> {
-        let string = slice.program_type()
-            == crate::kernel::ProgramType::SlicePointer(crate::kernel::SliceElement::Str);
+        let string = slice.program_type() == crate::kernel::ProgramType::Str.ptr();
         let spelled = self.slice_at_own_type(slice, depth)?;
         // A slice whose type is not its name's is that name retyped
         // (`design/rust-slice-values.md`, "String slices").
@@ -3429,8 +3444,7 @@ impl Printer<'_> {
         slice: &crate::kernel::Pointer,
         depth: usize,
     ) -> Option<(Spelled, bool)> {
-        let string = slice.program_type()
-            == crate::kernel::ProgramType::SlicePointer(crate::kernel::SliceElement::Str);
+        let string = slice.program_type() == crate::kernel::ProgramType::Str.ptr();
         // A parameter's own slice is its name.
         if let Some(naming) = self.labels.naming.clone()
             && let Some(name) = self.exact_pointer_value(slice, &naming)
@@ -3440,7 +3454,7 @@ impl Printer<'_> {
         if let Some(application) = slice.whole_slice_application() {
             let named = crate::surface::diagnostics::slice_result_element(application.name())
                 .map_or(string, |element| {
-                    element == crate::kernel::SliceElement::Str
+                    element == crate::kernel::ProgramType::Str.ptr()
                 });
             return Some((
                 self.call(application.name(), application.arguments(), depth + 1)?,
@@ -3456,7 +3470,7 @@ impl Printer<'_> {
                     if counted.counted_slice() == Some(*variable) =>
                 {
                     let named = self.slice_bound.get(variable).map_or(string, |element| {
-                        *element == crate::kernel::SliceElement::Str
+                        *element == crate::kernel::ProgramType::Str.ptr()
                     });
                     // A slice a recorded state held is that local, not its
                     // data pointer's spelling.
@@ -3512,7 +3526,7 @@ impl Printer<'_> {
     ) -> Option<Spelled> {
         let slice = self.call(application.name(), application.arguments(), depth + 1)?;
         let string = crate::surface::diagnostics::slice_result_element(application.name())
-            == Some(crate::kernel::SliceElement::Str);
+            == Some(crate::kernel::ProgramType::Str.ptr());
         Some(atom(slice_component("len", &slice.text, string)))
     }
 
@@ -3520,7 +3534,11 @@ impl Printer<'_> {
         if let Some(naming) = &self.labels.naming
             && let Some((name, element)) = counted_slice_name(count, naming)
         {
-            let length = slice_component("len", &name, element == crate::kernel::SliceElement::Str);
+            let length = slice_component(
+                "len",
+                &name,
+                element == crate::kernel::ProgramType::Str.ptr(),
+            );
             return Some(atom(self.labels.spelled_in_scope(&name, length)));
         }
         if let Some((point, name, string)) = self.labels.recorded_slice(&count) {
@@ -3532,7 +3550,8 @@ impl Printer<'_> {
         }
         let variable = count.counted_slice()?;
         let slice = self.pointer(&Address::symbolic(variable), depth)?.text;
-        let string = self.slice_bound.get(&variable) == Some(&crate::kernel::SliceElement::Str);
+        let string =
+            self.slice_bound.get(&variable) == Some(&crate::kernel::ProgramType::Str.ptr());
         Some(atom(slice_component("len", &slice, string)))
     }
 
@@ -3609,15 +3628,9 @@ impl Printer<'_> {
         pointer: &crate::kernel::Pointer,
         depth: usize,
     ) -> Option<Spelled> {
-        let (word, target_type, pointee_struct) =
-            crate::surface::diagnostics::integer_pointer_cast(pointer)?;
+        let (word, target_type) = crate::surface::diagnostics::integer_pointer_cast(pointer)?;
         let word = self.stored_cvalue(word, depth + 1)?;
-        let target = crate::surface::diagnostics::cast_target_spelling(
-            target_type,
-            pointee_struct.as_deref(),
-            false,
-            false,
-        );
+        let target = crate::surface::diagnostics::cast_target_spelling(target_type, false, false);
         Some(atom(format!(
             "({})",
             crate::surface::diagnostics::click_cast(&word.text, &target)
@@ -4319,12 +4332,10 @@ mod tests {
             crate::languages::interface::ImportedParameter::new(
                 crate::languages::interface::InterfaceType::Float64,
                 "d".into(),
-                None,
             ),
             crate::languages::interface::ImportedParameter::new(
                 crate::languages::interface::InterfaceType::Float32,
                 "f".into(),
-                None,
             ),
         ];
         let arguments = [
@@ -4768,7 +4779,7 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = Address::symbolic(Variable(7));
         let pointer_value =
-            ProgramValue::Pointer(Pointer::new(pointer.clone(), ProgramType::Int32Pointer));
+            ProgramValue::Pointer(Pointer::new(pointer.clone(), ProgramType::Int32.ptr()));
         let before = ExecutionState::new()
             .with_local("before_ptr", pointer_value.clone())
             .with_memory(SymbolicMemory::new());
@@ -4815,7 +4826,7 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let cell = Address::symbolic(Variable(986_518));
         let pointer =
-            ProgramValue::Pointer(Pointer::new(cell.clone(), ProgramType::Int32PointerPointer));
+            ProgramValue::Pointer(Pointer::new(cell.clone(), ProgramType::Int32.ptr().ptr()));
         let entry = ExecutionState::new().begin_function_entry_memory();
         let before = entry.clone().with_local("before_slot", pointer.clone());
         let current = entry
@@ -4911,7 +4922,7 @@ mod tests {
             crate::kernel::AddressBase::ExternalArgument,
             crate::kernel::AddressOffset::constant(0),
         );
-        let pointer = ProgramValue::typed_pointer(address.clone(), ProgramType::Int32Pointer);
+        let pointer = ProgramValue::typed_pointer(address.clone(), ProgramType::Int32.ptr());
         let before = ExecutionState::new()
             .with_local("before_ptr", pointer.clone())
             .begin_function_entry_memory();
@@ -4999,7 +5010,7 @@ mod tests {
                 AddressBase::Concrete("global:cells".into()),
                 AddressOffset::constant(0),
             ),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         ));
         let before = ExecutionState::new()
             .with_local("cells", pointer.clone())
@@ -5044,7 +5055,7 @@ mod tests {
                     AddressBase::Concrete(format!("global:{name}")),
                     AddressOffset::constant(0),
                 ),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             ))
         };
         let state = ExecutionState::new()
@@ -5127,7 +5138,7 @@ mod tests {
 fn counted_slice_name(
     count: Variable,
     naming: &NamingTables,
-) -> Option<(String, crate::kernel::SliceElement)> {
+) -> Option<(String, crate::kernel::ProgramType)> {
     naming
         .0
         .iter()
@@ -5141,7 +5152,12 @@ fn counted_slice_name(
                     })
                     && name.name().len() <= 256 =>
             {
-                let crate::kernel::ProgramType::SlicePointer(element) = held.program_type() else {
+                let element @ crate::kernel::ProgramType::Pointer(
+                    interned!(
+                        crate::kernel::ProgramType::Slice(_) | crate::kernel::ProgramType::Str
+                    ),
+                ) = held.program_type()
+                else {
                     return None;
                 };
                 Some((name.name().to_owned(), element))

@@ -96,10 +96,7 @@ fn initialize_program_function_globals_with(
         }
         let value = ExecutionValue::from(ProgramValue::typed_pointer(
             slot.clone(),
-            literal
-                .element_type()
-                .pointer_to()
-                .expect("character pointer"),
+            literal.element_type().ptr(),
         ))
         .retain_pointer_result();
         Arc::make_mut(&mut state.literal_values).insert(literal.identity().clone(), value.into());
@@ -214,8 +211,7 @@ fn initialize_program_function_globals_with(
         }
         state.locals.set_array_object_at_with_constant(
             global_array.kernel_name().clone(),
-            global_array.element_type(),
-            global_array.length(),
+            global_array.program_type(),
             slot.clone(),
             global_array.is_constant(),
         );
@@ -224,8 +220,7 @@ fn initialize_program_function_globals_with(
         {
             state.locals.set_array_object_at_with_constant(
                 global_array.name().to_string(),
-                global_array.element_type(),
-                global_array.length(),
+                global_array.program_type(),
                 slot,
                 global_array.is_constant(),
             );
@@ -330,10 +325,13 @@ fn initialize_program_function_globals_with(
         if !bind {
             continue;
         }
+        let array_type = global_aggregate_array
+            .layout()
+            .program_type()
+            .array(global_aggregate_array.length());
         state.locals.set_array_object_at_with_constant(
             global_aggregate_array.kernel_name().clone(),
-            ProgramType::UInt8,
-            bytes,
+            array_type,
             slot.clone(),
             global_aggregate_array.is_constant(),
         );
@@ -345,8 +343,7 @@ fn initialize_program_function_globals_with(
         {
             state.locals.set_array_object_at_with_constant(
                 global_aggregate_array.source_name().to_string(),
-                ProgramType::UInt8,
-                bytes,
+                array_type,
                 slot,
                 global_aggregate_array.is_constant(),
             );
@@ -450,8 +447,7 @@ fn initialize_program_function_globals_with(
         }
         state.locals.set_array_object_at_with_constant(
             static_array.kernel_name().clone(),
-            static_array.element_type(),
-            static_array.length(),
+            static_array.program_type(),
             slot.clone(),
             static_array.is_constant(),
         );
@@ -460,8 +456,7 @@ fn initialize_program_function_globals_with(
         {
             state.locals.set_array_object_at_with_constant(
                 static_array.source_name().to_string(),
-                static_array.element_type(),
-                static_array.length(),
+                static_array.program_type(),
                 slot,
                 static_array.is_constant(),
             );
@@ -565,10 +560,13 @@ fn initialize_program_function_globals_with(
         if !bind {
             continue;
         }
+        let array_type = static_aggregate_array
+            .layout()
+            .program_type()
+            .array(static_aggregate_array.length());
         state.locals.set_array_object_at_with_constant(
             static_aggregate_array.kernel_name().clone(),
-            ProgramType::UInt8,
-            bytes,
+            array_type,
             slot.clone(),
             static_aggregate_array.is_constant(),
         );
@@ -580,8 +578,7 @@ fn initialize_program_function_globals_with(
         {
             state.locals.set_array_object_at_with_constant(
                 static_aggregate_array.source_name().to_string(),
-                ProgramType::UInt8,
-                bytes,
+                array_type,
                 slot,
                 static_aggregate_array.is_constant(),
             );
@@ -646,136 +643,36 @@ pub(super) fn aggregate_zero_fields(
 ) -> Vec<(u32, u32, u32, ProgramValue)> {
     let mut zero_fields = Vec::with_capacity(layout.fields().len());
     for field in layout.fields() {
-        let (element_type, element_count) = match field.program_type() {
-            ProgramType::Int8 => (field.program_type(), 1),
-            ProgramType::Int16
-            | ProgramType::Int32
-            | ProgramType::UInt8
-            | ProgramType::UInt16
-            | ProgramType::UInt32
-            | ProgramType::Int64
-                | ProgramType::Int128
-            | ProgramType::UInt64
-                | ProgramType::UInt128
-            | ProgramType::Float32
-            | ProgramType::Float64
-            | ProgramType::VoidPointer
-            | ProgramType::Int128Pointer
-            | ProgramType::UInt128Pointer
-            | ProgramType::Int128PointerPointer
-            | ProgramType::UInt128PointerPointer
-            | ProgramType::Int32Pointer
-            | ProgramType::UInt8Pointer
-            | ProgramType::UInt32Pointer
-            // A signed plain `char` pointer field is an `int8*` cell.
-            | ProgramType::Int8Pointer
-            | ProgramType::Float32Pointer
-            | ProgramType::Float64Pointer
-            | ProgramType::Int32PointerPointer
-            | ProgramType::UInt8PointerPointer
-            | ProgramType::Int8PointerPointer
-            | ProgramType::Float32PointerPointer
-            | ProgramType::Float64PointerPointer
-            // Static storage zero-initializes a callback field to a null
-            // function pointer, just like a data-pointer field.
-            | ProgramType::FunctionPointer(_) => (field.program_type(), 1),
-            ProgramType::Int32Array(length) => (ProgramType::Int32, length),
-            // A signed plain `char` array field holds `int8` cells.
-            ProgramType::Int8Array(length) => (ProgramType::Int8, length),
-            ProgramType::Int64Array(length) => (ProgramType::Int64, length),
-            ProgramType::Int128Array(length) => (ProgramType::Int128, length),
-            ProgramType::UInt64Array(length) => (ProgramType::UInt64, length),
-            ProgramType::UInt128Array(length) => (ProgramType::UInt128, length),
-            ProgramType::UInt8Array(length) => (ProgramType::UInt8, length),
-            ProgramType::Float32Array(length) => (ProgramType::Float32, length),
-            ProgramType::Float64Array(length) => (ProgramType::Float64, length),
-            ProgramType::PointerArray(element, length) => (element.pointer_type(), length),
-            _ => continue,
-        };
-        let zero = if matches!(field.program_type(), ProgramType::PointerArray(_, _)) {
-            ProgramValue::typed_pointer(Address::null(), element_type)
-        } else {
-            match element_type {
-                ProgramType::Parameter(_)
-                | ProgramType::ParameterPointer(_)
-                | ProgramType::SlicePointer(_) => {
-                    unreachable!("an array element is a machine type")
-                }
-                ProgramType::Bool => ProgramValue::bool_constant(false),
-                ProgramType::Int8 => int8(0),
-                ProgramType::Int16 => int16(0),
-                ProgramType::Int32 => int32(0),
-                ProgramType::UInt8 => uint8(0),
-                ProgramType::UInt16 => uint16(0),
-                ProgramType::UInt32 => uint32(0),
-                ProgramType::Int64 => ProgramValue::int64_literal(0),
-                ProgramType::UInt64 => ProgramValue::uint64_literal(0),
-                ProgramType::Int128 => MachineIntegerType::Int128
-                    .constant_value(
-                        MachineIntegerConstant::from_signed(MachineIntegerType::Int128.format(), 0)
-                            .unwrap(),
-                    )
-                    .unwrap(),
-                ProgramType::UInt128 => MachineIntegerType::UInt128
-                    .constant_value(
-                        MachineIntegerConstant::from_unsigned(
-                            MachineIntegerType::UInt128.format(),
-                            0,
-                        )
+        let (element_type, element_count) = field
+            .program_type()
+            .flat_array_parts()
+            .unwrap_or((field.program_type(), 1));
+        let zero = match element_type {
+            ProgramType::Bool => ProgramValue::bool_constant(false),
+            ProgramType::Int8 => int8(0),
+            ProgramType::Int16 => int16(0),
+            ProgramType::Int32 => int32(0),
+            ProgramType::UInt8 => uint8(0),
+            ProgramType::UInt16 => uint16(0),
+            ProgramType::UInt32 => uint32(0),
+            ProgramType::Int64 => ProgramValue::int64_literal(0),
+            ProgramType::UInt64 => ProgramValue::uint64_literal(0),
+            ProgramType::Int128 => MachineIntegerType::Int128
+                .constant_value(
+                    MachineIntegerConstant::from_signed(MachineIntegerType::Int128.format(), 0)
                         .unwrap(),
-                    )
-                    .unwrap(),
-                ProgramType::Float32 => crate::kernel::float32(OldMachineTerm::constant(0)),
-                ProgramType::Float64 => crate::kernel::float64(OldMachineTerm::uint64_constant(0)),
-                ProgramType::Int128Pointer
-                | ProgramType::UInt128Pointer
-                | ProgramType::Int128PointerPointer
-                | ProgramType::UInt128PointerPointer
-                | ProgramType::Int32Pointer
-                | ProgramType::UInt8Pointer
-                | ProgramType::UInt32Pointer
-                | ProgramType::Int8Pointer
-                | ProgramType::Float32Pointer
-                | ProgramType::Float64Pointer
-                | ProgramType::Int32PointerPointer
-                | ProgramType::UInt8PointerPointer
-                | ProgramType::Int8PointerPointer
-                | ProgramType::Float32PointerPointer
-                | ProgramType::Float64PointerPointer
-                | ProgramType::Pointer
-                | ProgramType::FunctionPointer(_) => {
-                    ProgramValue::typed_pointer(Address::null(), element_type)
-                }
-                ProgramType::Int8Array(_) => {
-                    continue;
-                }
-                ProgramType::PointerArray(_, _) => continue,
-                ProgramType::Int16Array(_)
-                | ProgramType::Int32Array(_)
-                | ProgramType::UInt8Array(_)
-                | ProgramType::UInt16Array(_)
-                | ProgramType::UInt32Array(_)
-                | ProgramType::Int128Array(_)
-                | ProgramType::Int64Array(_)
-                | ProgramType::UInt128Array(_)
-                | ProgramType::UInt64Array(_)
-                | ProgramType::Float32Array(_)
-                | ProgramType::Float64Array(_)
-                | ProgramType::Void
-                | ProgramType::VoidPointer
-                | ProgramType::VoidPointerPointer => {
-                    continue;
-                }
-                ProgramType::Int16Pointer
-                | ProgramType::UInt16Pointer
-                | ProgramType::Int64Pointer
-                | ProgramType::UInt64Pointer
-                | ProgramType::Int16PointerPointer
-                | ProgramType::UInt16PointerPointer
-                | ProgramType::UInt32PointerPointer
-                | ProgramType::Int64PointerPointer
-                | ProgramType::UInt64PointerPointer => continue,
-            }
+                )
+                .unwrap(),
+            ProgramType::UInt128 => MachineIntegerType::UInt128
+                .constant_value(
+                    MachineIntegerConstant::from_unsigned(MachineIntegerType::UInt128.format(), 0)
+                        .unwrap(),
+                )
+                .unwrap(),
+            ProgramType::Float32 => crate::kernel::float32(OldMachineTerm::constant(0)),
+            ProgramType::Float64 => crate::kernel::float64(OldMachineTerm::uint64_constant(0)),
+            ProgramType::Pointer(_) => ProgramValue::typed_pointer(Address::null(), element_type),
+            _ => continue,
         };
         zero_fields.push((
             field.offset_bytes(),
@@ -831,14 +728,7 @@ pub(super) fn zero_union_member_value(program_type: ProgramType) -> Option<Progr
     Some(match program_type {
         ProgramType::Int32 => int32(0),
         ProgramType::UInt8 => uint8(0),
-        ProgramType::Int32Pointer
-        | ProgramType::UInt8Pointer
-        | ProgramType::UInt32Pointer
-        | ProgramType::Int32PointerPointer
-        | ProgramType::UInt8PointerPointer
-        | ProgramType::FunctionPointer(_) => {
-            ProgramValue::typed_pointer(Address::null(), program_type)
-        }
+        ProgramType::Pointer(_) => ProgramValue::typed_pointer(Address::null(), program_type),
         _ => return None,
     })
 }
@@ -1038,7 +928,7 @@ pub(super) fn aggregate_copy_reads_uninitialized(
     // field type this copy cannot carry drops the destination cells instead
     // of leaving them readable, so it cannot go stale here.
     for field in layout.fields() {
-        if let ProgramType::UInt32Array(count) = field.program_type() {
+        if let Some((ProgramType::UInt32, count)) = field.program_type().flat_array_parts() {
             let source_field = source.offset_by_layout(field.offset());
             let Some(bytes) = count.checked_mul(4) else {
                 return true;
@@ -1075,19 +965,11 @@ pub(super) fn aggregate_copy_reads_uninitialized(
             | ProgramType::UInt128
             | ProgramType::Float32
             | ProgramType::Float64 => (field.program_type(), 1),
-            ProgramType::Int32Array(length) => (ProgramType::Int32, length),
-            ProgramType::UInt32Array(length) => (ProgramType::UInt32, length),
-            ProgramType::Int64Array(length) => (ProgramType::Int64, length),
-            ProgramType::Int128Array(length) => (ProgramType::Int128, length),
-            ProgramType::UInt64Array(length) => (ProgramType::UInt64, length),
-            ProgramType::UInt128Array(length) => (ProgramType::UInt128, length),
-            ProgramType::UInt8Array(length) => (ProgramType::UInt8, length),
-            ProgramType::Int32Pointer
-            | ProgramType::UInt8Pointer
-            | ProgramType::UInt32Pointer
-            | ProgramType::Int32PointerPointer
-            | ProgramType::UInt8PointerPointer
-            | ProgramType::FunctionPointer(_) => (field.program_type(), 1),
+            ProgramType::Array(..) => field
+                .program_type()
+                .flat_array_parts()
+                .expect("validated array field"),
+            ProgramType::Pointer(_) => (field.program_type(), 1),
             _ => continue,
         };
         // A scalar field of a symbolic layout is at its `offsetof`; only
@@ -1321,7 +1203,7 @@ pub(super) fn copy_aggregate_fields_from(
     let source_memory = memory.clone();
     let source_point = naming.unwrap_or(site);
     for field in layout.fields() {
-        if let ProgramType::UInt32Array(count) = field.program_type() {
+        if let Some((ProgramType::UInt32, count)) = field.program_type().flat_array_parts() {
             let source_field = source.offset_by_layout(field.offset());
             let target_field = destination.offset_by_layout(field.offset());
             let point = Some(naming.unwrap_or(site));
@@ -1329,7 +1211,7 @@ pub(super) fn copy_aggregate_fields_from(
                 &target_field,
                 ProgramType::UInt32,
                 count,
-                ProgramValue::typed_pointer(source_field, ProgramType::UInt32Pointer),
+                ProgramValue::typed_pointer(source_field, ProgramType::UInt32.ptr()),
                 true,
                 false,
                 &PureFactContext::new(),
@@ -1346,7 +1228,7 @@ pub(super) fn copy_aggregate_fields_from(
                 count,
                 ProgramValue::typed_pointer(
                     source.offset_by_layout(field.offset()),
-                    ProgramType::UInt32Pointer,
+                    ProgramType::UInt32.ptr(),
                 ),
                 true,
                 false,
@@ -1373,21 +1255,8 @@ pub(super) fn copy_aggregate_fields_from(
             | ProgramType::Float64
             // A generic struct's field of an abstract type parameter.
             | ProgramType::Parameter(_) => (field.program_type(), 1),
-            ProgramType::Int32Array(length) => (ProgramType::Int32, length),
-            ProgramType::UInt32Array(length) => (ProgramType::UInt32, length),
-            ProgramType::Int64Array(length) => (ProgramType::Int64, length),
-            ProgramType::Int128Array(length) => (ProgramType::Int128, length),
-            ProgramType::UInt64Array(length) => (ProgramType::UInt64, length),
-            ProgramType::UInt128Array(length) => (ProgramType::UInt128, length),
-            ProgramType::UInt8Array(length) => (ProgramType::UInt8, length),
-            ProgramType::Int32Pointer
-            | ProgramType::UInt8Pointer
-            | ProgramType::UInt32Pointer
-            | ProgramType::Int32PointerPointer
-            | ProgramType::UInt8PointerPointer
-            // A callback field is an eight-byte pointer value; carry it so a
-            // copied table still dispatches to the same concrete target.
-            | ProgramType::FunctionPointer(_) => (field.program_type(), 1),
+            ProgramType::Array(..) => field.program_type().flat_array_parts().expect("validated array field"),
+            ProgramType::Pointer(_) => (field.program_type(), 1),
             // A field this copy cannot carry must not leave the destination's
             // previous value in place: C copies every member, so a stale cell
             // would be readable as the destination's old contents. Drop those
@@ -1434,11 +1303,7 @@ pub(super) fn copy_aggregate_fields_from(
                         ProgramType::Int16 => Some(int16(0)),
                         ProgramType::Int32 => Some(int32(0)),
                         ProgramType::UInt8 => Some(uint8(0)),
-                        ProgramType::Int32Pointer
-                        | ProgramType::UInt8Pointer
-                        | ProgramType::UInt32Pointer
-                        | ProgramType::Int32PointerPointer
-                        | ProgramType::UInt8PointerPointer => {
+                        ty if ty.is_object_pointer() => {
                             Some(ProgramValue::typed_pointer(Address::null(), element_type))
                         }
                         ProgramType::UInt16 => Some(uint16(0)),
@@ -1477,11 +1342,7 @@ pub(super) fn copy_aggregate_fields_from(
                         )?;
                         Some(crate::kernel::cell_run_value(element_type, read))
                     }
-                    ProgramType::Int32Pointer
-                    | ProgramType::UInt8Pointer
-                    | ProgramType::UInt32Pointer
-                    | ProgramType::Int32PointerPointer
-                    | ProgramType::UInt8PointerPointer => {
+                    ty if ty.is_object_pointer() => {
                         // Keep the caller's entry version or the complete
                         // typed store that supplies this pointer.
                         naming
@@ -1625,7 +1486,7 @@ fn copy_retained_aggregate_union_member(
             let load = aggregate_field_load(source_point, naming, source_field, element_type)?;
             crate::kernel::cell_run_value(element_type, load)
         }
-        ProgramType::FunctionPointer(_) => {
+        ProgramType::Pointer(interned!(ProgramType::Function(_))) => {
             // The function pointer is carried as a word, but all its bytes
             // must be unchanged for two reads to name the same value.
             let version = source_point

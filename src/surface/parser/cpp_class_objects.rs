@@ -1237,7 +1237,7 @@ fn object_clauses(
     (owns, keeps)
 }
 
-/// `abstract resource Family(object: int32*) { field f: T; ... }`, or a
+/// `abstract resource Family(object: Pointer) { field f: T; ... }`, or a
 /// generic block's `abstract resource Family<T>(...)`; nothing for an
 /// instance of a generic block.
 fn object_declaration(object: &ObjectClass, position: &SourcePosition) -> Vec<Spanned> {
@@ -1264,8 +1264,7 @@ fn object_declaration(object: &ObjectClass, position: &SourcePosition) -> Vec<Sp
             Token::LParen,
             ident("object"),
             Token::Colon,
-            ident("int32"),
-            Token::Star,
+            ident("Pointer"),
             Token::RParen,
             Token::LBrace,
         ],
