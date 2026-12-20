@@ -38,10 +38,14 @@ pub(super) fn link_c_units(
         .cloned()
         .collect::<BTreeSet<_>>();
 
-    for (source_path, unit) in &mut units {
-        for function in std::mem::take(&mut unit.functions) {
+    for (source_path, unit) in &units {
+        // Linking installs storage on its own functions. Keep the parsed unit immutable.
+        for function in &unit.functions {
             let function_name = function.name().to_string();
-            let previous = parsed.insert(function_name.clone(), (source_path.clone(), function));
+            let previous = parsed.insert(
+                function_name.clone(),
+                (source_path.clone(), function.clone()),
+            );
             if previous.is_some() {
                 return Err(link_error(format!(
                     "more than one `verifying` source defines function `{function_name}`"
@@ -957,13 +961,13 @@ pub(super) fn c_layouts(
                 })
                 .or_insert(address);
         }
-        for function in unit.functions {
-            tables.register_local_bindings(&function);
+        for function in &unit.functions {
+            tables.register_local_bindings(function);
             tables.register_string_literals(function.string_literals());
             calls
                 .entry(function.source_name().to_string())
                 .or_default()
-                .extend(super::c_statement_calls(&function));
+                .extend(super::c_statement_calls(function));
             record_function_tables(&mut tables, function);
         }
     }
@@ -1008,7 +1012,7 @@ pub(super) fn parse_c_source_unit(
     source_path: &str,
     c_sources: &ProgramSourceContext<'_>,
     target: CTarget,
-) -> Result<syntax::CTranslationUnit, ClickError> {
+) -> Result<Arc<syntax::CTranslationUnit>, ClickError> {
     if let Some(import) = c_sources.prepared_c_import(source_path)
         && import.target() != target
     {
@@ -1019,7 +1023,7 @@ pub(super) fn parse_c_source_unit(
         )));
     }
     if let Some(unit) = c_sources.parsed_units.borrow().get(source_path) {
-        return Ok((**unit).clone());
+        return Ok(Arc::clone(unit));
     }
     let unit = if let ProgramSource::Bundle(bundle) = &c_sources.source {
         let expanded =
@@ -1095,10 +1099,11 @@ pub(super) fn parse_c_source_unit(
             .with_kind(c_parse_error_kind(&error))
         })?
     };
+    let unit = Arc::new(unit);
     c_sources
         .parsed_units
         .borrow_mut()
-        .insert(source_path.to_string(), Arc::new(unit.clone()));
+        .insert(source_path.to_string(), Arc::clone(&unit));
     Ok(unit)
 }
 
@@ -1382,7 +1387,7 @@ fn record_declaration_tables(tables: &mut parser::ProgramLayouts, unit: &syntax:
 /// contract may name.
 pub(super) fn record_function_tables(
     tables: &mut parser::ProgramLayouts,
-    function: crate::languages::interface::ImportedFunction,
+    function: &crate::languages::interface::ImportedFunction,
 ) {
     let mut names: BTreeSet<String> = function
         .globals()
@@ -1632,7 +1637,7 @@ pub(super) fn record_function_tables(
 }
 
 pub(super) fn validate_modeled_pthread_binding(
-    units: &BTreeMap<String, syntax::CTranslationUnit>,
+    units: &BTreeMap<String, Arc<syntax::CTranslationUnit>>,
 ) -> Result<(), ClickError> {
     let header_source = BTreeMap::from([(
         "__click_modeled_pthread_reference.c",
@@ -1747,13 +1752,7 @@ pub(super) fn file_scope_object_names(
         return Ok(names);
     }
     for source_path in super::verifying_source_paths(click_source)? {
-        // The frontend parsed every verifying unit into the cache, so this
-        // shares that unit rather than cloning or parsing it again.
-        let cached = c_sources.parsed_units.borrow().get(&source_path).cloned();
-        let unit = match cached {
-            Some(unit) => unit,
-            None => Arc::new(parse_c_source_unit(&source_path, c_sources, target)?),
-        };
+        let unit = parse_c_source_unit(&source_path, c_sources, target)?;
         names.extend(unit.globals.keys().cloned());
         names.extend(unit.global_arrays.keys().cloned());
         names.extend(unit.global_aggregates.keys().cloned());
