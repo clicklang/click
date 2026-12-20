@@ -532,14 +532,18 @@ fn sidecars_load_transitive_local_headers_after_declared_sources() {
         "struct pair { int32 value; };\n",
     )
     .unwrap();
+    // Both roots include the same header and it includes another header.
+    fs::write(project.join("other.c"), "#include \"include/types.h\"\n").unwrap();
     let click_path = project.join("proof.click");
-    let sources = read_verifying_sources(&click_path, "verifying \"main.c\";\n").unwrap();
+    let sources =
+        read_verifying_sources(&click_path, "verifying \"main.c\"; verifying \"other.c\";")
+            .unwrap();
     assert_eq!(
         sources
             .iter()
             .map(|(name, _)| name.as_str())
             .collect::<Vec<_>>(),
-        ["main.c", "include/types.h", "include/common.h"]
+        ["main.c", "other.c", "include/types.h", "include/common.h"]
     );
     fs::remove_dir_all(root).unwrap();
 }
