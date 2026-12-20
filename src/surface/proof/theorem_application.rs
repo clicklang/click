@@ -872,14 +872,18 @@ fn instantiate_generic_theorem_application_definition(
     if definition.type_parameters().is_empty() {
         return generics::instantiate_theorem_statement(definition, &BTreeMap::new());
     }
-    // An `Integer` parameter decides no type argument, and its argument,
-    // a loop's `iterations` for one, is no C expression to read a type from.
+    // Fixed Integer and Resource parameters cannot bind a type variable.
+    // Their arguments (such as iterations and memory(p->link)) are checked
+    // in their own domains when binding the instantiated parameters.
     let argument_types = application
         .arguments
         .iter()
         .zip(definition.parameters())
         .map(|(argument, parameter)| {
-            if parameter.click_type() == &ClickType::Integer {
+            if matches!(
+                parameter.click_type(),
+                ClickType::Integer | ClickType::Resource
+            ) {
                 return Ok(None);
             }
             theorem_application_argument_type(argument, assumptions, context, spec_definitions)

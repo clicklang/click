@@ -93,8 +93,8 @@ resource sized_insert_mirrored_context_double_middle_subtree_at(node: struct rb_
 resource mirrored_context_double_middle_node_frame(p: struct rb_node*, up: struct rb_node*) {
     field color: Color;
     field word: uint64;
-    field right: int32*;
-    field left: int32*;
+    field right: struct rb_node*;
+    field left: struct rb_node*;
     owns p->__rb_parent_color;
     fact p->__rb_parent_color == word;
     fact p->__rb_parent_color == address(up) + (p->__rb_parent_color & 1);
@@ -119,7 +119,7 @@ resource mirrored_context_double_middle_tag(p: struct rb_node*, up: struct rb_no
 }
 
 resource mirrored_context_double_middle_link(slot: struct rb_node**) {
-    field child: int32*;
+    field child: struct rb_node*;
     owns *slot;
     fact *slot == child;
 }

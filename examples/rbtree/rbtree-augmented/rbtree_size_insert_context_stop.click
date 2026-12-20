@@ -12,7 +12,7 @@ function sized_stop_parent_black(ctx: SizedContext) -> int32 {
     }
 }
 resource sized_stop_root_link(root: struct rb_root*) {
-    field node: int32*;
+    field node: struct rb_node*;
     owns root->rb_node;
     fact root->rb_node == node;
 }

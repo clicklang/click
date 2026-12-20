@@ -5,11 +5,11 @@ import "rbtree_model.click";
 
 resource erase_change_links(focus: struct rb_node*, parent: struct rb_node*, root: struct rb_root*) {
     field model: Context;
-    field sibling_ptr: int32*;
+    field sibling_ptr: struct rb_node*;
     field root_count: int32;
     field parent_count: int32;
     field tag: uint64;
-    field above: int32*;
+    field above: struct rb_node*;
     owns root[0..root_count];
     owns parent[0..parent_count];
 }
@@ -133,9 +133,9 @@ void __rb_change_child(struct rb_node* old, struct rb_node* new,
 // helper replaces the incoming link.
 resource erase_change_frame(parent: struct rb_node*, root: struct rb_root*) {
     field model: Context;
-    field sibling_ptr: int32*;
+    field sibling_ptr: struct rb_node*;
     field tag: uint64;
-    field above: int32*;
+    field above: struct rb_node*;
     match model {
         Context::Top => {
             fact parent == 0;
@@ -241,11 +241,11 @@ tactic detach_erase_links(focus: struct rb_node*, parent: struct rb_node*, root:
             }
             unfold(before);
             let frame = fold(erase_change_frame(parent, root), {
-                model: Context::Top, sibling_ptr: 0 as (int32*), tag: 0u64, above: 0 as (int32*)
+                model: Context::Top, sibling_ptr: 0u64 as (struct rb_node*), tag: 0u64, above: 0u64 as (struct rb_node*)
             });
             let links = fold(erase_change_links(focus, parent, root), {
-                model: Context::Top, sibling_ptr: 0 as (int32*),
-                root_count: 1, parent_count: 0, tag: 0u64, above: 0 as (int32*)
+                model: Context::Top, sibling_ptr: 0u64 as (struct rb_node*),
+                root_count: 1, parent_count: 0, tag: 0u64, above: 0u64 as (struct rb_node*)
             });
             have erase_context_is_right(links.model) == 0 by {
                 rewrite(links.model, Context::Top);

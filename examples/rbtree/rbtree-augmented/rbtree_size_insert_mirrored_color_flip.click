@@ -203,10 +203,10 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                             step_until(call(rb_set_parent_color, 7).entry);
                             let links = fold(sized_context_flip_links(root, x, y, z), {
                                 top: x, xl: z, xr: y,
-                                yl: 0 as (int32 *), yr: old(node), zl: 0 as (int32 *), zr: 0 as (int32 *)
+                                yl: 0u64 as (struct rb_node*), yr: old(node), zl: 0u64 as (struct rb_node*), zr: 0u64 as (struct rb_node*)
                             });
                             let parent_word = fold(sized_context_flip_parent_word(x), {
-                                up: 0 as (int32 *), word: x->__rb_parent_color
+                                up: 0u64 as (struct rb_node*), word: x->__rb_parent_color
                             });
                             step();
                             let uncle_word = fold(sized_context_flip_black_word(tmp, gparent), {

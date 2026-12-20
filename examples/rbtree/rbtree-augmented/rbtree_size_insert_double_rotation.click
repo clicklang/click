@@ -118,7 +118,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                 up: g, word: p->__rb_parent_color, color: Color::Red
             });
             let grand_word = fold(sized_rotation_entry_word(g), {
-                up: 0 as (int32*), word: g->__rb_parent_color, color: Color::Black
+                up: 0u64 as (struct rb_node*), word: g->__rb_parent_color, color: Color::Black
             });
             step(); step(); step(); step();
             unfold(parent_word);
@@ -155,7 +155,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
             let g_right = fold(sized_at(0), { model: SizedTree::Empty });
             reveal(color_bit(Color::Black));
             have g->__rb_parent_color == 1 by {
-                rewrite(g->__rb_parent_color, address(0u64 as (int32 *)) + (g->__rb_parent_color & 1));
+                rewrite(g->__rb_parent_color, address(0u64 as (struct rb_node*)) + (g->__rb_parent_color & 1));
                 rewrite((g->__rb_parent_color & 1), color_bit(Color::Black));
                 rewrite(color_bit(Color::Black), 1); close();
             }
@@ -217,7 +217,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     }
                     let root_tag = fold(sized_root_rotation_parent_word(g, 0), { bits: 1u64 });
                     have g->rb_right == 0 by close();
-                    let uncle_link = fold(sized_rotation_saved_link(&g->rb_right), { child: 0 as (int32*) });
+                    let uncle_link = fold(sized_rotation_saved_link(&g->rb_right), { child: 0u64 as (struct rb_node*) });
                     step(); step(); step(); step(); step(); step();
                     have gparent == g by close();
                     step();
@@ -239,17 +239,17 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     have separate(memory(node->__rb_parent_color), memory(node->rb_left));
                     have separate(memory(node->__rb_parent_color), memory(parent->__rb_parent_color));
                     have parent->rb_left == 0 by { rewrite(parent, p); close(); }
-                    let saved_left = fold(sized_rotation_saved_link(&parent->rb_left), { child: 0 as (int32*) });
+                    let saved_left = fold(sized_rotation_saved_link(&parent->rb_left), { child: 0u64 as (struct rb_node*) });
                     let parent_word = fold(sized_rotation_entry_word(p), {
                         up: g, word: p->__rb_parent_color, color: Color::Red
                     });
                     let node_tag = fold(sized_rotation_entry_word(node), {
                         up: p, word: node->__rb_parent_color, color: Color::Red
                     });
-                    let node_right = fold(sized_rotation_saved_link(&node->rb_right), { child: 0 as (int32*) });
+                    let node_right = fold(sized_rotation_saved_link(&node->rb_right), { child: 0u64 as (struct rb_node*) });
                     step(); step();
                     have parent->rb_right == 0 by close();
-                    let saved_right = fold(sized_rotation_saved_link(&parent->rb_right), { child: 0 as (int32*) });
+                    let saved_right = fold(sized_rotation_saved_link(&parent->rb_right), { child: 0u64 as (struct rb_node*) });
                     step();
                     have node->rb_left == parent by { close(); }
                     have separate(memory(node->rb_left), memory(parent->__rb_parent_color));
@@ -344,7 +344,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     let pivot_left = fold(sized_rotation_saved_link(&node->rb_left), { child: p });
                     step(); step(); step();
                     have gparent->rb_left == 0 by close();
-                    let grand_left = fold(sized_rotation_saved_link(&gparent->rb_left), { child: 0 as (int32*) });
+                    let grand_left = fold(sized_rotation_saved_link(&gparent->rb_left), { child: 0u64 as (struct rb_node*) });
                     step();
                     have parent->rb_right == gparent by close();
                     let pivot_right = fold(sized_rotation_saved_link(&parent->rb_right), { child: gparent });

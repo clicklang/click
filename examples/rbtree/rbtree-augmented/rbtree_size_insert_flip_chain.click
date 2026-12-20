@@ -10,8 +10,8 @@ import "rbtree_size_context_flip_frames.click";
 resource sized_flip_chain_node_frame(p: struct rb_node*, up: struct rb_node*) {
     field color: Color;
     field word: uint64;
-    field left: int32*;
-    field right: int32*;
+    field left: struct rb_node*;
+    field right: struct rb_node*;
     owns p->__rb_parent_color;
     fact p->__rb_parent_color == word;
     fact p->__rb_parent_color == address(up) + (p->__rb_parent_color & 1);
@@ -33,14 +33,14 @@ resource sized_flip_red_word(node: struct rb_node*) {
 }
 
 resource sized_flip_chain_root_link(root: struct rb_root*) {
-    field node: int32*;
+    field node: struct rb_node*;
     owns root->rb_node;
     fact root->rb_node == node;
 }
 
 resource sized_flip_chain_children(p: struct rb_node*) {
-    field left: int32*;
-    field right: int32*;
+    field left: struct rb_node*;
+    field right: struct rb_node*;
     owns p->rb_left;
     owns p->rb_right;
     fact p->rb_left == left;
@@ -51,7 +51,7 @@ resource sized_flip_chain_children(p: struct rb_node*) {
 
 // Track the root link alongside the loop focus and its ancestor path.
 resource sized_flip_chain_at(root: struct rb_root*) {
-    field root_node: int32*;
+    field root_node: struct rb_node*;
     field chain: SizedFlipChain;
     field model: SizedTree;
     field context: SizedContext;
@@ -72,7 +72,7 @@ resource sized_flip_chain_at(root: struct rb_root*) {
 function sized_flip_chain_node(node: struct rb_node*) -> int32 { 1 }
 
 resource sized_flip_chain_grand_word(p: struct rb_node*) {
-    field up: int32*;
+    field up: struct rb_node*;
     field word: uint64;
     owns p->__rb_parent_color;
     fact p->__rb_parent_color == word;

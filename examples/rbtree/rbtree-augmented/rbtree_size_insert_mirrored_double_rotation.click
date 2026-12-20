@@ -8,7 +8,7 @@ import "rbtree_size_model_unique.click";
 import "rbtree_size_insert_mirrored_double_parent.click";
 
 resource mirrored_link(cell: struct rb_node**) {
-    field child: int32*;
+    field child: struct rb_node*;
     owns *cell;
     fact *cell == child;
 }
@@ -240,7 +240,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     step();
                     have tmp == at(before_tmp_read, node->rb_right) by close();
                     have tmp == 0 by deduce(tmp == at(before_tmp_read, node->rb_right), at(before_tmp_read, node->rb_right) == 0);
-                    have *((&node->__rb_parent_color) as (int32 **)) == at(before_tmp_read, *((&node->__rb_parent_color) as (int32 **))) by close();
+                    have load<Pointer>(&node->__rb_parent_color) == at(before_tmp_read, load<Pointer>(&node->__rb_parent_color)) by close();
                     have ((node->__rb_parent_color & ~3) as (struct rb_node *)) == p by { close(); }
                     let saved_parent = fold(mirrored_parent_word(node, p), { bits: node->__rb_parent_color });
                     let kept_node_left = fold(mirrored_link(&node->rb_left), { child: node->rb_left });

@@ -8,8 +8,8 @@ import "rbtree_size_insert_flips.click";
 resource flip_boundary_node_frame(p: struct rb_node*, up: struct rb_node*) {
     field color: Color;
     field word: uint64;
-    field left: int32*;
-    field right: int32*;
+    field left: struct rb_node*;
+    field right: struct rb_node*;
     owns p->__rb_parent_color;
     fact p->__rb_parent_color == word;
     fact p->__rb_parent_color == address(up) + (p->__rb_parent_color & 1);
@@ -24,14 +24,14 @@ resource flip_boundary_node_frame(p: struct rb_node*, up: struct rb_node*) {
 }
 
 resource flip_boundary_root_link(root: struct rb_root*) {
-    field node: int32*;
+    field node: struct rb_node*;
     owns root->rb_node;
     fact root->rb_node == node;
 }
 
 // Carry the common observations through the join of the stopping paths.
 resource flip_boundary_frame(root: struct rb_root*) {
-    field root_node: int32*;
+    field root_node: struct rb_node*;
     field chain: SizedFlipChain;
     field model: SizedTree;
     field context: SizedContext;

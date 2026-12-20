@@ -70,11 +70,11 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
         // The callee's arithmetic guarantees are guarded by definedness.
         apply(size_sum_defined(left.value, right.value));
         // The cache slot begins after the two child links.
-        apply(click::separation::separate_adjacent_ranges(rb_old as (int32 *), 2, 6, 8));
+        have separate(memory({rb_old->rb_right, rb_old->rb_left}), memory((rb_old as (uint8 *) as (struct sized_node *))->size)) by close();
         apply(click::separation::separate_symm(
-            memory((rb_old as (int32 *))[2..6]), memory((rb_old as (int32 *))[6..8])));
-        apply(separate_size_write_from_child_links(rb_old as (int32 *),
-            memory((rb_new as (int32 *))[6..8])));
+            memory({rb_old->rb_right, rb_old->rb_left}), memory((rb_old as (uint8 *) as (struct sized_node *))->size)));
+        apply(separate_size_write_from_child_links(&rb_old->rb_right,
+            memory((rb_new as (uint8 *) as (struct sized_node *))->size)));
         // Expose each live child's separation facts before applying the call.
         // A null child contributes no metadata range to its write footprint.
         if (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left != 0 {
@@ -103,10 +103,10 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                         separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right), memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right as (uint8 *) as (struct sized_node *))->size)) => { close(); }
                     }
                 }
-                apply(separate_size_write_from_child_links(rb_old as (int32 *),
-                    memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left as (int32 *))[6..8])));
-                apply(separate_size_write_from_child_links(rb_old as (int32 *),
-                    memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right as (int32 *))[6..8])));
+                apply(separate_size_write_from_child_links(&rb_old->rb_right,
+                    memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left as (uint8 *) as (struct sized_node *))->size)));
+                apply(separate_size_write_from_child_links(&rb_old->rb_right,
+                    memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right as (uint8 *) as (struct sized_node *))->size)));
                 step(sized_rotate, {
                     source: source, target: target, left: left, right: right
                 }) {
@@ -142,8 +142,8 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                         separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right), memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left as (uint8 *) as (struct sized_node *))->size)) => { close(); }
                     }
                 }
-                apply(separate_size_write_from_child_links(rb_old as (int32 *),
-                    memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left as (int32 *))[6..8])));
+                apply(separate_size_write_from_child_links(&rb_old->rb_right,
+                    memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left as (uint8 *) as (struct sized_node *))->size)));
                 step(sized_rotate, {
                     source: source, target: target, left: left, right: right
                 }) {
@@ -181,8 +181,8 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                         separate(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right), memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right as (uint8 *) as (struct sized_node *))->size)) => { close(); }
                     }
                 }
-                apply(separate_size_write_from_child_links(rb_old as (int32 *),
-                    memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right as (int32 *))[6..8])));
+                apply(separate_size_write_from_child_links(&rb_old->rb_right,
+                    memory(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right as (uint8 *) as (struct sized_node *))->size)));
                 step(sized_rotate, {
                     source: source, target: target, left: left, right: right
                 }) {

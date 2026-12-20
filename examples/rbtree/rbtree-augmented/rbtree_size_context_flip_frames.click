@@ -2,17 +2,17 @@
 import "rbtree_size_context_resources.click";
 
 resource sized_flip_root_link(root: struct rb_root*) {
-    field top: int32*;
+    field top: struct rb_node*;
     owns root->rb_node;
     fact root->rb_node == top;
 }
 
 // The recoloring calls change parent words, retaining every tree link.
 resource sized_context_flip_links(root: struct rb_root*, x: struct rb_node*, y: struct rb_node*, z: struct rb_node*) {
-    field top: int32*;
-    field xl: int32*; field xr: int32*;
-    field yl: int32*; field yr: int32*;
-    field zl: int32*; field zr: int32*;
+    field top: struct rb_node*;
+    field xl: struct rb_node*; field xr: struct rb_node*;
+    field yl: struct rb_node*; field yr: struct rb_node*;
+    field zl: struct rb_node*; field zr: struct rb_node*;
     owns root->rb_node;
     owns x->rb_left; owns x->rb_right;
     owns y->rb_left; owns y->rb_right;
@@ -43,7 +43,7 @@ resource sized_context_flip_typed_parent_word(p: struct rb_node*) {
 }
 
 resource sized_context_flip_parent_word(p: struct rb_node*) {
-    field up: int32*;
+    field up: struct rb_node*;
     field word: uint64;
     owns p->__rb_parent_color;
     fact p->__rb_parent_color == word;
