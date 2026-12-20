@@ -71,7 +71,7 @@ void overwrite(struct node* p, struct node* q) {
     have p->word == at(before_word_0, p->word) by {
         preserve(memory(p->word), statement(0).region(0));
     }
-    have *((&p->word) as (int32 **)) == at(before_word_0, *((&p->word) as (int32 **))) by {
+    have load<Pointer>(&p->word) == at(before_word_0, load<Pointer>(&p->word)) by {
         preserve(memory(p->word), statement(0).region(0));
     }
     let before_word_1 = region(1).entry;
@@ -82,7 +82,7 @@ void overwrite(struct node* p, struct node* q) {
     have p->word == at(before_word_1, p->word) by {
         preserve(memory(p->word), statement(0).region(1));
     }
-    have *((&p->word) as (int32 **)) == at(before_word_1, *((&p->word) as (int32 **))) by {
+    have load<Pointer>(&p->word) == at(before_word_1, load<Pointer>(&p->word)) by {
         preserve(memory(p->word), statement(0).region(1));
     }
     let before_word_2 = region(2).entry;
@@ -94,7 +94,7 @@ void overwrite(struct node* p, struct node* q) {
     have p->word == at(before_word_2, p->word) by {
         preserve(memory(p->word), statement(1));
     }
-    have *((&p->word) as (int32 **)) == at(before_word_2, *((&p->word) as (int32 **))) by {
+    have load<Pointer>(&p->word) == at(before_word_2, load<Pointer>(&p->word)) by {
         preserve(memory(p->word), statement(1));
     }
 
@@ -130,7 +130,7 @@ int32 caller(struct node* p, struct node* q) {
     have p->word == at(before_word_0, p->word) by {
         preserve(memory(p->word), statement(0).region(0));
     }
-    have *((&p->word) as (int32 **)) == at(before_word_0, *((&p->word) as (int32 **))) by {
+    have load<Pointer>(&p->word) == at(before_word_0, load<Pointer>(&p->word)) by {
         preserve(memory(p->word), statement(0).region(0));
     }
     let before_word_1 = region(1).entry;
@@ -141,7 +141,7 @@ int32 caller(struct node* p, struct node* q) {
     have p->word == at(before_word_1, p->word) by {
         preserve(memory(p->word), statement(0).region(1));
     }
-    have *((&p->word) as (int32 **)) == at(before_word_1, *((&p->word) as (int32 **))) by {
+    have load<Pointer>(&p->word) == at(before_word_1, load<Pointer>(&p->word)) by {
         preserve(memory(p->word), statement(0).region(1));
     }
     let before_word_2 = region(2).entry;
@@ -153,7 +153,7 @@ int32 caller(struct node* p, struct node* q) {
     have p->word == at(before_word_2, p->word) by {
         preserve(memory(p->word), statement(1));
     }
-    have *((&p->word) as (int32 **)) == at(before_word_2, *((&p->word) as (int32 **))) by {
+    have load<Pointer>(&p->word) == at(before_word_2, load<Pointer>(&p->word)) by {
         preserve(memory(p->word), statement(1));
     }
 

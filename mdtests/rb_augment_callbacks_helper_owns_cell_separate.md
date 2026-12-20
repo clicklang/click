@@ -92,29 +92,58 @@ void erase_augmented(struct node* node, struct node* parent,
     ensures parent->left == old(parent->left);
     ensures parent->right == old(parent->right);
 } by {
-    have separate(callback_suite(augment), memory(*parent)) by { close(); }
+    have separate(callback_suite(augment), memory({parent->left, parent->right})) by { close(); }
     observe(callback_suite(augment));
-    apply(separation::contains_refl(memory(*parent)));
-    apply(separation::separate_restrict(callback_suite(augment), memory(*parent), memory(augment->propagate), memory(*parent)));
-    apply(separation::separate_restrict(callback_suite(augment), memory(*parent), memory(augment->copy), memory(*parent)));
-    apply(separation::separate_restrict(callback_suite(augment), memory(*parent), memory(augment->rotate), memory(*parent)));
-    apply(separation::separate_star(memory(augment->propagate), memory(augment->copy), memory(*parent)));
-    apply(separation::contains_joined_ranges(augment as (int32 *), 0, 2, 4));
+    apply(separation::contains_refl(memory({parent->left, parent->right})));
     apply(separation::separate_restrict(
-        memory(augment->propagate) * memory(augment->copy), memory(*parent),
-        memory((augment as (int32 *))[0..4]), memory(*parent)
+        callback_suite(augment),
+        memory({parent->left, parent->right}),
+        memory(augment->propagate),
+        memory({parent->left, parent->right})
     ));
-    apply(separation::separate_star(memory((augment as (int32 *))[0..4]), memory(augment->rotate), memory(*parent)));
-    apply(separation::contains_joined_ranges(augment as (int32 *), 0, 4, 6));
     apply(separation::separate_restrict(
-        memory((augment as (int32 *))[0..4]) * memory(augment->rotate), memory(*parent),
-        memory(*augment), memory(*parent)
+        callback_suite(augment),
+        memory({parent->left, parent->right}),
+        memory(augment->copy),
+        memory({parent->left, parent->right})
     ));
-    apply(separation::contains_subrange(parent as (int32 *), 0, 4, 0, 2));
-    apply(separation::contains_subrange(parent as (int32 *), 0, 4, 2, 4));
-    apply(separation::contains_refl(memory(*augment)));
-    apply(separation::separate_restrict(memory(*augment), memory(*parent), memory(*augment), memory(parent->left)));
-    apply(separation::separate_restrict(memory(*augment), memory(*parent), memory(*augment), memory(parent->right)));
+    apply(separation::separate_restrict(
+        callback_suite(augment),
+        memory({parent->left, parent->right}),
+        memory(augment->rotate),
+        memory({parent->left, parent->right})
+    ));
+    apply(separation::separate_star(memory(augment->propagate), memory(augment->copy), memory({parent->left, parent->right})));
+    apply(separation::contains_joined_ranges(&augment->propagate, 0, 1, 2));
+    apply(separation::separate_restrict(
+        memory(augment->propagate) * memory(augment->copy), memory({parent->left, parent->right}),
+        memory({augment->propagate, augment->copy}), memory({parent->left, parent->right})
+    ));
+    apply(separation::separate_star(
+        memory({augment->propagate, augment->copy}),
+        memory(augment->rotate),
+        memory({parent->left, parent->right})
+    ));
+    apply(separation::contains_joined_ranges(&augment->propagate, 0, 2, 3));
+    apply(separation::separate_restrict(
+        memory({augment->propagate, augment->copy}) * memory(augment->rotate), memory({parent->left, parent->right}),
+        memory({augment->propagate, augment->copy, augment->rotate}), memory({parent->left, parent->right})
+    ));
+    apply(separation::contains_subrange(&parent->left, 0, 2, 0, 1));
+    apply(separation::contains_subrange(&parent->left, 0, 2, 1, 2));
+    apply(separation::contains_refl(memory({augment->propagate, augment->copy, augment->rotate})));
+    apply(separation::separate_restrict(
+        memory({augment->propagate, augment->copy, augment->rotate}),
+        memory({parent->left, parent->right}),
+        memory({augment->propagate, augment->copy, augment->rotate}),
+        memory(parent->left)
+    ));
+    apply(separation::separate_restrict(
+        memory({augment->propagate, augment->copy, augment->rotate}),
+        memory({parent->left, parent->right}),
+        memory({augment->propagate, augment->copy, augment->rotate}),
+        memory(parent->right)
+    ));
     step();
     have separate(statement(0).footprint, memory(augment->copy)) by { close(); }
     have at(statement(0).exit, augment->copy) == at(statement(0).entry, augment->copy) by {

@@ -1831,7 +1831,7 @@ uint32 count_live(struct cell* node) {
         have separate(statement(1).region(0).footprint, memory(node->word)) by {
             deduce();
         }
-        have *((&node->word) as (int32 **)) == at(before_local, *((&node->word) as (int32 **))) by {
+        have load<Pointer>(&node->word) == at(before_local, load<Pointer>(&node->word)) by {
             preserve(memory(node->word), statement(1).region(0));
         }
         have ((node->word & ~1) as (struct cell *)) == child by { close(); }
@@ -1841,7 +1841,7 @@ uint32 count_live(struct cell* node) {
         have contains(tagged(child), statement(1).region(1).footprint) by { close(); }
         apply(separation::contains_refl(memory(node->word)));
         apply(separation::separate_restrict(tagged(child), memory(node->word), statement(1).region(1).footprint, memory(node->word)));
-        have *((&node->word) as (int32 **)) == at(before_call, *((&node->word) as (int32 **))) by {
+        have load<Pointer>(&node->word) == at(before_call, load<Pointer>(&node->word)) by {
             preserve(memory(node->word), statement(1).region(1));
         }
         have ((node->word & ~1) as (struct cell *)) == child by { close(); }
@@ -1850,7 +1850,7 @@ uint32 count_live(struct cell* node) {
         have separate(statement(1).assignment(rest, 0).footprint, memory(node->word)) by {
             deduce();
         }
-        have *((&node->word) as (int32 **)) == at(before_assignment, *((&node->word) as (int32 **))) by {
+        have load<Pointer>(&node->word) == at(before_assignment, load<Pointer>(&node->word)) by {
             preserve(memory(node->word), statement(1).assignment(rest, 0));
         }
         have ((node->word & ~1) as (struct cell *)) == child by { close(); }

@@ -147,7 +147,7 @@ uint32 list_count_live(struct node* node) {
         have separate(statement(1).region(0).footprint, memory(node->word)) by {
             close();
         }
-        have *((&node->word) as (int32 **)) == at(statement(1).entry, *((&node->word) as (int32 **))) by {
+        have load<Pointer>(&node->word) == at(statement(1).entry, load<Pointer>(&node->word)) by {
             preserve(memory(node->word), statement(1).region(0));
         }
         have ((node->word & ~1) as (struct node *)) == child by { close(); }
@@ -156,7 +156,7 @@ uint32 list_count_live(struct node* node) {
         have contains(marked_list(child), statement(1).region(1).footprint) by { close(); }
         apply(separation::contains_refl(memory(node->word)));
         apply(separation::separate_restrict(marked_list(child), memory(node->word), statement(1).region(1).footprint, memory(node->word)));
-        have *((&node->word) as (int32 **)) == at(statement(1).call(list_count_live, 0).entry, *((&node->word) as (int32 **))) by {
+        have load<Pointer>(&node->word) == at(statement(1).call(list_count_live, 0).entry, load<Pointer>(&node->word)) by {
             preserve(memory(node->word), statement(1).region(1));
         }
         have ((node->word & ~1) as (struct node *)) == child by { close(); }
@@ -168,8 +168,8 @@ uint32 list_count_live(struct node* node) {
                 // Use the preserved load to cite the original witness equality.
                 have ((node->word & ~1) as (struct node *)) == child by {
                     rewrite(
-                        *((&node->word) as (int32 **)),
-                        at(function.entry, *((&node->word) as (int32 **)))
+                        load<Pointer>(&node->word),
+                        at(function.entry, load<Pointer>(&node->word))
                     );
                     rewrite(at(function.entry, ((node->word & ~1) as (struct node *))), child);
                     close();
