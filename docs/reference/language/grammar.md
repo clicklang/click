@@ -168,9 +168,9 @@ documentation inventory keep the following accepted words synchronized.
 | `apply`, `have`, `if`, `cases`, `all`, `branch`, `finish`, `outcomes`, `loop` | Theorem application and structural proof tactics. |
 | `both` | Retired conjunction tactic. Use `all { P => { ... } Q => { ... } }`. |
 | `witness`, `obtain` | Existential introduction and elimination. `let` binds what an operation produces. |
-| `close`, `normalize`, `intro`, `enumerate` | Explicit proposition tactics. |
+| `close`, `intro`, `enumerate` | Explicit proposition tactics. |
 | `sorry` | Dev-only proof hole `sorry()`. It parses only under `click verify --allow-sorry`; see [Dev-only proof hole](../cli/verify.md#dev-only-proof-hole). A user-defined tactic may not take the name. |
-| `known`, `solve`, `assumption` | Retired tactic names. Write `close()` or `deduce(...)` with selected premises. |
+| `known`, `solve`, `assumption`, `normalize` | Retired tactic names. Write `close()` or `deduce(...)` with selected premises. |
 | `auto`, `arithmetic`, `execute`, `execute_until` | Removed tactic names. The parser refuses each with a diagnostic that names its replacement: the omitted proof for `by auto();` and `close();` for a written `auto();`; `deduce(...)` for `arithmetic() using { ... }` and `deduce()` for bare `arithmetic()`; the implicit tail, or `step_until(function.exit)` to work at function exit, for `execute()`; and `step_until` for `execute_until`. |
 | `close_invariants` | Retired loop tactic, still reserved. The parser rejects it with `` `close_invariants` is retired ``; a loop's back edge now closes each bundle member with `close()`, helped by `have` facts proved before it. |
 | `split`, `left`, `right` | Retired tactic names. Unless a user-defined tactic has the name, the parser rejects each with a diagnostic that names `close()`. |

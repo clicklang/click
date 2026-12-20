@@ -677,8 +677,8 @@ negation form a contradiction.
 ### Normalization
 
 Deterministic reduction to a simpler equivalent form using context-free rules.
-The `normalize` tactic closes a goal only when this computation produces true;
-it doesn't search ambient premises or invoke general proof search.
+The direct check in `close()` can use this computation. If the direct check
+fails, ordinary verification can also search for a proof.
 
 ## O
 
