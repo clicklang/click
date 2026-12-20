@@ -3540,6 +3540,17 @@ pub(in crate::kernel) fn representation_copy_cell_moves(
             continue;
         }
         let destination_cell_offset = destination_offset + relative;
+        // A byte copy may write any declared object, but it cannot make a
+        // source cell readable through an incompatible declared scalar type.
+        // The byte equality postcondition alone does not change that type.
+        if let Some(declared) = entry_memory
+            .blocks
+            .get(&destination.base)
+            .and_then(|block| block.declared_scalar_type)
+            && !declared.accepts(value)
+        {
+            continue;
+        }
         // The copied bytes preserve the source value, but a typed observation
         // at a misaligned destination is not a defined load.
         if destination_cell_offset % width != 0 {
