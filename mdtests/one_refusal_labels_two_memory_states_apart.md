@@ -2,8 +2,8 @@
 
 `Guard`'s destructor produces `cell_value(this->cell)`, evaluated at its exit.
 It owns `*this` and promises nothing about `this->cell`, so at `caller`'s exit
-the produced instance's argument reads `guard` in the memory after the call,
-not the memory after the store to `guard` that the pure facts read. The
+the produced instance reads `guard.cell` after the call. The pure facts read
+`guard.cell` after the store that initialized `guard`. The
 refusal spells the pure facts and the held resources with one set of labels,
 so the two memories are `<state A>` and `<state B>`, each defined once in one
 legend. (Writing `cell_value(old(this->cell))` in the destructor's contract
@@ -42,5 +42,5 @@ int32 caller(Cell* cell) {
 ```
 
 ```expect
-fail: owns cell_value(at(<state B>, guard))
+fail: owns cell_value(at(<state B>, guard.cell))
 ```
