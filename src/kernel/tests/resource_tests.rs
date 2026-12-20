@@ -3069,6 +3069,7 @@ fn an_unbound_view_beside_its_owner_normalizes_into_the_owner() {
 fn a_borrow_bound_view_beside_an_owner_is_not_absorbed_by_normalization() {
     let base = Address::new("bound_view_survives".into(), AddressOffset::constant(0));
     let owner = own_memory_fact(base.clone(), 0, 1);
+    let neighbour = own_memory_fact(base.clone(), 1, 2);
     let borrowed = view_memory_fact(base, 0, 1);
     let entry = ResourceContext::new().unchecked_with_fact(owner.clone());
     for (supported, context) in [
@@ -3101,7 +3102,19 @@ fn a_borrow_bound_view_beside_an_owner_is_not_absorbed_by_normalization() {
             },
         );
         assert!(!context.restores_exchange(&entry));
-        let normalized = context.normalized(&PureFactContext::new());
+        let facts = PureFactContext::new();
+        if supported {
+            let adjacent = context.clone().unchecked_with_fact(neighbour.clone());
+            for restored in [
+                adjacent.clone().normalized(&facts),
+                adjacent.rejoined_memory_around(std::slice::from_ref(&neighbour), &facts),
+            ] {
+                assert!(restored.borrow_dependency(borrowed_occurrence).is_some());
+                assert!(restored.owned_occurrence_matches(support_occurrence, &owner));
+                assert!(restored.contains_exact_representation(&neighbour));
+            }
+        }
+        let normalized = context.normalized(&facts);
         assert!(
             normalized.facts().contains(&borrowed),
             "a bound view must survive normalization: {normalized:?}"

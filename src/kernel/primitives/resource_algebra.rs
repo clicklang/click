@@ -6,6 +6,16 @@ mod observable;
 mod ownership_admission;
 pub(crate) use ownership_admission::FlatBodyAdmission;
 
+/// A temporarily detached observation. A live borrow is attached to this
+/// occurrence, independently of any equal observations in the same context.
+struct SupportedProjection {
+    occurrence: ResourceOccurrenceId,
+    support_occurrence: Option<ResourceOccurrenceId>,
+    support: ResourceFact,
+    projection: ResourceFact,
+    metadata: Option<ResourceSupportMetadata>,
+}
+
 /// During one admission, the owned-member, memory and address indexes
 /// often share a predecessor. Walk that history once. Each index still
 /// selects its own live facts, and independent checkpoints stay separate.
@@ -8908,8 +8918,12 @@ impl ResourceContext {
             while let Some((neighbour, merged)) = self.abutting_owned_memory(entry, assumptions) {
                 let mut supported = Vec::new();
                 let mut expansions = Vec::new();
-                self.collect_removed_support(entry, &mut supported, &mut expansions);
-                self.collect_removed_support(neighbour, &mut supported, &mut expansions);
+                if !self.collect_removed_support(entry, &mut supported, &mut expansions)
+                    || !self.collect_removed_support(neighbour, &mut supported, &mut expansions)
+                {
+                    // Coalescing must not retire an outstanding borrow.
+                    break;
+                }
                 self.remove_entry(entry);
                 if self.storage.facts.contains_key(&neighbour) {
                     self.remove_entry(neighbour);
@@ -8961,40 +8975,35 @@ impl ResourceContext {
         &self,
         entry: ResourceEntryId,
         support: &ResourceFact,
-    ) -> (
-        Option<ResourceOccurrenceId>,
-        ResourceFact,
-        ResourceFact,
-        Option<ResourceSupportMetadata>,
-    ) {
-        (
-            self.storage
+    ) -> SupportedProjection {
+        let occurrence = self.occurrence(entry);
+        SupportedProjection {
+            occurrence,
+            support_occurrence: self
+                .storage
                 .support_occurrence_by_projection
                 .get(&entry)
                 .copied(),
-            support.clone(),
-            self.fact(entry).clone(),
-            self.storage
+            support: support.clone(),
+            projection: self.fact(entry).clone(),
+            metadata: self
+                .storage
                 .support_metadata_by_projection
-                .get(&self.occurrence(entry))
+                .get(&occurrence)
                 .cloned(),
-        )
+        }
     }
 
     /// The supported projections and cached expansion that removing `entry`
     /// drops: its own occurrence's, and those of the projections that cascade
     /// with it (`remove_entry`), found through the support-occurrence index.
+    /// Refuse an optional coalescing step if it would retire a bound view.
     fn collect_removed_support(
         &self,
         entry: ResourceEntryId,
-        supported: &mut Vec<(
-            Option<ResourceOccurrenceId>,
-            ResourceFact,
-            ResourceFact,
-            Option<ResourceSupportMetadata>,
-        )>,
+        supported: &mut Vec<SupportedProjection>,
         expansions: &mut Vec<(ResourceOccurrenceId, Vec<ResourceFact>)>,
-    ) {
+    ) -> bool {
         let mut pending = vec![entry];
         let mut visited = BTreeSet::new();
         while let Some(current) = pending.pop() {
@@ -9003,6 +9012,9 @@ impl ResourceContext {
             }
             crate::instrumentation::record_deterministic_work(1);
             let occurrence = self.occurrence(current);
+            if self.borrow_dependency(occurrence).is_some() {
+                return false;
+            }
             if let Some(expansion) = self
                 .storage
                 .expansions_by_support_occurrence
@@ -9024,6 +9036,7 @@ impl ResourceContext {
                 pending.push(projection);
             }
         }
+        true
     }
 
     pub fn without_exact_representation(mut self, fact: &ResourceFact) -> Option<Self> {
@@ -9528,10 +9541,25 @@ impl ResourceContext {
     // Bytewise regrouping belongs to explicitly selected memory suppliers.
     // Ambient normalization preserves the representation of borrowed clauses.
     fn normalized_with_byte_endpoints(
+        self,
+        assumptions: &PureFactContext,
+        byte_endpoints: bool,
+        written_only: bool,
+    ) -> Self {
+        self.normalize_with_protected_supports(
+            assumptions,
+            byte_endpoints,
+            written_only,
+            &BTreeSet::new(),
+        )
+    }
+
+    fn normalize_with_protected_supports(
         mut self,
         assumptions: &PureFactContext,
         byte_endpoints: bool,
         written_only: bool,
+        protected: &BTreeSet<ResourceOccurrenceId>,
     ) -> Self {
         // One retained nonzero fact has no partner to coalesce. Preserve the
         // normalizer's input attachment, but do not discover alias/endpoint
@@ -9548,16 +9576,19 @@ impl ResourceContext {
         if !self.storage.supported_by.is_empty()
             || !self.storage.expansions_by_support_occurrence.is_empty()
         {
-            let supported = self.supported_projection_pairs();
+            let mut protected = BTreeSet::new();
+            let mut supported = Vec::new();
             let expansions = self.cached_support_expansions();
-            let entries = self
-                .storage
-                .supported_by
-                .iter()
-                .map(|(entry, _)| *entry)
-                .collect::<Vec<_>>();
-            for entry in entries {
-                self.remove_entry_only(entry);
+            let pairs = self.storage.supported_by.clone();
+            for (entry, support) in pairs.iter() {
+                let pair = self.supported_projection_pair(*entry, support);
+                if let Some(binding) = self.borrow_dependency(pair.occurrence) {
+                    // Keep the owner as well as the bound view. An adjacent
+                    // merge would replace the support with a fresh occurrence.
+                    protected.insert(pair.support_occurrence.unwrap_or(binding.support));
+                }
+                supported.push(pair);
+                self.remove_entry_only(*entry);
             }
             // Each removal above advanced the observable projection; clearing
             // the expansion caches advances it too, so a normalization that
@@ -9567,7 +9598,12 @@ impl ResourceContext {
             self.clear_cached_support_expansions();
             self.advance_observable_expansions_cleared(&previous);
             return self
-                .normalized_with_byte_endpoints(assumptions, byte_endpoints, written_only)
+                .normalize_with_protected_supports(
+                    assumptions,
+                    byte_endpoints,
+                    written_only,
+                    &protected,
+                )
                 .restore_supported_projection_pairs(supported)
                 .restore_cached_support_expansions(expansions);
         }
@@ -9604,6 +9640,7 @@ impl ResourceContext {
         let borrow_bound = |occurrence: &Option<ResourceOccurrenceId>| {
             occurrence.is_some_and(|occurrence| {
                 self.borrow_dependencies.map.get(&occurrence).is_some()
+                    || protected.contains(&occurrence)
                     || self
                         .structural_witnesses
                         .as_ref()
@@ -9659,45 +9696,28 @@ impl ResourceContext {
         self
     }
 
-    fn supported_projection_pairs(
-        &self,
-    ) -> Vec<(
-        Option<ResourceOccurrenceId>,
-        ResourceFact,
-        ResourceFact,
-        Option<ResourceSupportMetadata>,
-    )> {
-        self.storage
-            .supported_by
-            .iter()
-            .map(|(entry, support)| {
-                (
-                    self.storage
-                        .support_occurrence_by_projection
-                        .get(entry)
-                        .copied(),
-                    support.clone(),
-                    self.fact(*entry).clone(),
-                    self.storage
-                        .support_metadata_by_projection
-                        .get(&self.occurrence(*entry))
-                        .cloned(),
-                )
-            })
-            .collect()
-    }
-
-    fn restore_supported_projection_pairs(
-        mut self,
-        supported: Vec<(
-            Option<ResourceOccurrenceId>,
-            ResourceFact,
-            ResourceFact,
-            Option<ResourceSupportMetadata>,
-        )>,
-    ) -> Self {
-        for (support_entry, support, projection, metadata) in supported {
+    fn restore_supported_projection_pairs(mut self, supported: Vec<SupportedProjection>) -> Self {
+        for SupportedProjection {
+            occurrence,
+            support_occurrence: support_entry,
+            support,
+            projection,
+            metadata,
+        } in supported
+        {
             if !self.storage.index.exact.contains_key(&support) {
+                continue;
+            }
+            // remove_entry_only left the binding keyed by the original
+            // occurrence. An equal view cannot stand in for that occurrence.
+            if self.borrow_dependencies.map.contains_key(&occurrence) {
+                self.insert_fact_with_support_occurrence_and_metadata_at(
+                    projection,
+                    Some(support),
+                    support_entry,
+                    metadata,
+                    Some(occurrence),
+                );
                 continue;
             }
             let already_present = support_entry.is_some_and(|support_entry| {
