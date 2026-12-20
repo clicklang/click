@@ -5,6 +5,7 @@ use crate::kernel::{CompareRelation, MachineIntegerType};
 #[cfg(test)]
 thread_local! {
     static DEFINITION_VALIDATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static RESOURCE_FACT_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// How many times this thread has validated a file's definitions. Each
@@ -12,6 +13,12 @@ thread_local! {
 #[cfg(test)]
 pub(in crate::surface) fn definition_validations() -> usize {
     DEFINITION_VALIDATIONS.with(std::cell::Cell::get)
+}
+
+/// Count the work inside a resource body, including when checked as an import.
+#[cfg(test)]
+pub(in crate::surface) fn resource_fact_checks() -> usize {
+    RESOURCE_FACT_CHECKS.with(std::cell::Cell::get)
 }
 
 fn function_type(definition: &ClickFunctionDefinition) -> ClickFunctionType {
@@ -75,19 +82,39 @@ pub(in crate::surface) fn validate_theorem_callback(
 }
 
 pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result<(), ClickError> {
+    validate_module_definitions(file, file)
+}
+
+/// Names, signatures, and link conflicts belong to the entire visible file.
+/// Only local bodies need checking against that environment. User imports
+/// have already passed this operation in their own scope. The built-in
+/// library is expanded separately and still participates in body checks.
+pub(in crate::surface) fn validate_module_definitions(
+    file: &ClickFile,
+    local: &ClickFile,
+) -> Result<(), ClickError> {
     #[cfg(test)]
     DEFINITION_VALIDATIONS.with(|count| count.set(count.get() + 1));
     // A failure before the first declaration belongs to none of them.
     crate::surface::clear_ambient_proof_source();
-    validate_algebraic_type_declarations(file)?;
-    reject_unimported_library_citations(file)?;
+    let algebraic_types = combined_algebraic_type_definitions(file)?;
+    validate_algebraic_type_declarations(&algebraic_types)?;
+    reject_unimported_library_citations(file, local)?;
+    let library = &file_library(file)?.file;
+    let bodies = [library, local];
     let predicate_definitions = combined_predicate_definitions(file)?;
     let click_function_definitions = combined_click_function_definitions(file)?;
-    let resource_definitions = combined_resource_definitions(file)?;
+    let resource_definitions = library
+        .resource_definitions()
+        .iter()
+        .chain(file.resource_definitions());
     let theorem_definitions = combined_theorem_definitions(file)?;
 
     let mut declarations = DeclarationTable::default();
-    for definition in &predicate_definitions {
+    for definition in bodies
+        .into_iter()
+        .flat_map(ClickFile::predicate_definitions)
+    {
         crate::surface::enter_ambient_declaration(definition.name());
         if proposition_contains_resource_count(definition.body()) {
             return Err(ClickError::new(format!(
@@ -99,11 +126,9 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
             definition.body(),
             &format!("predicate `{}`", definition.name()),
         )?;
-        generics::validate_type_parameter_list(
-            "predicate",
-            definition.name(),
-            definition.type_parameters(),
-        )?;
+    }
+    for definition in &predicate_definitions {
+        crate::surface::enter_ambient_declaration(definition.name());
         declarations.declare(
             DeclarationKind::Predicate,
             definition.name(),
@@ -133,11 +158,6 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
         if let ClickType::Program(InterfaceType::Slice(element)) = definition.return_type() {
             crate::surface::diagnostics::record_slice_result_function(definition.name(), *element);
         }
-        generics::validate_type_parameter_list(
-            "function",
-            definition.name(),
-            definition.type_parameters(),
-        )?;
         declarations.declare(
             DeclarationKind::Function,
             definition.name(),
@@ -145,9 +165,24 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
         )?;
         click_function_types.insert(definition.name().to_string(), function_type(definition));
     }
-    validate_algebraic_type_uses(file, &mut click_function_types)?;
+    let predicate_definition_map = predicate_definitions
+        .iter()
+        .map(|definition| (definition.name(), definition))
+        .collect();
+    let resource_definition_map = resource_definitions
+        .clone()
+        .map(|definition| (definition.name(), definition))
+        .collect();
+    validate_algebraic_type_uses(
+        local,
+        library,
+        &algebraic_types,
+        &predicate_definition_map,
+        &resource_definition_map,
+        &mut click_function_types,
+    )?;
 
-    for definition in &resource_definitions {
+    for definition in resource_definitions.clone() {
         crate::surface::enter_ambient_declaration(definition.name());
         declarations.declare(
             DeclarationKind::Resource,
@@ -157,7 +192,6 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
     }
 
     let recursive_resources = resource_definitions
-        .iter()
         .filter(|definition| {
             definition.composite_body().is_some_and(|body| {
                 body.contains().iter().any(|resource| {
@@ -170,11 +204,6 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
 
     for definition in &theorem_definitions {
         crate::surface::enter_ambient_declaration(definition.name());
-        generics::validate_type_parameter_list(
-            "theorem",
-            definition.name(),
-            definition.type_parameters(),
-        )?;
         declarations.declare(
             DeclarationKind::Theorem,
             definition.name(),
@@ -197,26 +226,23 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
             .map(|(name, arity)| (name.clone(), *arity)),
     );
 
-    let predicate_definition_map = predicate_definitions
-        .iter()
-        .map(|definition| (definition.name(), definition))
-        .collect();
     let click_function_definition_map = click_function_definitions
         .iter()
         .map(|definition| (definition.name(), definition))
         .collect();
     let predicate_environment = PredicateEnvironment::new(&predicate_definitions)
         .with_contracts(file.contract_definitions(), &file.program_function_names);
-    let click_function_environment = ClickFunctionEnvironment::with_algebraic_types(
-        &click_function_definitions,
-        &combined_algebraic_type_definitions(file)?,
-    );
+    let function_bodies = bodies
+        .into_iter()
+        .flat_map(ClickFile::click_function_definitions);
+    let (click_function_environment, pointer_type_error) =
+        ClickFunctionEnvironment::from_declarations(
+            &click_function_definitions,
+            &algebraic_types,
+            function_bodies.clone(),
+        );
 
-    let resource_definition_map = resource_definitions
-        .iter()
-        .map(|definition| (definition.name(), definition))
-        .collect();
-    for definition in &resource_definitions {
+    for definition in bodies.into_iter().flat_map(ClickFile::resource_definitions) {
         crate::surface::enter_ambient_declaration(definition.name());
         validate_resource_definition(
             definition,
@@ -236,9 +262,13 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
             ),
         )?;
     }
-    reject_composite_resource_cycles(&resource_definitions)?;
+    // A containment cycle cannot cross an acyclic file import.
+    reject_composite_resource_cycles(bodies.into_iter().flat_map(ClickFile::resource_definitions))?;
 
-    for definition in &predicate_definitions {
+    for definition in bodies
+        .into_iter()
+        .flat_map(ClickFile::predicate_definitions)
+    {
         crate::surface::enter_ambient_declaration(definition.name());
         let variables = definition
             .parameters()
@@ -271,7 +301,7 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
     let independent =
         memory_independent_click_functions(&click_function_definitions, MemoryScan::Reads);
     let mut function_calls = BTreeMap::new();
-    for definition in &click_function_definitions {
+    for definition in function_bodies.clone() {
         crate::surface::enter_ambient_declaration(definition.name());
         let Some(body) = definition.body() else {
             function_calls.insert(definition.name().to_string(), BTreeSet::new());
@@ -307,18 +337,15 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
         collect_click_function_calls(body, &mut calls);
         function_calls.insert(definition.name().to_string(), calls);
     }
-    validate_well_founded_click_recursion(
-        &click_function_definitions,
-        &function_calls,
-        &combined_algebraic_type_definitions(file)?,
-    )?;
+    // A recursive component cannot cross the acyclic import boundary.
+    validate_well_founded_click_recursion(function_bodies, &function_calls, &algebraic_types)?;
 
-    if let Some((name, error)) = &click_function_environment.pointer_type_error {
-        crate::surface::enter_ambient_declaration(name);
-        return Err(ClickError::new(error.clone()));
+    if let Some((name, error)) = pointer_type_error {
+        crate::surface::enter_ambient_declaration(&name);
+        return Err(ClickError::new(error));
     }
 
-    for theorem in &theorem_definitions {
+    for theorem in bodies.into_iter().flat_map(ClickFile::theorem_definitions) {
         crate::surface::enter_ambient_declaration(theorem.name());
         with_function_parameter_types(theorem.parameters(), &mut click_function_types, |types| {
             validate_theorem_definition(
@@ -338,10 +365,10 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
         .collect::<BTreeSet<_>>();
 
     let mut function_specs = BTreeSet::new();
-    for definition in file
+    for definition in local
         .contract_definitions()
         .iter()
-        .chain(file.override_contracts.values())
+        .chain(local.override_contracts.values())
     {
         crate::surface::enter_ambient_declaration(definition.name());
         refuse_a_borrow_spelled_as_two_transfers(definition.function_block())?;
@@ -387,27 +414,28 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
             )?;
         }
     }
-    let mut contract_and_function_blocks = file
+    let function_blocks = file
         .contract_definitions()
         .iter()
-        .map(|definition| definition.function_block().clone())
-        .collect::<Vec<_>>();
-    contract_and_function_blocks.extend(combined_external_function_blocks(file)?);
-    let function_blocks = contract_and_function_blocks
-        .iter()
+        .map(ContractDefinition::function_block)
+        .chain(library.function_blocks())
+        .chain(file.function_blocks());
+    fn internal_interfaces(source: &ClickFile) -> impl Iterator<Item = &FunctionBlock> {
+        source
+            .cpp_virtual_interfaces
+            .values()
+            .chain(source.binding_contracts.written.values())
+            .chain(
+                source
+                    .override_contracts
+                    .values()
+                    .map(ContractDefinition::function_block),
+            )
+    }
+    for (function, internal_interface) in function_blocks
         .map(|block| (block, false))
-        .chain(
-            file.cpp_virtual_interfaces
-                .values()
-                .chain(file.binding_contracts.written.values())
-                .chain(
-                    file.override_contracts
-                        .values()
-                        .map(ContractDefinition::function_block),
-                )
-                .map(|block| (block, true)),
-        );
-    for (function, internal_interface) in function_blocks {
+        .chain(internal_interfaces(file).map(|block| (block, true)))
+    {
         crate::surface::enter_ambient_declaration(function.signature().name());
         if !internal_interface && !function_specs.insert(function.signature().name().to_string()) {
             return Err(ClickError::new(format!(
@@ -427,6 +455,16 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
                 function.signature().name()
             )));
         }
+    }
+    for function in local
+        .contract_definitions()
+        .iter()
+        .map(ContractDefinition::function_block)
+        .chain(library.function_blocks())
+        .chain(local.function_blocks())
+        .chain(internal_interfaces(local))
+    {
+        crate::surface::enter_ambient_declaration(function.signature().name());
         let requires_type_environment =
             function_signature_type_environment(function.signature(), false);
         let ensures_type_environment =
@@ -482,9 +520,8 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
                     function.signature().name()
                 )));
             };
-            if resource_definitions
-                .iter()
-                .find(|definition| definition.name() == name)
+            if resource_definition_map
+                .get(name.as_str())
                 .is_some_and(|definition| definition.composite_body().is_some())
             {
                 return Err(ClickError::new(format!(
@@ -1644,6 +1681,8 @@ fn validate_resource_fact_memory_read_authority(
     click_function_definitions: &BTreeMap<&str, &ClickFunctionDefinition>,
     spec_definitions: SpecDefinitions<'_>,
 ) -> Result<(), ClickError> {
+    #[cfg(test)]
+    RESOURCE_FACT_CHECKS.with(|count| count.set(count.get() + 1));
     let mut reads = Vec::new();
     ResourceReadCollector::new(
         predicate_definitions,
@@ -2819,9 +2858,10 @@ fn declared_composite_resource_name(resource: &ResourceClause) -> Option<&str> {
     }
 }
 
-fn reject_composite_resource_cycles(definitions: &[ResourceDefinition]) -> Result<(), ClickError> {
+fn reject_composite_resource_cycles<'a>(
+    definitions: impl Iterator<Item = &'a ResourceDefinition>,
+) -> Result<(), ClickError> {
     let graph: BTreeMap<_, _> = definitions
-        .iter()
         .map(|definition| {
             let dependencies = definition
                 .composite_body()

@@ -169,3 +169,30 @@ fn algebraic_scalar_return_conditions_scale_with_definitions_and_scopes() {
         }
     }
 }
+
+#[test]
+fn imported_pointer_interfaces_do_not_repeat_body_checks() {
+    let mut costs = Vec::new();
+    for size in [1, 4, 16, 64] {
+        let mut source = (0..size)
+            .map(|i| format!("function get{i}(p: struct node*) -> struct node* {{ p }}\n"))
+            .collect::<String>();
+        source.push_str("function forward(p: struct node*) -> struct node* { get0(p) }");
+        let file = parser::parse_file_items(&source).unwrap();
+        let definitions = file.click_function_definitions();
+        // All imported functions publish their declared class. Only the
+        // forwarding body needs expression checks in the importing module.
+        let ((origins, error), work) = crate::instrumentation::measure_deterministic_work(|| {
+            analyze_pointer_results(
+                definitions,
+                file.algebraic_type_definitions(),
+                definitions[size..].iter(),
+            )
+        });
+        assert!(error.is_none(), "{error:?}");
+        assert_eq!(origins.len(), size + 1);
+        assert!(work > 0);
+        costs.push(work);
+    }
+    assert!(costs.windows(2).all(|p| p[0] == p[1]), "{costs:?}");
+}

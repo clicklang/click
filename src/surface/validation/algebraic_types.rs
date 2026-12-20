@@ -741,8 +741,10 @@ pub(in crate::surface) fn resource_unmatched_body_scope<'b>(
     }))
 }
 
-pub(super) fn validate_algebraic_type_declarations(file: &ClickFile) -> Result<(), ClickError> {
-    crate::surface::datatype_declarations::compile(&combined_algebraic_type_definitions(file)?)
+pub(super) fn validate_algebraic_type_declarations(
+    definitions: &[AlgebraicTypeDefinition],
+) -> Result<(), ClickError> {
+    crate::surface::datatype_declarations::compile(definitions)
         .map(|_| ())
         .map_err(ClickError::new)
 }
@@ -750,8 +752,10 @@ pub(super) fn validate_algebraic_type_declarations(file: &ClickFile) -> Result<(
 /// Checks each resource definition's field names, field types, witnesses and
 /// parameter types. Declaration expansion runs this before it resolves field
 /// schemas, so a malformed field reports its own cause.
-pub(in crate::surface) fn validate_resource_fields(file: &ClickFile) -> Result<(), ClickError> {
-    let algebraic_definitions = combined_algebraic_type_definitions(file)?;
+pub(super) fn validate_resource_fields(
+    file: &ClickFile,
+    algebraic_definitions: &[AlgebraicTypeDefinition],
+) -> Result<(), ClickError> {
     let definitions = algebraic_definitions
         .iter()
         .map(|definition| (definition.name(), definition))
@@ -818,36 +822,59 @@ fn validate_resource_field_declarations(
 }
 
 pub(super) fn validate_algebraic_type_uses(
-    file: &ClickFile,
+    local: &ClickFile,
+    library: &ClickFile,
+    algebraic_definitions: &[AlgebraicTypeDefinition],
+    predicate_types: &BTreeMap<&str, &PredicateDefinition>,
+    resource_definition_map: &BTreeMap<&str, &ResourceDefinition>,
     click_functions: &mut BinderMap<ClickFunctionType>,
 ) -> Result<(), ClickError> {
-    let algebraic_definitions = combined_algebraic_type_definitions(file)?;
-    let predicates = combined_predicate_definitions(file)?;
-    let functions = combined_click_function_definitions(file)?;
-    let theorems = combined_theorem_definitions(file)?;
+    let predicates = library
+        .predicate_definitions()
+        .iter()
+        .chain(local.predicate_definitions());
+    let functions = library
+        .click_function_definitions()
+        .iter()
+        .chain(local.click_function_definitions());
+    let theorems = library
+        .theorem_definitions()
+        .iter()
+        .chain(local.theorem_definitions());
     let definitions = algebraic_definitions
         .iter()
         .map(|definition| (definition.name(), definition))
         .collect();
-    let predicate_types = predicates
-        .iter()
-        .map(|definition| (definition.name(), definition))
-        .collect();
 
-    for (kind, name, parameters) in predicates
-        .iter()
-        .map(|definition| ("predicate", definition.name(), definition.parameters()))
-        .chain(
-            functions
-                .iter()
-                .map(|definition| ("function", definition.name(), definition.parameters())),
-        )
-        .chain(
-            theorems
-                .iter()
-                .map(|definition| ("theorem", definition.name(), definition.parameters())),
-        )
+    for (kind, name, type_parameters, parameters) in predicates
+        .clone()
+        .map(|definition| {
+            (
+                "predicate",
+                definition.name(),
+                definition.type_parameters(),
+                definition.parameters(),
+            )
+        })
+        .chain(functions.clone().map(|definition| {
+            (
+                "function",
+                definition.name(),
+                definition.type_parameters(),
+                definition.parameters(),
+            )
+        }))
+        .chain(theorems.clone().map(|definition| {
+            (
+                "theorem",
+                definition.name(),
+                definition.type_parameters(),
+                definition.parameters(),
+            )
+        }))
     {
+        crate::surface::enter_ambient_declaration(name);
+        generics::validate_type_parameter_list(kind, name, type_parameters)?;
         for parameter in parameters {
             if let ClickType::Algebraic(application) = parameter.click_type() {
                 validate_type_application(
@@ -858,7 +885,7 @@ pub(super) fn validate_algebraic_type_uses(
             }
         }
     }
-    for definition in &functions {
+    for definition in functions.clone() {
         if let ClickType::Algebraic(application) = definition.return_type() {
             validate_type_application(
                 application,
@@ -867,13 +894,13 @@ pub(super) fn validate_algebraic_type_uses(
             )?;
         }
     }
-    validate_resource_field_declarations(file, &definitions)?;
+    validate_resource_field_declarations(local, &definitions)?;
 
-    for definition in &predicates {
+    for definition in predicates {
         let mut variables = AlgebraicVariables::parameters(definition.parameters());
         AlgebraicValidator {
             click_functions,
-            predicates: &predicate_types,
+            predicates: predicate_types,
             definitions: &definitions,
             context: &format!("predicate `{}`", definition.name()),
         }
@@ -897,11 +924,11 @@ pub(super) fn validate_algebraic_type_uses(
             .proposition(
                 definition.body(),
                 &mut ScopedTypes::new(click_variables),
-                &predicate_types,
+                predicate_types,
             )?;
         }
     }
-    for definition in &functions {
+    for definition in functions {
         // A library primitive operation has no body to check; its
         // signature is its whole surface meaning.
         let Some(body) = definition.body() else {
@@ -914,7 +941,7 @@ pub(super) fn validate_algebraic_type_uses(
                 let mut variables = AlgebraicVariables::parameters(definition.parameters());
                 let body_type = AlgebraicValidator {
                     click_functions,
-                    predicates: &predicate_types,
+                    predicates: predicate_types,
                     definitions: &definitions,
                     context: &format!("function `{}`", definition.name()),
                 }
@@ -1065,7 +1092,7 @@ pub(super) fn validate_algebraic_type_uses(
             },
         )?;
     }
-    for theorem in &theorems {
+    for theorem in theorems {
         // Trusted index laws are stated over their admitted C formats. Validate
         // their signatures at those formats, just as theorem verification does.
         let formats = crate::surface::proof::kernel_law_index_types(theorem.name())
@@ -1111,7 +1138,7 @@ pub(super) fn validate_algebraic_type_uses(
                 {
                     AlgebraicValidator {
                         click_functions,
-                        predicates: &predicate_types,
+                        predicates: predicate_types,
                         definitions: &definitions,
                         context: &format!("theorem `{}` requirement", theorem.name()),
                     }
@@ -1125,7 +1152,7 @@ pub(super) fn validate_algebraic_type_uses(
                         .proposition(
                             requirement,
                             &mut click_variables,
-                            &predicate_types,
+                            predicate_types,
                         )?;
                     }
                 }
@@ -1133,7 +1160,7 @@ pub(super) fn validate_algebraic_type_uses(
                     if let Ensure::Proposition(proposition) = ensure.ensure() {
                         AlgebraicValidator {
                             click_functions,
-                            predicates: &predicate_types,
+                            predicates: predicate_types,
                             definitions: &definitions,
                             context: &format!("theorem `{}` ensure", theorem.name()),
                         }
@@ -1147,7 +1174,7 @@ pub(super) fn validate_algebraic_type_uses(
                             .proposition(
                                 proposition,
                                 &mut click_variables,
-                                &predicate_types,
+                                predicate_types,
                             )?;
                         }
                     }
@@ -1156,12 +1183,7 @@ pub(super) fn validate_algebraic_type_uses(
             Ok(())
         })?;
     }
-    let resource_definitions = combined_resource_definitions(file)?;
-    let resource_definition_map: BTreeMap<_, _> = resource_definitions
-        .iter()
-        .map(|definition| (definition.name(), definition))
-        .collect();
-    for definition in file.resource_definitions() {
+    for definition in local.resource_definitions() {
         let Some(body) = definition.composite_body() else {
             continue;
         };
@@ -1178,7 +1200,7 @@ pub(super) fn validate_algebraic_type_uses(
             if let Some(condition) = body.condition() {
                 AlgebraicValidator {
                     click_functions,
-                    predicates: &predicate_types,
+                    predicates: predicate_types,
                     definitions: &definitions,
                     context: &format!("resource `{}` condition", definition.name()),
                 }
@@ -1187,7 +1209,7 @@ pub(super) fn validate_algebraic_type_uses(
             for fact in body.facts() {
                 AlgebraicValidator {
                     click_functions,
-                    predicates: &predicate_types,
+                    predicates: predicate_types,
                     definitions: &definitions,
                     context: &format!("resource `{}` fact", definition.name()),
                 }
@@ -1195,8 +1217,9 @@ pub(super) fn validate_algebraic_type_uses(
             }
         }
     }
-    for function in file.function_blocks().iter().chain(
-        file.tactic_definitions()
+    for function in local.function_blocks().iter().chain(
+        local
+            .tactic_definitions()
             .iter()
             .map(|tactic| tactic.function_block()),
     ) {
@@ -1209,7 +1232,7 @@ pub(super) fn validate_algebraic_type_uses(
         {
             AlgebraicValidator {
                 click_functions,
-                predicates: &predicate_types,
+                predicates: predicate_types,
                 definitions: &definitions,
                 context: &format!("requires clause in `{}`", function.signature().name()),
             }
@@ -1219,7 +1242,7 @@ pub(super) fn validate_algebraic_type_uses(
             if let Ensure::Proposition(proposition) = ensure.ensure() {
                 AlgebraicValidator {
                     click_functions,
-                    predicates: &predicate_types,
+                    predicates: predicate_types,
                     definitions: &definitions,
                     context: &format!("ensures clause in `{}`", function.signature().name()),
                 }

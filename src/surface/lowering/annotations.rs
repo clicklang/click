@@ -354,7 +354,7 @@ impl SpecElaborationContext {
     }
 }
 
-pub(in crate::surface) fn resolve_resource_field_schema(
+fn resolve_resource_field_schema(
     definition: &ResourceDefinition,
     environment: &ClickFunctionEnvironment,
 ) -> Result<crate::kernel::ResourceFieldSchema, ClickError> {
@@ -398,6 +398,24 @@ pub(in crate::surface) fn resolve_resource_field_schema(
     })
 }
 
+/// Field types are part of a resource's interface. Resolve them in the
+/// defining scope, before any importer can add names to that scope.
+pub(in crate::surface) fn resolve_resource_field_schemas(
+    file: &mut ClickFile,
+    algebraic_types: &[AlgebraicTypeDefinition],
+) -> Result<(), ClickError> {
+    let mut environment = None;
+    for definition in &mut file.resource_definitions {
+        if definition.supports_named_instances() && definition.field_schema.is_none() {
+            let environment = environment.get_or_insert_with(|| {
+                ClickFunctionEnvironment::with_algebraic_types(&[], algebraic_types)
+            });
+            definition.field_schema = Some(resolve_resource_field_schema(definition, environment)?);
+        }
+    }
+    Ok(())
+}
+
 pub(in crate::surface) fn check_resource_field_schemas(
     file: &mut ClickFile,
 ) -> Result<(), ClickError> {
@@ -438,10 +456,13 @@ pub(in crate::surface) fn annotate_resource_field_schemas(
     {
         return Ok(next_field_variable);
     }
-    let environment = ClickFunctionEnvironment::with_algebraic_types(&[], algebraic_types);
+    // Library modules and raw parser callers arrive before expansion.
+    // Expanded user modules already carry their own checked field types.
+    resolve_resource_field_schemas(file, algebraic_types)?;
     let mut schemas = BTreeMap::new();
     for definition in library_resources
         .iter()
+        .chain(&file.resource_definitions)
         .filter(|definition| definition.supports_named_instances())
     {
         let schema = definition.field_schema.clone().ok_or_else(|| {
@@ -451,14 +472,6 @@ pub(in crate::surface) fn annotate_resource_field_schemas(
             ))
         })?;
         schemas.insert(definition.name().to_string(), schema);
-    }
-    for definition in &mut file.resource_definitions {
-        if !definition.supports_named_instances() {
-            continue;
-        }
-        let schema = resolve_resource_field_schema(definition, &environment)?;
-        schemas.insert(definition.name().to_string(), schema.clone());
-        definition.field_schema = Some(schema);
     }
     for definition in &mut file.resource_definitions {
         for parameter in &mut definition.resource_parameters {
@@ -3338,6 +3351,13 @@ pub(in crate::surface) fn elaborate_proof_resource_range_types(
 /// does for a function contract. These name no C declaration, so this runs
 /// when the file is parsed.
 pub(in crate::surface) fn elaborate_definition_range_types(file: &mut ClickFile) {
+    elaborate_module_range_types(file, &[]);
+}
+
+pub(in crate::surface) fn elaborate_module_range_types(
+    file: &mut ClickFile,
+    imported: &[AlgebraicTypeDefinition],
+) {
     let predicates = PredicateEnvironment::new(&[]);
     let click_functions = ClickFunctionEnvironment::new(&[]);
     let struct_sizes = file.struct_sizes.clone();
@@ -3363,7 +3383,7 @@ pub(in crate::surface) fn elaborate_definition_range_types(file: &mut ClickFile)
     }
     // A resource body names the resource's parameters, fields, witnesses, and
     // any match-arm bindings, at their declared types.
-    let datatypes = &file.algebraic_type_definitions;
+    let datatypes = [imported, file.algebraic_type_definitions.as_slice()];
     for resource in &mut file.resource_definitions {
         let Some(body) = &mut resource.composite_body else {
             continue;
@@ -3450,7 +3470,7 @@ fn elaborate_resource_body_range_types(
     body: &mut CompositeResourceBody,
     outer_parameters: &[crate::languages::interface::ImportedParameter],
     outer_fields: &[ResourceFieldDefinition],
-    datatypes: &[AlgebraicTypeDefinition],
+    datatypes: [&[AlgebraicTypeDefinition]; 2],
     definitions: SpecDefinitions<'_>,
 ) {
     let mut parameters = outer_parameters.to_vec();
@@ -3490,7 +3510,8 @@ fn elaborate_resource_body_range_types(
         });
     let matched_datatype = matched_application.and_then(|application| {
         datatypes
-            .iter()
+            .into_iter()
+            .flatten()
             .find(|datatype| datatype.name() == application.name)
     });
     for arm in &mut matched.arms {

@@ -10392,7 +10392,6 @@ struct ClickFunctionEnvironment {
     pointer_results:
         std::sync::Arc<BTreeMap<String, Option<std::sync::Arc<crate::kernel::PurePointerResult>>>>,
     theorem_callbacks: BTreeMap<String, FunctionEntry>,
-    pointer_type_error: Option<(String, String)>,
 }
 
 impl ClickFunctionEnvironment {
@@ -10408,11 +10407,24 @@ impl ClickFunctionEnvironment {
         definitions: &[ClickFunctionDefinition],
         algebraic_type_definitions: &[AlgebraicTypeDefinition],
     ) -> Self {
-        let (pointer_results, pointer_type_error) =
-            pointer_result_types::pointer_result_types(definitions, algebraic_type_definitions);
+        // Reconstructing an environment for use needs the results alone.
+        // The defining module checked the bodies before publishing them.
+        Self::from_declarations(definitions, algebraic_type_definitions, std::iter::empty()).0
+    }
+
+    fn from_declarations<'a>(
+        definitions: &[ClickFunctionDefinition],
+        algebraic_type_definitions: &[AlgebraicTypeDefinition],
+        check_bodies: impl Iterator<Item = &'a ClickFunctionDefinition>,
+    ) -> (Self, Option<(String, String)>) {
+        let (pointer_results, pointer_type_error) = pointer_result_types::analyze_pointer_results(
+            definitions,
+            algebraic_type_definitions,
+            check_bodies,
+        );
         let datatypes =
             std::sync::Arc::new(datatype_declarations::compile(algebraic_type_definitions));
-        Self {
+        let environment = Self {
             definitions: definitions
                 .iter()
                 .map(|definition| {
@@ -10436,8 +10448,8 @@ impl ClickFunctionEnvironment {
             .into(),
             theorem_callbacks: BTreeMap::new(),
             pointer_results: pointer_results.into(),
-            pointer_type_error,
-        }
+        };
+        (environment, pointer_type_error)
     }
 
     fn get(&self, name: &str) -> Option<&ClickFunctionDefinition> {
