@@ -80,6 +80,10 @@ fn a_c_call_to_a_rule_that_writes_nothing_reaches_its_exit_point() {
         panic!("an ordinary return");
     };
     assert_ne!(state.program_point_id(), before.program_point_id());
+    assert_ne!(
+        state.population_effects.creation,
+        before.population_effects.creation
+    );
 }
 
 /// Applications in a row stay at one point, and each costs the same work

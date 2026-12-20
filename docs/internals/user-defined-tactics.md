@@ -171,7 +171,9 @@ application.
   verified rule or scoped assumption through the ordinary call boundary.
   The step driver proves the requirements at the original frontier before
   the kernel appends the event. The retained transition applies without a
-  C statement.
+  C statement. After the usual ownership checks, a tactic that leaves its
+  entry ledger unchanged recovers the caller's exact population ledger.
+  A C call advances the invocation identity even when it transfers nothing.
   The empty write frame is what leaves memory unchanged: the boundary havocs
   only the frame, and the frame was certified against the body. Trace
   certification connects the event's before and after states like any other
