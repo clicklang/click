@@ -1821,7 +1821,7 @@ pub(in crate::surface) fn elaborate_proof_clause(
         declarations: &declarations,
         integer_values,
         algebraic_values,
-        values,
+        values: &PersistentBinderMap::default(),
         proof_local_values: values,
         contract_result_in_scope: result_in_scope,
         contract_exception_type: None,

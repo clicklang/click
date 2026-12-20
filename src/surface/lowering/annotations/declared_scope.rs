@@ -13,9 +13,9 @@ pub(super) struct DeclaredScope<'a> {
     pub(super) declarations: &'a Declarations<'a>,
     pub(super) integer_values: &'a PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     pub(super) algebraic_values: &'a PersistentBinderMap<SpecAlgebraicExpression>,
-    /// The program values the context binds: a proof's generated binder is
-    /// typed by its value, which carries the type its binder declared.
-    pub(super) values: &'a PersistentBinderMap<SpecExpression>,
+    /// A standalone proof has just its captured locals. While elaborating
+    /// a lowered context, its lexical references carry their types too.
+    pub(super) values: &'a PersistentBinderMap<SpecBinding>,
     /// The proof locals bound to captured machine values: Click names, typed
     /// by their values, that shadow the C names and theorem parameters
     /// declared here.
@@ -167,13 +167,17 @@ impl TypeScope for DeclaredScope<'_> {
         &self,
         name: &dyn crate::surface::binders::BinderKey,
     ) -> Option<ProgramType> {
-        // A generated binder has no declaration: its value carries the type
-        // its binder declared.
-        if let Some(crate::surface::binders::BinderKeyRef::Generated(_)) = name.binder_key() {
-            return super::bound_value_pointee_type(self.values.get(name)?);
-        }
         if let Some(value) = self.proof_local_values.get(name) {
             return super::bound_value_pointee_type(value);
+        }
+        if let Some(value) = self.values.get(name)
+            && (matches!(value, SpecBinding::Variable(_))
+                || matches!(
+                    name.binder_key(),
+                    Some(crate::surface::binders::BinderKeyRef::Generated(_))
+                ))
+        {
+            return value.pointee_type();
         }
         self.declared_type(name)
             .filter(|ty| ty.is_thin_pointer())?
@@ -196,7 +200,7 @@ impl TypeScope for DeclaredScope<'_> {
         self.declared_type(name)
             .filter(|ty| matches!(ty, ProgramType::Parameter(_)))
             .or_else(|| match self.values.get(name)? {
-                SpecExpression::Value(value)
+                SpecBinding::Expression(SpecExpression::Value(value))
                     if matches!(value.program_type(), ProgramType::Parameter(_)) =>
                 {
                     Some(value.program_type())
@@ -205,7 +209,7 @@ impl TypeScope for DeclaredScope<'_> {
             })
     }
     fn binds_value(&self, name: &dyn crate::surface::binders::BinderKey) -> bool {
-        self.values.get(name).is_some()
+        self.values.contains_key(name) || self.proof_local_values.contains_key(name)
     }
     fn program_binding_click_type(
         &self,
@@ -215,6 +219,9 @@ impl TypeScope for DeclaredScope<'_> {
             return spec_expression_click_type(value);
         }
         // A theorem's native parameter has the type the theorem declares.
+        if let Some(SpecBinding::Variable(ty)) = self.values.get(name) {
+            return ty.map(ClickType::Program);
+        }
         if let Some(crate::surface::binders::BinderKeyRef::Written(spelling)) = name.binder_key()
             && let Some(declared) = self.declarations.click_parameter_types.get(spelling)
         {
@@ -233,7 +240,7 @@ impl TypeScope for DeclaredScope<'_> {
             // value carries, as a generated binder does.
             return match resolved.named() {
                 Some(spelling) if !self.declarations.declares_c_object(spelling) => {
-                    self.values.get(name).and_then(spec_expression_click_type)
+                    self.values.get(name)?.click_type()
                 }
                 _ => None,
             };

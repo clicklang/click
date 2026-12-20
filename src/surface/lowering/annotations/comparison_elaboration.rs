@@ -1621,7 +1621,8 @@ impl AnnotationLowerer<'_> {
                         crate::kernel::MachineIntegerType::UInt64.symbolic_value(item_variable)
                     } else {
                         crate::kernel::int32(item_term)
-                    }),
+                    })
+                    .into(),
                 );
                 let (start, end) = (Box::new(start), Box::new(end));
                 if index == RangeFoldIndex::UInt64 {
@@ -1713,7 +1714,7 @@ impl AnnotationLowerer<'_> {
                         body_environment.integer_values.remove(name);
                         body_environment.algebraic_values.remove(name);
                         body_environment.array_refs.remove(name);
-                        body_environment.values.insert(name.clone(), value);
+                        body_environment.values.insert(name.clone(), value.into());
                     }
                     crate::surface::SurfaceLetValue::Algebraic(value) => {
                         let value = self.lower_surface_algebraic(value, environment)?;
@@ -2621,7 +2622,7 @@ impl AnnotationLowerer<'_> {
                     self.lower_surface_native(term, environment)?,
                     click_type.as_ref(),
                 );
-                body_environment.values.insert(name.clone(), value);
+                body_environment.values.insert(name.clone(), value.into());
             }
         }
         Ok(body_environment)

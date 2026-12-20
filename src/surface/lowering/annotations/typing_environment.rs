@@ -4,9 +4,9 @@
 //! bound inside the proposition being elaborated (a quantifier, a `let`, a
 //! match arm) has the type its declaration gives it, recorded in `binders`.
 //! A name bound outside it (a parameter, a theorem argument, a proof local)
-//! is looked up in the lowering context the proposition is elaborated in,
-//! which today knows a name's type only through the value it lowered the name
-//! to; `SpecElaborationContext`'s typing methods read that.
+//! is looked up through the typing methods of `SpecElaborationContext`.
+//! A lexical variable carries its type and a captured expression supplies
+//! its own.
 //!
 //! A binder shadows an outer name of the same spelling, as lowering's own
 //! scoping removes the outer entry when it binds one.
@@ -212,7 +212,10 @@ impl TypeScope for SpecElaborationContext {
             name,
             || self.reference_state.as_ref()?.local_object_type(name),
             || match name.named_in(&self.values) {
-                Some(SpecExpression::Value(value)) => value
+                Some(SpecBinding::Variable(Some(ty))) if ty.is_pointer() => {
+                    Some(ty.to_kernel_type())
+                }
+                Some(SpecBinding::Expression(SpecExpression::Value(value))) => value
                     .value()
                     .pointer()
                     .map(|pointer| pointer.program_type()),

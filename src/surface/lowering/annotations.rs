@@ -287,6 +287,24 @@ mod elaboration_tests;
 #[cfg(test)]
 mod tests;
 
+impl SpecBinding {
+    fn click_type(&self) -> Option<ClickType> {
+        match self {
+            Self::Variable(ty) => ty.map(ClickType::Program),
+            Self::Expression(value) => spec_expression_click_type(value),
+        }
+    }
+
+    fn pointee_type(&self) -> Option<ProgramType> {
+        match self {
+            Self::Variable(ty) => ty
+                .and_then(InterfaceType::pointee_type)
+                .map(InterfaceType::to_kernel_type),
+            Self::Expression(value) => bound_value_pointee_type(value),
+        }
+    }
+}
+
 /// The typing environment elaboration reads: the type each name bound
 /// outside the term has in this context. Lowering records a name's type only
 /// by the map its lowered value is in (`integer_values`, `algebraic_values`,
@@ -332,7 +350,7 @@ impl SpecElaborationContext {
         name: &Q,
     ) -> Option<ProgramType> {
         match self.values.get(name)? {
-            SpecExpression::Value(value)
+            SpecBinding::Expression(SpecExpression::Value(value))
                 if matches!(value.program_type(), ProgramType::Parameter(_)) =>
             {
                 Some(value.program_type())
@@ -356,7 +374,7 @@ impl SpecElaborationContext {
         &self,
         name: &Q,
     ) -> Option<ProgramType> {
-        self.values.get(name).and_then(bound_value_pointee_type)
+        self.values.get(name)?.pointee_type()
     }
 
     /// The type of a name bound to a program value, as a program binding
@@ -365,10 +383,7 @@ impl SpecElaborationContext {
         &self,
         name: &Q,
     ) -> Option<ClickType> {
-        if let Some(element) = self.slice_bindings.get(name) {
-            return Some(ClickType::Program(InterfaceType::from(*element)));
-        }
-        self.values.get(name).and_then(spec_expression_click_type)
+        self.values.get(name)?.click_type()
     }
 }
 
@@ -734,30 +749,6 @@ fn contract_expression_is_sequence(expression: &SyntaxTerm) -> bool {
             expression: inner, ..
         } => contract_expression_is_sequence(inner),
         _ => false,
-    }
-}
-/// A match binding shadows same-named values in the other carriers.
-fn bind_match_value(
-    environment: &mut SpecElaborationContext,
-    binding: &SurfaceBinder,
-    value: SpecAlgebraicValue,
-) {
-    match value {
-        SpecAlgebraicValue::Program(value) => {
-            environment.integer_values.remove(binding);
-            environment.algebraic_values.remove(binding);
-            environment.values.insert(binding, value);
-        }
-        SpecAlgebraicValue::Algebraic(value) => {
-            environment.values.remove(binding);
-            environment.integer_values.remove(binding);
-            environment.algebraic_values.insert(binding.clone(), value);
-        }
-        SpecAlgebraicValue::Integer(value) => {
-            environment.values.remove(binding);
-            environment.algebraic_values.remove(binding);
-            environment.integer_values.insert(binding.clone(), value);
-        }
     }
 }
 
@@ -2606,7 +2597,7 @@ fn fixed_state_elaboration<'a>(
     let mut context = SpecElaborationContext {
         values: current_values
             .into_retained()
-            .map(|(name, value)| (name, SpecExpression::value(value)))
+            .map(|(name, value)| (name, SpecExpression::value(value).into()))
             .collect(),
         // A bound array name reads in the memory its binding names. Without
         // this an argument that names another state (`old(a)`, `at(point, a)`)
@@ -2665,8 +2656,7 @@ pub(in crate::surface) fn elaborate_fixed_state_proposition_with_algebraic_and_i
     context.integer_values = integer_values.clone();
     // A proof local bound to a captured value shadows older bindings of any sort.
     for (name, value) in declarations.local_values.iter() {
-        context.values.insert(name.clone(), value.clone());
-        context.slice_bindings.remove(name);
+        context.values.insert(name.clone(), value.clone().into());
         context.array_refs.remove(name);
         context.algebraic_values.remove(name);
         context.integer_values.remove(name);
@@ -2699,7 +2689,7 @@ pub(in crate::surface) fn elaborate_fixed_state_proposition_with_algebraic_and_i
     }
     lowerer.capture_referenced_names = Some(Arc::new(referenced.clone()));
     for name in referenced {
-        if let Some(value) = context.values.get(&name) {
+        if let Some(SpecBinding::Expression(value)) = context.values.get(&name) {
             let captured =
                 crate::kernel::SpecIntegerExpression::FromMachine(Box::new(value.clone()));
             if let Some(variable) =
@@ -3419,19 +3409,7 @@ pub(in crate::surface) fn elaborate_structural_clause_range_types(
         CodeRegion::Loop(loop_index) => SpecElaborationContext::for_loop_invariant(*loop_index),
         _ => SpecElaborationContext::default(),
     };
-    let values = PersistentBinderMap::default();
-    let scope = declared_scope::DeclaredScope {
-        declarations: &declarations,
-        integer_values: &context.integer_values,
-        algebraic_values: &context.algebraic_values,
-        values: &values,
-        proof_local_values: &values,
-        contract_result_in_scope: false,
-        contract_exception_type: None,
-        retained_states: None,
-        point: None,
-        current_state: None,
-    };
+    let scope = declared_scope::DeclaredScope::of_context(&declarations, &context, None);
     let elaborator = Elaborator {
         declarations: declarations.clone(),
         definitions,
@@ -3463,15 +3441,12 @@ pub(in crate::surface) fn elaborate_proof_resource_range_types(
     let mut declarations = Declarations::of_function(function);
     declarations.source_bindings = scope.cloned();
     declarations.statement_declarations = None;
-    let integer_values = PersistentBinderMap::default();
-    let algebraic_values = PersistentBinderMap::default();
-    let values = PersistentBinderMap::default();
     let declared = declared_scope::DeclaredScope {
         declarations: &declarations,
-        integer_values: &integer_values,
-        algebraic_values: &algebraic_values,
-        values: &values,
-        proof_local_values: &values,
+        integer_values: &PersistentBinderMap::default(),
+        algebraic_values: &PersistentBinderMap::default(),
+        values: &PersistentBinderMap::default(),
+        proof_local_values: &PersistentBinderMap::default(),
         contract_result_in_scope: result_in_scope,
         contract_exception_type: None,
         retained_states,
@@ -3837,7 +3812,8 @@ fn function_contract_summary_with_source(
                     name,
                     SpecExpression::ProgramExpression(ProgramExpression::Variable(
                         parameter.binding_name().clone(),
-                    )),
+                    ))
+                    .into(),
                 )
             }),
     );
@@ -3990,7 +3966,8 @@ fn function_contract_summary_with_source(
         "exception".to_string(),
         SpecExpression::ProgramExpression(ProgramExpression::Variable(
             crate::kernel::CONTRACT_EXCEPTION,
-        )),
+        ))
+        .into(),
     );
     exceptional_context.contract_exception_type = function_block
         .signature()
@@ -5998,7 +5975,7 @@ impl AnnotationLowerer<'_> {
         };
         body_environment
             .values
-            .insert(name.clone(), SpecExpression::value(value.clone()));
+            .insert(name.clone(), SpecExpression::value(value.clone()).into());
         let previous = self.quantified_values.insert(name.clone(), value);
         #[cfg(test)]
         typing_environment::check_declared_binder(name, click_type, &body_environment);
@@ -6099,7 +6076,7 @@ impl AnnotationLowerer<'_> {
         let mut body_environment = environment.clone();
         body_environment
             .values
-            .insert(item.clone(), item_value.clone());
+            .insert(item.clone(), item_value.clone().into());
         let previous = self.quantified_values.insert(item.clone(), item_carrier);
         let body = self.lower_surface_proposition(body, &body_environment);
         match previous {
@@ -6241,7 +6218,7 @@ impl AnnotationLowerer<'_> {
                     // A bare read of the parameter is the array's pointer.
                     predicate_environment
                         .values
-                        .insert(name.clone(), array_ref.pointer.clone());
+                        .insert(name.clone(), array_ref.pointer.clone().into());
                     predicate_environment.array_refs.insert(name, array_ref);
                 }
                 crate::surface::SurfaceArgument::Native(term) => {
@@ -6254,7 +6231,8 @@ impl AnnotationLowerer<'_> {
                             }
                             Some((target, _)) => SpecExpression::Cast(Box::new(value), target),
                             None => value,
-                        },
+                        }
+                        .into(),
                     );
                 }
                 _ => unreachable!(
@@ -6895,32 +6873,12 @@ impl AnnotationLowerer<'_> {
             ));
         }
         let mut body_environment = environment.clone();
-        let reference =
-            SpecExpression::ProgramExpression(ProgramExpression::Variable(name.kernel_name()));
         let reference_type = click_type
             .and_then(ClickType::interface_type)
-            .or_else(|| spec_expression_click_type(&value).and_then(|ty| ty.interface_type()))
-            .map(|ty| ty.to_kernel_type());
-        let reference = match reference_type {
-            Some(ty) if matches!(name, SurfaceBinder::Generated(_)) => {
-                SpecExpression::Cast(Box::new(reference), ty)
-            }
-            _ => reference,
-        };
-        // A slice binding's methods resolve by its slice type.
-        match reference_type {
-            Some(
-                element @ ProgramType::Pointer(interned!(ProgramType::Slice(_) | ProgramType::Str)),
-            ) => {
-                body_environment
-                    .slice_bindings
-                    .insert(name.clone(), element);
-            }
-            _ => {
-                body_environment.slice_bindings.remove(name);
-            }
-        }
-        body_environment.values.insert(name.clone(), reference);
+            .or_else(|| spec_expression_click_type(&value).and_then(|ty| ty.interface_type()));
+        body_environment
+            .values
+            .insert(name, SpecBinding::Variable(reference_type));
         Ok(SpecExpression::Let {
             name: name.kernel_name(),
             value: Box::new(value),
@@ -7010,48 +6968,43 @@ impl AnnotationLowerer<'_> {
     ) -> Result<SpecElaborationContext, String> {
         let mut scope = environment.clone();
         for (binding, field_type) in bindings.iter().zip(field_types) {
-            let value = match field_type {
-                AlgebraicValueType::Program(value_type)
-                | AlgebraicValueType::ObjectPointer(value_type, _) => {
-                    let value = SpecExpression::ProgramExpression(ProgramExpression::Variable(
-                        binding.kernel_name(),
-                    ));
-                    let value = if matches!(binding, SurfaceBinder::Generated(_)) {
-                        SpecExpression::Cast(Box::new(value), *value_type)
-                    } else {
-                        value
-                    };
-                    // A slice binder's methods resolve by its slice type.
-                    match value_type {
-                        element @ ProgramType::Pointer(
-                            interned!(ProgramType::Slice(_) | ProgramType::Str),
-                        ) => {
-                            scope.slice_bindings.insert(binding, *element);
-                        }
-                        _ => {
-                            scope.slice_bindings.remove(binding);
-                        }
-                    }
-                    SpecAlgebraicValue::Program(value)
+            // The new binding shadows same-named values in the other carriers.
+            match field_type {
+                AlgebraicValueType::Program(ty) | AlgebraicValueType::ObjectPointer(ty, _) => {
+                    scope.integer_values.remove(binding);
+                    scope.algebraic_values.remove(binding);
+                    scope.values.insert(
+                        binding,
+                        SpecBinding::Variable(Some(InterfaceType::from(*ty))),
+                    );
                 }
                 AlgebraicValueType::Algebraic { .. } | AlgebraicValueType::Parameter(_) => {
-                    SpecAlgebraicValue::Algebraic(SpecAlgebraicExpression {
-                        algebraic_type: self
-                            .cached_algebraic_kernel_type_from_value_type(field_type)?,
-                        node: SpecAlgebraicExpressionNode::Binding(binding.kernel_name()),
-                    })
+                    scope.values.remove(binding);
+                    scope.integer_values.remove(binding);
+                    scope.algebraic_values.insert(
+                        binding,
+                        SpecAlgebraicExpression {
+                            algebraic_type: self
+                                .cached_algebraic_kernel_type_from_value_type(field_type)?,
+                            node: SpecAlgebraicExpressionNode::Binding(binding.kernel_name()),
+                        },
+                    );
                 }
                 AlgebraicValueType::Integer => {
                     let variable = allocate_quantifier_variable(
                         &mut self.next_quantifier_variable,
                         self.quantifier_producer,
                     )?;
-                    SpecAlgebraicValue::Integer(SpecIntegerExpression::Term(
-                        crate::kernel::IntegerTerm::var(variable).into(),
-                    ))
+                    scope.values.remove(binding);
+                    scope.algebraic_values.remove(binding);
+                    scope.integer_values.insert(
+                        binding,
+                        SpecIntegerExpression::Term(
+                            crate::kernel::IntegerTerm::var(variable).into(),
+                        ),
+                    );
                 }
-            };
-            bind_match_value(&mut scope, binding, value);
+            }
         }
         Ok(scope)
     }
@@ -7272,16 +7225,11 @@ impl AnnotationLowerer<'_> {
             return Err("C-valued range fold requires an int32 accumulator; other C accumulator types are not supported".to_string());
         }
         let mut body_environment = environment.clone();
-        body_environment.values.insert(
-            accumulator.clone(),
-            SpecExpression::ProgramExpression(ProgramExpression::Variable(
-                (accumulator.clone()).into(),
-            )),
-        );
-        body_environment.values.insert(
-            item.clone(),
-            SpecExpression::ProgramExpression(ProgramExpression::Variable((item.clone()).into())),
-        );
+        for name in [accumulator, item] {
+            body_environment
+                .values
+                .insert(name, SpecBinding::Variable(Some(InterfaceType::Int32)));
+        }
         Ok(SpecExpression::RangeFold {
             start: Box::new(start),
             end: Box::new(end),
@@ -7818,7 +7766,10 @@ impl AnnotationLowerer<'_> {
             }
         }
         match name.named_in(&environment.values) {
-            Some(value) => Ok(value.clone()),
+            Some(SpecBinding::Variable(_)) => Ok(SpecExpression::ProgramExpression(
+                ProgramExpression::Variable(name),
+            )),
+            Some(SpecBinding::Expression(value)) => Ok(value.clone()),
             None if environment
                 .reference_state
                 .as_ref()
@@ -8317,7 +8268,8 @@ impl AnnotationLowerer<'_> {
                             name.to_owned(),
                             SpecExpression::ProgramExpression(ProgramExpression::Variable(
                                 parameter.clone(),
-                            )),
+                            ))
+                            .into(),
                         );
                     }
                     return Ok(SpecExpression::AggregateFieldValue {
@@ -8631,7 +8583,8 @@ pub(super) fn aggregate_projection_environment(
     {
         projection_environment.values.insert(
             name.to_owned(),
-            SpecExpression::ProgramExpression(ProgramExpression::Variable(parameter.clone())),
+            SpecExpression::ProgramExpression(ProgramExpression::Variable(parameter.clone()))
+                .into(),
         );
     }
     projection_environment
@@ -9664,7 +9617,7 @@ fn point_environment(
     values.extend(
         entry_values
             .iter_retained()
-            .map(|(name, value)| (name.clone(), SpecExpression::value(value.clone()))),
+            .map(|(name, value)| (name.clone(), SpecExpression::value(value.clone()).into())),
     );
     if let Some(names) = &capture_referenced_names {
         for name in names.iter() {
@@ -9692,14 +9645,14 @@ fn point_environment(
                     )
                 })
             {
-                values.insert(name.clone(), SpecExpression::value(value));
+                values.insert(name.clone(), SpecExpression::value(value).into());
             }
         }
     } else {
         values.extend(state.locals().object_values().filter_map(|(name, value)| {
             Some((
                 state.locals().active_source_name(name)?.to_owned(),
-                SpecExpression::value(value.clone().into_value()),
+                SpecExpression::value(value.clone().into_value()).into(),
             ))
         }));
         // A local that keeps its value in memory is named by the read of
@@ -9711,14 +9664,14 @@ fn point_environment(
                 .filter_map(|(name, _, _)| {
                     Some((
                         state.locals().active_source_name(name)?.to_owned(),
-                        SpecExpression::value(state.held_local_value(name)?),
+                        SpecExpression::value(state.held_local_value(name)?).into(),
                     ))
                 }),
         );
     }
     // A proof local's captured value is the same in every state.
     for (name, value) in environment.proof_local_values.iter() {
-        values.insert(name.clone(), value.clone());
+        values.insert(name.clone(), value.clone().into());
     }
     let mut array_refs = environment
         .array_refs
@@ -9767,7 +9720,6 @@ fn point_environment(
     }
     Ok(Some(SpecElaborationContext {
         values,
-        slice_bindings: environment.slice_bindings.clone(),
         integer_values: environment.integer_values.clone(),
         algebraic_values: environment.algebraic_values.clone(),
         array_refs: array_refs.into_iter().collect(),

@@ -264,7 +264,8 @@ fn integer_binder_contexts_share_unrelated_machine_bindings() {
                         format!("unrelated{index}"),
                         SpecExpression::value(crate::kernel::test_terms::int32_variable_value(
                             index,
-                        )),
+                        ))
+                        .into(),
                     )
                 })
                 .collect(),

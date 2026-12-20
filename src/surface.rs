@@ -7435,13 +7435,24 @@ struct SpecArrayRef {
     element_type: ProgramType,
 }
 
+/// A lexical name is read at its declared or inferred type. It denotes a
+/// variable in the enclosing `let` or match, so the key already names it.
+/// A captured expression carries its own type.
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum SpecBinding {
+    Variable(Option<InterfaceType>),
+    Expression(SpecExpression),
+}
+
+impl From<SpecExpression> for SpecBinding {
+    fn from(value: SpecExpression) -> Self {
+        Self::Expression(value)
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct SpecElaborationContext {
-    values: PersistentBinderMap<SpecExpression>,
-    /// The slice type of each value binding that names a slice whose value
-    /// states none, a `let` or match binder: its methods resolve by it
-    /// (`design/rust-slice-values.md`).
-    slice_bindings: PersistentBinderMap<crate::kernel::ProgramType>,
+    values: PersistentBinderMap<SpecBinding>,
     integer_values: PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     algebraic_values: PersistentBinderMap<SpecAlgebraicExpression>,
     array_refs: PersistentBinderMap<SpecArrayRef>,
@@ -7494,7 +7505,6 @@ impl Default for SpecElaborationContext {
     fn default() -> Self {
         Self {
             values: PersistentBinderMap::default(),
-            slice_bindings: PersistentBinderMap::default(),
             integer_values: PersistentBinderMap::default(),
             algebraic_values: PersistentBinderMap::default(),
             array_refs: PersistentBinderMap::default(),
@@ -7575,7 +7585,6 @@ impl SpecElaborationContext {
         if self.function_contract {
             return Ok(Self {
                 values: self.values.clone(),
-                slice_bindings: self.slice_bindings.clone(),
                 integer_values: self.integer_values.clone(),
                 algebraic_values: self.algebraic_values.clone(),
                 array_refs: PersistentBinderMap::default(),
@@ -7599,7 +7608,12 @@ impl SpecElaborationContext {
         let entry = entry.ok_or_else(|| "`old(..)` has no entry state here".to_string())?;
         let mut values = entry_values
             .iter_retained()
-            .map(|(name, value)| (name.clone(), SpecExpression::value(value.clone())))
+            .map(|(name, value)| {
+                (
+                    name.clone(),
+                    SpecBinding::from(SpecExpression::value(value.clone())),
+                )
+            })
             .collect::<BinderMap<_>>();
 
         // A `let` name the proof holds as an expression reads the same at
@@ -7614,7 +7628,7 @@ impl SpecElaborationContext {
         }
         // A proof local's captured value is the same in every state.
         for (name, value) in self.proof_local_values.iter() {
-            values.insert(name.clone(), value.clone());
+            values.insert(name.clone(), value.clone().into());
         }
 
         Ok(Self {
@@ -7622,7 +7636,6 @@ impl SpecElaborationContext {
                 .iter()
                 .map(|(name, value)| (name, value.clone()))
                 .collect(),
-            slice_bindings: self.slice_bindings.clone(),
             integer_values: self.integer_values.clone(),
             algebraic_values: self.algebraic_values.clone(),
             array_refs: PersistentBinderMap::default(),

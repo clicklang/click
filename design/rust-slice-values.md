@@ -697,9 +697,8 @@ construct.
      b - a }` and `Requires { .., s.as_ptr() + a }`, as `len` and `as_ptr`
      of `from_raw_parts(p, n)` are `n` and `p`. The required-construction
      registry keys the slice so built, so it prints as `s[a..b]`. A `let` or
-     match binder of slice type types by its slice element
-     (`SpecElaborationContext::slice_bindings`), and a match arm's
-     obligation closes over a slice binder with its count
+     match binder keeps its full wide pointer type in `SpecBinding::Variable`.
+     A match arm's obligation closes over a slice binder with its count
      (`guard_scalar_match_obligation`). Raising
      (`surface_synthesis/slices.rs`) replaces every refusal: a wide pointer
      raises as the one value that names it (a binder or parameter by its
