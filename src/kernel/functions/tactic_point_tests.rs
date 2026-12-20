@@ -45,6 +45,11 @@ fn a_tactic_application_that_writes_nothing_stays_at_its_point() {
     let after = apply_noop(&before, &environment);
     assert_eq!(after.program_point_id(), before.program_point_id());
     assert_eq!(after.memory(), before.memory());
+    assert_eq!(
+        after.population_effects.creation,
+        before.population_effects.creation
+    );
+    assert!(after.restores_outcome_resource_state(&before));
 }
 
 /// The same rule called as a C function still reaches the call's own exit

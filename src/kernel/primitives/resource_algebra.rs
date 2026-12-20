@@ -2313,6 +2313,27 @@ impl ResourceContext {
             return false;
         };
         changed.extend(other_changed);
+        self.matches_exchange(other, changed, false)
+    }
+
+    /// A proof-only join resumes with the entry state. A fold or tactic
+    /// call may have published observations of its owner's own memory.
+    /// Compare only changed keys, using the same distinctions as
+    /// `without_redundant_owned_memory_views`. Existing permissions,
+    /// borrow-bound views and nontrivial expansions must still match.
+    pub(crate) fn restores_exchange(&self, entry: &Self) -> bool {
+        let Some(changed) = self.changed_facts_since(entry) else {
+            return false;
+        };
+        self.matches_exchange(entry, changed, true)
+    }
+
+    fn matches_exchange(
+        &self,
+        other: &Self,
+        changed: BTreeSet<ResourceFact>,
+        restoring: bool,
+    ) -> bool {
         for fact in changed {
             let representations = |context: &Self| {
                 let mut counts = BTreeMap::new();
@@ -2325,6 +2346,14 @@ impl ResourceContext {
                     .flat_map(ResourceEntryIds::iter)
                 {
                     let supported_by = context.storage.supported_by.get(entry).cloned();
+                    if restoring
+                        && !other.contains_exact_representation(&fact)
+                        && supported_by.as_ref().is_some_and(|support| {
+                            context.is_redundant_owned_memory_view(*entry, support)
+                        })
+                    {
+                        continue;
+                    }
                     // An owned instance is unique by its identity, so the
                     // fact names the supporting occurrence. Its occurrence
                     // id is not compared: a rewrite that makes the instance
@@ -2374,6 +2403,9 @@ impl ResourceContext {
                             .storage
                             .expansions_by_support_occurrence
                             .get(&occurrence)
+                            .filter(|expansion| {
+                                !restoring || !Self::identity_memory_expansion(&fact, expansion)
+                            })
                             .map(|expansion| (cache_key, expansion.clone()))
                     })
                     .collect::<BTreeMap<_, _>>()
@@ -9288,6 +9320,24 @@ impl ResourceContext {
             && self.borrow_dependency(self.occurrence(entry)).is_none()
     }
 
+    fn is_redundant_owned_memory_view(
+        &self,
+        entry: ResourceEntryId,
+        support: &ResourceFact,
+    ) -> bool {
+        let ResourceFact::View(Resource::Memory(range)) = self.fact(entry) else {
+            return false;
+        };
+        self.is_owned_instance_read_view(entry, support)
+            || (support.memory_own_range() == Some(range)
+                && support.owned_quantity() == Some(1)
+                && self.borrow_dependency(self.occurrence(entry)).is_none())
+    }
+
+    fn identity_memory_expansion(support: &ResourceFact, expansion: &[ResourceFact]) -> bool {
+        support.memory_own_range().is_some() && expansion == std::slice::from_ref(support)
+    }
+
     /// Drop read observations that can be recovered from the same retained
     /// memory or instance owner. Live borrow-bound views and nontrivial
     /// supported descriptions remain distinct.
@@ -9298,18 +9348,8 @@ impl ResourceContext {
             .iter()
             .filter_map(|(entry, support)| {
                 crate::instrumentation::record_deterministic_work(1);
-                if self.is_owned_instance_read_view(*entry, support) {
-                    return Some(*entry);
-                }
-                let ResourceFact::View(Resource::Memory(range)) = self.fact(*entry) else {
-                    return None;
-                };
-                let owned = support.memory_own_range()?;
-                let occurrence = self.occurrence(*entry);
-                (owned == range
-                    && support.owned_quantity() == Some(1)
-                    && self.borrow_dependency(occurrence).is_none())
-                .then_some(*entry)
+                self.is_redundant_owned_memory_view(*entry, support)
+                    .then_some(*entry)
             })
             .collect::<Vec<_>>();
         for entry in entries {
@@ -9323,9 +9363,7 @@ impl ResourceContext {
                 crate::instrumentation::record_deterministic_work(1);
                 let entry = self.storage.entry_by_occurrence.get(occurrence)?;
                 let support = self.fact(*entry);
-                (support.memory_own_range().is_some()
-                    && expansion.as_slice() == std::slice::from_ref(support))
-                .then_some(*occurrence)
+                Self::identity_memory_expansion(support, expansion).then_some(*occurrence)
             })
             .collect::<Vec<_>>();
         for occurrence in identity_expansions {

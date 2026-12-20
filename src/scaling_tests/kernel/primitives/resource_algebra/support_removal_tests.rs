@@ -5,6 +5,40 @@
 use super::*;
 
 #[test]
+fn restoring_an_owners_read_observation_visits_only_the_changed_resources() {
+    let range = crate::kernel::test_terms::int32_literal_range(
+        Address::new("owner".into(), AddressOffset::constant(0)),
+        0,
+        1,
+    );
+    let support = ResourceFact::own_memory(range.clone());
+    let view = ResourceFact::view_memory(range);
+    let costs = [4, 32, 256].map(|width| {
+        let mut frame = ResourceContext::new().unchecked_with_fact(support.clone());
+        for i in 0..width {
+            frame = frame
+                .unchecked_with_fact(ResourceFact::own_token(format!("frame_{i}"), Vec::new()));
+        }
+        let observed = frame
+            .clone()
+            .unchecked_with_supported_facts(&support, [view.clone()])
+            .with_cached_supported_expansion(&support, vec![support.clone()]);
+        assert!(observed.contains_exact_representation(&view));
+        assert!(!observed.same_exchange_from(&frame, &frame));
+        let (restored, work) = crate::instrumentation::measure_deterministic_work(|| {
+            observed.restores_exchange(&frame)
+        });
+        assert!(restored);
+        assert!(!frame.restores_exchange(&observed));
+        work
+    });
+    assert!(
+        costs[0] > 0 && costs.iter().all(|cost| *cost == costs[0]),
+        "{costs:?}"
+    );
+}
+
+#[test]
 fn frame_exchange_preserves_occurrences_and_does_not_scan_unrelated_frame() {
     let assumptions = PureFactContext::new();
     let before = ResourceFact::own_composite("before".into(), Vec::new());

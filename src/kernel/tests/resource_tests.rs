@@ -1356,6 +1356,18 @@ fn instance_memory_guard_requires_a_proved_case_and_exposes_only_that_case() {
         assert!(rewrite_resource_instance(&open, &instance, &definition, &unknown, false).is_err());
         let (closed, _) =
             rewrite_resource_instance(&open, &instance, &definition, &assumptions, false).unwrap();
+        assert!(closed.restores_outcome_resource_state(&state));
+        assert!(!open.restores_outcome_resource_state(&state));
+        if !is_null {
+            // The extra observation belongs to the restored instance.
+            // An exact exchange and dropping an existing view stay strict.
+            assert!(
+                !closed
+                    .resources()
+                    .same_exchange_from(state.resources(), state.resources())
+            );
+            assert!(!state.restores_outcome_resource_state(&closed));
+        }
         assert_eq!(folded_without_read_views(closed), state);
         let raw = ExecutionState::new().with_resource_context(open.resources().clone());
         let mut fresh = instance.clone();
@@ -3058,37 +3070,49 @@ fn a_borrow_bound_view_beside_an_owner_is_not_absorbed_by_normalization() {
     let base = Address::new("bound_view_survives".into(), AddressOffset::constant(0));
     let owner = own_memory_fact(base.clone(), 0, 1);
     let borrowed = view_memory_fact(base, 0, 1);
-    let context = ResourceContext::new().unchecked_with_facts([owner.clone(), borrowed.clone()]);
-    let borrowed_occurrence = context.occurrences_for_fact(&borrowed)[0];
-    let support_occurrence = context.owned_occurrences_for_fact(&owner)[0];
-    let ledger = BorrowLedger::new();
-    let lender = ledger.fresh_participant().unwrap();
-    let reader = ledger.fresh_participant().unwrap();
-    let opening = ledger
-        .lend(lender, reader, support_occurrence, owner.clone())
-        .unwrap();
-    let context = context.with_borrow_dependency(
-        borrowed_occurrence,
-        BorrowBinding {
-            borrow: opening.borrow,
-            scope: opening.scope,
-            share: opening.root_share,
-            support: support_occurrence,
-            viewed: borrowed.clone(),
-            hold: None,
-        },
-    );
-    let normalized = context.normalized(&PureFactContext::new());
-    assert!(
-        normalized.facts().contains(&borrowed),
-        "a bound view must survive normalization: {normalized:?}"
-    );
-    let surviving = normalized.occurrences_for_fact(&borrowed);
-    assert_eq!(surviving, vec![borrowed_occurrence]);
-    assert!(
-        normalized.borrow_dependency(borrowed_occurrence).is_some(),
-        "the dependency that authorizes the borrowed description must survive with it"
-    );
+    let entry = ResourceContext::new().unchecked_with_fact(owner.clone());
+    for (supported, context) in [
+        (false, entry.clone().unchecked_with_fact(borrowed.clone())),
+        (
+            true,
+            entry
+                .clone()
+                .unchecked_with_supported_facts(&owner, [borrowed.clone()]),
+        ),
+    ] {
+        assert_eq!(context.restores_exchange(&entry), supported);
+        let borrowed_occurrence = context.occurrences_for_fact(&borrowed)[0];
+        let support_occurrence = context.owned_occurrences_for_fact(&owner)[0];
+        let ledger = BorrowLedger::new();
+        let lender = ledger.fresh_participant().unwrap();
+        let reader = ledger.fresh_participant().unwrap();
+        let opening = ledger
+            .lend(lender, reader, support_occurrence, owner.clone())
+            .unwrap();
+        let context = context.with_borrow_dependency(
+            borrowed_occurrence,
+            BorrowBinding {
+                borrow: opening.borrow,
+                scope: opening.scope,
+                share: opening.root_share,
+                support: support_occurrence,
+                viewed: borrowed.clone(),
+                hold: None,
+            },
+        );
+        assert!(!context.restores_exchange(&entry));
+        let normalized = context.normalized(&PureFactContext::new());
+        assert!(
+            normalized.facts().contains(&borrowed),
+            "a bound view must survive normalization: {normalized:?}"
+        );
+        let surviving = normalized.occurrences_for_fact(&borrowed);
+        assert_eq!(surviving, vec![borrowed_occurrence]);
+        assert!(
+            normalized.borrow_dependency(borrowed_occurrence).is_some(),
+            "the dependency that authorizes the borrowed description must survive with it"
+        );
+    }
 }
 
 #[test]

@@ -10417,9 +10417,7 @@ impl ExecutionState {
     pub fn restores_outcome_resource_state(&self, entry: &Self) -> bool {
         self.memory().same_storage_roots(entry.memory())
             && self.borrow_bindings() == entry.borrow_bindings()
-            && self
-                .resources
-                .same_exchange_from(&entry.resources, &entry.resources)
+            && self.resources.restores_exchange(&entry.resources)
             && self
                 .clone()
                 .with_resource_context(entry.resources.clone())

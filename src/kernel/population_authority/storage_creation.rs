@@ -3454,6 +3454,12 @@ impl CreationEvents {
     /// Return keeps creation events from the callee but restores the caller's
     /// environment. A callee-created object cannot be established by caller.
     pub(in crate::kernel) fn return_to(&self, caller: &Self) -> Self {
+        // When the callee still holds its exact entry ledger, restoring
+        // the caller's environment recovers the original ledger. Reuse it
+        // without comparing the population records.
+        if caller.0.entry_call.get() == Some(self) {
+            return caller.clone();
+        }
         if let Some(cached) = self
             .0
             .returns
