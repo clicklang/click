@@ -1152,3 +1152,55 @@ fn a_split_after_finish_checks_its_private_continuation_once() {
             .unwrap_or_else(|error| panic!("{}\n{expanded}", error.report()));
     }
 }
+
+/// Increasing the number of successful guard paths must not multiply the
+/// body, including initialization and maintenance of a nested loop.
+#[test]
+fn maintenance_runs_once_across_short_circuit_entries() {
+    for width in [1, 2, 5] {
+        let params = (0..width)
+            .map(|i| format!("bool b{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let guard = (0..width)
+            .map(|i| format!("b{i}"))
+            .collect::<Vec<_>>()
+            .join(" || ");
+        let c = format!(
+            "void spin({params}, bool x, bool y) {{ while ({guard}) {{ while (x || y) {{}} }} }}"
+        );
+        let source = format!(
+            r#"verifying "spin.c";
+void spin({params}, bool x, bool y) diverges {{ ensures true; }} by {{
+    loop diverges {{
+        invariant true;
+        maintain by {{
+            have true;
+            loop diverges {{
+                invariant true;
+                initialize by {{ have true; }}
+                maintain by {{ have true; step(); }}
+            }}
+        }}
+    }}
+}}"#
+        );
+        let (result, events) = crate::instrumentation::collect(|| {
+            crate::surface::verify_c_sources(&source, &[("spin.c", &c)])
+        });
+        result.unwrap_or_else(|error| panic!("width {width}: {}", error.report()));
+        let mut visits = events
+            .iter()
+            .filter_map(|event| match event {
+                VerificationEvent::TacticFinished { tactic, .. }
+                    if matches!(tactic.tactic_name.as_str(), "step" | "have") =>
+                {
+                    Some(tactic.source_index)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        visits.sort_unstable();
+        assert_eq!(visits, [1, 3, 4, 5], "width {width}");
+    }
+}

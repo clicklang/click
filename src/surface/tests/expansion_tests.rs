@@ -26613,10 +26613,25 @@ fn explicit_store_byte_gap_expands_without_search() {
 }
 
 #[test]
+fn joined_guard_retains_one_nested_loop_on_checked_replay() {
+    let (source, sources) = mdtest_sources("mdtests/nested_loop_under_disjunctive_guard.md");
+    let sources = crate::source::source_refs(&sources);
+    let claim = crate::surface::claim_labels::claim(&source, &sources, "} ‸by {");
+    let expanded = expand_c_claim_source_by_label(&source, &sources, &claim).unwrap();
+    assert_eq!(expanded.matches("loop diverges").count(), 2, "{expanded}");
+    let replay =
+        crate::surface::claim_labels::claim_after_expansion(&source, &expanded, &sources, &claim);
+    without_proof_search_for_claim(&replay, || {
+        verify_c_sources(&expanded, &sources).map_err(|error| error.report())
+    })
+    .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+}
+
+#[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.5s in the parallel gate"]
-fn loop_guard_paths_expand_distinct_nested_proofs() {
-    let (source, sources) = mdtest_sources("mdtests/loop_guard_paths_keep_distinct_proofs.md");
+fn joined_guard_expands_the_selected_maintenance_proof() {
+    let (source, sources) = mdtest_sources("mdtests/loop_guard_paths_share_maintenance.md");
     for three_paths in [false, true] {
         let adapt = |text: &str| {
             if three_paths {
@@ -26635,7 +26650,7 @@ fn loop_guard_paths_expand_distinct_nested_proofs() {
         let sources = crate::source::source_refs(&sources);
         let at = expansion::position_at_offset(&source, source.find("close();").unwrap());
         let expanded = expand_c_tactic_source_at(&source, &sources, at.line, at.column).unwrap();
-        assert!(expanded.contains("if "), "{expanded}");
+        assert_eq!(expanded.matches("maintain by").count(), 1, "{expanded}");
         verify_c_sources(&expanded, &sources).unwrap();
         let sites = c_smart_tactic_source_sites(&source, &sources).unwrap();
         let positions = sites
