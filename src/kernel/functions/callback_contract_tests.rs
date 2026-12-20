@@ -341,7 +341,7 @@ fn resource_transition_retains_borrow_role_for_owned_entry_fact() {
     let function = program_function(
         ProgramType::Void,
         "borrow_role",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         ProgramStatement::Skip,
     )
     .with_contract(vec![], vec![], vec![], vec![], true)
@@ -397,8 +397,8 @@ fn call_site_and_function_boundary_transitions_agree_on_the_callee_entry() {
         ProgramType::Void,
         "purpose_agreement",
         vec![
-            program_parameter("p", ProgramType::Int32Pointer),
-            program_parameter("q", ProgramType::Int32Pointer),
+            program_parameter("p", ProgramType::Int32.ptr()),
+            program_parameter("q", ProgramType::Int32.ptr()),
         ],
         ProgramStatement::Skip,
     )
@@ -518,7 +518,7 @@ fn stable_view_refinement_uses_checked_variance_for_subranges() {
     let state = ExecutionState::new()
         .with_local(
             "p",
-            ProgramValue::typed_pointer(base, ProgramType::Int32Pointer),
+            ProgramValue::typed_pointer(base, ProgramType::Int32.ptr()),
         )
         .with_memory(SymbolicMemory::new().with_block("refinement:stable-view", 8));
     let segment = |end| {
@@ -532,7 +532,7 @@ fn stable_view_refinement_uses_checked_variance_for_subranges() {
         program_function(
             ProgramType::Void,
             name,
-            vec![program_parameter("p", ProgramType::Int32Pointer)],
+            vec![program_parameter("p", ProgramType::Int32.ptr())],
             ProgramStatement::Skip,
         )
         .with_resource_summary(vec![requirement], Vec::new())
@@ -587,11 +587,11 @@ fn stable_view_refinement_does_not_confuse_disjoint_same_mode_inputs() {
     let state = ExecutionState::new()
         .with_local(
             "p",
-            ProgramValue::typed_pointer(base.clone(), ProgramType::Int32Pointer),
+            ProgramValue::typed_pointer(base.clone(), ProgramType::Int32.ptr()),
         )
         .with_local(
             "q",
-            ProgramValue::typed_pointer(base.offset_by_bytes(4), ProgramType::Int32Pointer),
+            ProgramValue::typed_pointer(base.offset_by_bytes(4), ProgramType::Int32.ptr()),
         )
         .with_memory(SymbolicMemory::new().with_block("refinement:mixed", 8));
     let segment = |name: &str| {
@@ -609,8 +609,8 @@ fn stable_view_refinement_does_not_confuse_disjoint_same_mode_inputs() {
         ProgramType::Void,
         "mixed_target",
         vec![
-            program_parameter("p", ProgramType::Int32Pointer),
-            program_parameter("q", ProgramType::Int32Pointer),
+            program_parameter("p", ProgramType::Int32.ptr()),
+            program_parameter("q", ProgramType::Int32.ptr()),
         ],
         ProgramStatement::Skip,
     )
@@ -619,8 +619,8 @@ fn stable_view_refinement_does_not_confuse_disjoint_same_mode_inputs() {
         ProgramType::Void,
         "mixed_implementation",
         vec![
-            program_parameter("p", ProgramType::Int32Pointer),
-            program_parameter("q", ProgramType::Int32Pointer),
+            program_parameter("p", ProgramType::Int32.ptr()),
+            program_parameter("q", ProgramType::Int32.ptr()),
         ],
         ProgramStatement::Skip,
     )
@@ -644,7 +644,7 @@ fn stable_view_refinement_does_not_confuse_disjoint_same_mode_inputs() {
 #[test]
 fn named_contract_application_discards_template_body_and_storage() {
     let body_variable = Variable(987_654);
-    let pointer_parameter = program_parameter("p", ProgramType::UInt8Pointer);
+    let pointer_parameter = program_parameter("p", ProgramType::UInt8.ptr());
     let body_with_load = ProgramStatement::Return(ProgramExpression::Load(Box::new(
         ProgramExpression::Variable("p".into()),
     )));
@@ -686,7 +686,7 @@ fn named_contract_application_discards_template_body_and_storage() {
 
     let argument = ProgramExpression::value(ProgramValue::typed_pointer(
         Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0)),
-        ProgramType::UInt8Pointer,
+        ProgramType::UInt8.ptr(),
     ));
     // One caller state, so both applications start from one creation ledger.
     let caller = ExecutionState::new().with_population_creation_tracking();
@@ -1004,7 +1004,7 @@ fn executed_refinement_requires_forwarding_the_exact_typed_call_result() {
     for return_type in [
         ProgramType::Int32,
         ProgramType::Int64,
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     ] {
         check_executed_refinement_shape(return_type, false);
         check_executed_refinement_shape(return_type, true);
@@ -1295,7 +1295,7 @@ fn declared_loop_frame_is_installed_from_the_loop_specs_not_from_segments() {
     );
     let definition = CompositeResourceDefinition::new(
         "LoopWrapper",
-        vec![program_parameter("data", ProgramType::Int32Pointer)],
+        vec![program_parameter("data", ProgramType::Int32.ptr())],
         None,
         false,
         vec![ResourceSpec::owned_memory(MemorySegment::new(
@@ -1309,7 +1309,7 @@ fn declared_loop_frame_is_installed_from_the_loop_specs_not_from_segments() {
         ResourceAccessMode::Own,
         "LoopWrapper".into(),
         vec![ProgramExpression::Variable("p".into())],
-        vec![ProgramType::Int32Pointer],
+        vec![ProgramType::Int32.ptr()],
     );
     let state = ExecutionState::new()
         .with_local("p", ProgramValue::pointer(pointer.clone()))
@@ -1428,7 +1428,7 @@ fn resource_derived_loop_setup_does_not_fallback_to_surface_metadata() {
     let function = program_function(
         ProgramType::Void,
         "reject_loop_surface_fallback",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         ProgramStatement::Loop {
             test: crate::kernel::LoopTestRegion::expression(
                 crate::kernel::program_expression::int32_literal(0),
@@ -1645,7 +1645,7 @@ fn requirement_capability_describes_the_complete_source_tree() {
         ProgramType::Int32,
         "capability_source",
         vec![
-            program_parameter("p", ProgramType::Int32Pointer),
+            program_parameter("p", ProgramType::Int32.ptr()),
             program_parameter("x", ProgramType::Int32),
         ],
         program_return(crate::kernel::program_expression::int32_literal(0)),
@@ -1665,7 +1665,7 @@ fn requirement_capability_describes_the_complete_source_tree() {
         &[
             crate::kernel::program_expression::typed_pointer_value(
                 Address::symbolic(Variable(901)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             ),
             crate::kernel::program_expression::int32_literal(7),
         ],
@@ -2088,9 +2088,9 @@ fn opaque_callback_contract() -> FunctionContract {
     FunctionContract::new(
         "OpaqueTransfer",
         program_function(
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
             "discarded_template",
-            vec![program_parameter("p", ProgramType::Int32Pointer)],
+            vec![program_parameter("p", ProgramType::Int32.ptr())],
             program_skip(),
         )
         .with_resource_summary(vec![input], vec![output]),
@@ -2227,7 +2227,7 @@ fn supplementary_callback_postcondition_uses_the_return_point() {
             program_function(
                 ProgramType::Void,
                 name,
-                vec![program_parameter(parameter, ProgramType::Int32Pointer)],
+                vec![program_parameter(parameter, ProgramType::Int32.ptr())],
                 ProgramStatement::Skip,
             )
             .with_contract(vec![], ensures, vec![], vec![], true),

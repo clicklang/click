@@ -127,12 +127,12 @@ fn control_read_body_retains_its_held_frame_as_owners_and_aliases_grow() {
                 AddressBase::ExternalArgument,
                 AddressOffset::variable(Variable(7_993_000)),
             );
-            let value = ProgramValue::typed_pointer(pointer.clone(), ProgramType::Int32Pointer);
+            let value = ProgramValue::typed_pointer(pointer.clone(), ProgramType::Int32.ptr());
             let member = ResourceSpec::composite(
                 ResourceAccessMode::Own,
                 "slot".into(),
                 vec![variable("p")],
-                vec![ProgramType::Int32Pointer],
+                vec![ProgramType::Int32.ptr()],
             );
             let authority_spec = ResourceSpec::new(
                 ResourceTerm::PopulationAuthority {
@@ -151,7 +151,7 @@ fn control_read_body_retains_its_held_frame_as_owners_and_aliases_grow() {
             .unwrap();
             let definition = CompositeResourceDefinition::new(
                 "control",
-                vec![program_parameter("p", ProgramType::Int32Pointer)],
+                vec![program_parameter("p", ProgramType::Int32.ptr())],
                 None,
                 false,
                 vec![

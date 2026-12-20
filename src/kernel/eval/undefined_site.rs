@@ -186,7 +186,7 @@ fn unconditional_operands<'a>(
     match expression {
         ProgramExpression::Ternary { condition, .. } => operands.push(condition),
         ProgramExpression::And(left, _) | ProgramExpression::Or(left, _) => operands.push(left),
-        ProgramExpression::AddressOf(place) | ProgramExpression::CheckedObjectAddress(place) => {
+        ProgramExpression::AddressOf(place) | ProgramExpression::CheckedObjectAddress(_, place) => {
             place_address_operands(place, operands);
         }
         _ => crate::kernel::program_expression::for_each_child(expression, |child| {

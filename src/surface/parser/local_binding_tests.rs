@@ -94,8 +94,78 @@ fn declaration_references_retain_nominal_fields_and_array_shapes() {
             ..
         }
     ));
+    let SyntaxTerm::ProgramExpression(ProgramExpression::Variable(binding)) =
+        parse_binding_expression("f.local(0)", source).unwrap()
+    else {
+        panic!("typed array binding")
+    };
+    assert_eq!(
+        binding.program_type(),
+        Some(ProgramType::Int32.array(3).array(2))
+    );
     let array = parse_binding_expression("f.local(0)[1][2]", source).unwrap();
-    assert!(matches!(array, SyntaxTerm::ArrayIndex { dimensions, .. } if dimensions == vec![2, 3]));
+    assert!(
+        matches!(array, SyntaxTerm::ArrayIndex { array_type, .. } if array_type == ProgramType::Int32.array(3).array(2))
+    );
+}
+
+#[test]
+fn inferred_array_bounds_replace_the_incomplete_declaration() {
+    let source = "int f(void) { int a[][2] = {{1, 2}, {3, 4}, {5, 6}}; return a[2][1]; }";
+    let SyntaxTerm::ProgramExpression(ProgramExpression::Variable(binding)) =
+        parse_binding_expression("f.local(0)", source).unwrap()
+    else {
+        panic!("typed array binding")
+    };
+    assert_eq!(
+        binding.program_type(),
+        Some(ProgramType::Int32.array(2).array(3))
+    );
+}
+
+#[test]
+fn memory_field_groups_require_adjacent_slots_of_one_object() {
+    fn parse(text: &str) -> Result<ContractSegment, ClickError> {
+        let source = "struct pair { int a; int b; int c; int d; int *p; int items[2]; }; int f(struct pair *x, struct pair *y) { return 0; }";
+        let function = syntax::parse_functions_for_source(source, "fields.c")
+            .unwrap()
+            .remove(0);
+        let mut layouts = ProgramLayouts::default();
+        layouts.register_local_bindings(&function);
+        let mut parser = Parser::new(text).unwrap();
+        parser.local_bindings = layouts.local_bindings;
+        parser.struct_layouts = function
+            .structs()
+            .iter()
+            .map(|(name, layout)| (name.clone(), layout.clone()))
+            .collect();
+        parser.parse_field_span()
+    }
+    let first = "f.parameter(0)";
+    let range = parse(&format!("{{{first}->a, {first}->b}}")).unwrap();
+    assert_eq!(
+        range.start,
+        crate::kernel::program_expression::int32_literal(0)
+    );
+    assert_eq!(
+        range.end,
+        crate::kernel::program_expression::int32_literal(2)
+    );
+    assert_eq!(range.cell_width(), Some(4));
+    assert_eq!(range.cell_type(), None);
+    for fields in [
+        "{x->a, x->c}",
+        "{x->b, x->a}",
+        "{x->a, x->a}",
+        "{x->a, y->b}",
+        "{x->d, x->p}",
+        "{x->items, x->a}",
+    ] {
+        let text = fields
+            .replace("x->", "f.parameter(0)->")
+            .replace("y->", "f.parameter(1)->");
+        assert!(parse(&text).is_err(), "accepted {text}");
+    }
 }
 
 #[test]
@@ -170,7 +240,9 @@ fn parameter_declaration_references_keep_pointer_field_syntax() {
 fn function_statics_keep_types_and_exact_storage_spelling() {
     let source = "struct pair { int padding; int value; int storage; }; int f(void) { static int a[2][3]; static struct pair p; return 0; }";
     let array = parse_binding_expression("f.static(0)[1][2]", source).unwrap();
-    assert!(matches!(array, SyntaxTerm::ArrayIndex { dimensions, .. } if dimensions == vec![2,3]));
+    assert!(
+        matches!(array, SyntaxTerm::ArrayIndex { array_type, .. } if array_type == ProgramType::Int32.array(3).array(2))
+    );
     let field = parse_binding_expression("f.static(1).value", source).unwrap();
     assert!(matches!(
         field,
@@ -329,6 +401,30 @@ fn aggregate_return_storage_round_trips_the_full_frame_identity() {
             "{invalid}"
         );
     }
+}
+
+#[test]
+fn an_opaque_union_field_keeps_its_declaration_and_owns_bytes() {
+    let function = syntax::parse_functions_for_source(
+        "union payload { int count; int *ptr; }; struct slot { int tag; union payload data; }; int f(struct slot *p) { return p->tag; }",
+        "payload.c",
+    ).unwrap().remove(0);
+    let mut parser = Parser::new("p->data").unwrap();
+    parser.struct_layouts.insert(
+        "slot".to_string(),
+        function.record_layout("slot").unwrap().clone(),
+    );
+    parser
+        .names
+        .program_parameter_types
+        .insert("p", InterfaceType::struct_type("slot").ptr());
+    let segment = parser.parse_current_contract_segment().unwrap();
+    assert!(
+        matches!(&segment.surface, ContractSegmentSurface::Field {ty: Some(ty), ..} if *ty == ProgramType::union_type("payload"))
+    );
+    assert_eq!(segment.scalar_field_value_bytes(), None);
+    assert_eq!(segment.cell_type(), Some(ProgramType::UInt8));
+    assert_eq!(segment.cell_width(), Some(1));
 }
 
 #[test]

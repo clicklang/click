@@ -11,17 +11,7 @@ use super::*;
 /// slice is the address and length of the range it borrows, as a mutable
 /// slice local is; a write through it uses the `owns` its holder has.
 fn component_type(component: &Type) -> Result<ProgramType, String> {
-    if matches!(component, Type::StrSlice) {
-        return Ok(ProgramType::SlicePointer(crate::kernel::SliceElement::Str));
-    }
-    if let Some(slice) = shared_slice_type(component)? {
-        return Ok(slice);
-    }
-    if matches!(
-        component,
-        Type::ByteSlice { mutable: true } | Type::ScalarSlice { mutable: true, .. }
-    ) && let Some(slice) = slice_program_type(component)?
-    {
+    if let Some(slice) = slice_program_type(component)? {
         return Ok(slice);
     }
     if let Type::Reference {
@@ -34,7 +24,7 @@ fn component_type(component: &Type) -> Result<ProgramType, String> {
     }
     let interface_type = scalar_type(component)?;
     if interface_type == InterfaceType::Void
-        || interface_type.is_pointer()
+        || interface_type.is_thin_pointer()
         || matches!(
             component,
             Type::Tuple { .. } | Type::Enum { .. } | Type::Vec { .. }
@@ -129,31 +119,14 @@ pub(super) fn tuple_value(
     }
 }
 
-/// Whether `e` is a component of a tuple that is a shared byte slice,
-/// which a read takes apart in place.
-pub(super) fn shared_slice_component(e: &E) -> bool {
-    matches!(e, E::TupleField { components, index, .. }
-        if matches!(components.get(*index), Some(Type::ByteSlice { mutable: false } | Type::StrSlice)))
-}
-
-/// Whether `e` is a component of a tuple that is a byte slice, shared or
-/// mutable, which a read takes apart in place.
-pub(super) fn slice_component(e: &E) -> bool {
-    matches!(e, E::TupleField { components, index, .. }
-        if matches!(components.get(*index), Some(Type::ByteSlice { .. } | Type::StrSlice)))
-}
-
-/// The element of `e` when it is a component of a tuple that is a slice,
-/// shared or mutable, of an integer other than `u8`, which a read takes
-/// apart in place at that element.
-pub(super) fn scalar_slice_component(e: &E) -> Option<&Type> {
-    match e {
-        E::TupleField {
-            components, index, ..
-        } => match components.get(*index) {
-            Some(Type::ScalarSlice { element, .. }) => Some(element),
-            _ => None,
-        },
-        _ => None,
-    }
+/// Return the declared wide reference. Both `&str` and `&[u8]` index
+/// bytes, but a tuple projection has to preserve which one was stored.
+pub(super) fn slice_component(e: &E) -> Option<&Type> {
+    let E::TupleField {
+        components, index, ..
+    } = e
+    else {
+        return None;
+    };
+    components.get(*index).filter(|ty| ty.is_wide_reference())
 }

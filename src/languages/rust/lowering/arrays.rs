@@ -10,26 +10,6 @@ pub(super) fn supports_element(element: ProgramType) -> bool {
     )
 }
 
-pub(super) fn pointer_type(element: ProgramType) -> Result<ProgramType, String> {
-    element
-        .pointer_to()
-        .filter(|_| supports_element(element))
-        .ok_or_else(|| "unsupported fixed array element".into())
-}
-
-pub(super) fn initialize_binding(id: &LocalBindingId, element: &Type, length: u64) -> Option<()> {
-    let length = u32::try_from(length).ok()?;
-    let cell = match element {
-        Type::I32 => ArrayCell::Int32,
-        Type::U8 => ArrayCell::UInt8,
-        Type::U32 => ArrayCell::UInt32,
-        _ => return None,
-    };
-    id.initialize_program_type(ProgramType::Array(cell, length));
-    id.initialize_array_shape(&[length]);
-    Some(())
-}
-
 pub(super) fn array_length(element: ProgramType, length: u64) -> Result<u32, String> {
     if !supports_element(element) {
         return Err("fixed arrays require i32, u8 or u32 elements".into());
@@ -43,8 +23,7 @@ pub(super) fn array_length(element: ProgramType, length: u64) -> Result<u32, Str
 /// MIR local arrays use a compact layout without per-element fields.
 pub(super) fn compact_layout(element: ProgramType, length: u64) -> Result<AggregateLayout, String> {
     let count = array_length(element, length)?;
-    let width = element.byte_width();
-    Ok(AggregateLayout::new(count * width, width, vec![]))
+    Ok(AggregateLayout::array(element, count, vec![]))
 }
 
 fn array_layout(element: ProgramType, length: u64) -> Result<AggregateLayout, String> {
@@ -53,7 +32,7 @@ fn array_layout(element: ProgramType, length: u64) -> Result<AggregateLayout, St
     let fields = (0..length)
         .map(|i| AggregateField::new(i.to_string(), i * width, element))
         .collect();
-    Ok(AggregateLayout::new(length * width, width, fields))
+    Ok(AggregateLayout::array(element, length, fields))
 }
 
 impl Context<'_> {
@@ -85,8 +64,13 @@ impl Context<'_> {
         array_length(element, length)?;
         // Record field addresses retain the record pointer's pointee type.
         // Element addressing must instead use the array's scalar stride.
-        let target = reference_view(target, pointer_type(element)?, false, false);
-        let source_type = indexed_element_type(element).expect("validated array element");
+        let target = reference_view(target, element.ptr(), false, false);
+        let source_type = match element {
+            ProgramType::UInt8 => Type::U8,
+            ProgramType::UInt32 => Type::U32,
+            ProgramType::Int32 => Type::I32,
+            _ => return Err("unsupported fixed array element".into()),
+        };
         let mut captures = program_skip();
         let mut values = Vec::new();
         match value {

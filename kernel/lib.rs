@@ -35,6 +35,10 @@ static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 pub mod id_hash;
 #[path = "../src/instrumentation.rs"]
 pub mod instrumentation;
+#[macro_use]
+#[path = "../src/types.rs"]
+pub mod types;
+pub use types::{NominalId, TypeId};
 #[path = "../src/kernel/mod.rs"]
 pub mod kernel;
 #[path = "../src/omt_census.rs"]

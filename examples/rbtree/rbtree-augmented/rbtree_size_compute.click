@@ -258,16 +258,16 @@ contract int32 ComputeSize(struct sized_node* node, int32 exit) {
 }
 
 // Call effects check the joined view of the two adjacent child links.
-theorem separate_size_write_from_child_links(links: int32*, cache: Resource) {
-    requires separate(memory(links[2..4]), cache);
-    requires separate(memory(links[4..6]), cache);
-    ensures separate(cache, memory(links[2..6])) by {
-        apply(click::separation::separate_star(memory(links[2..4]), memory(links[4..6]), cache));
-        apply(click::separation::contains_joined_ranges(links, 2, 4, 6));
+theorem separate_size_write_from_child_links<T>(links: T*, cache: Resource) {
+    requires separate(memory(links[0..1]), cache);
+    requires separate(memory(links[1..2]), cache);
+    ensures separate(cache, memory(links[0..2])) by {
+        apply(click::separation::separate_star(memory(links[0..1]), memory(links[1..2]), cache));
+        apply(click::separation::contains_joined_ranges(links, 0, 1, 2));
         apply(click::separation::contains_refl(cache));
         apply(click::separation::separate_restrict(
-            memory(links[2..4]) * memory(links[4..6]), cache, memory(links[2..6]), cache));
-        apply(click::separation::separate_symm(memory(links[2..6]), cache));
+            memory(links[0..1]) * memory(links[1..2]), cache, memory(links[0..2]), cache));
+        apply(click::separation::separate_symm(memory(links[0..2]), cache));
     }
 }
 
@@ -276,9 +276,9 @@ theorem compute_size_has_size_contract()
     ensures ComputeSize(&compute_size) as { parent: p, left: l, right: r } by {
         apply(size_sum_defined(l.value, r.value));
         // The cache slot begins after the two child links.
-        apply(click::separation::separate_adjacent_ranges(node as (int32 *), 2, 6, 8));
+        have separate(memory({node->rb.rb_right, node->rb.rb_left}), memory(node->size)) by close();
         apply(click::separation::separate_symm(
-            memory((node as (int32 *))[2..6]), memory((node as (int32 *))[6..8])));
+            memory({node->rb.rb_right, node->rb.rb_left}), memory(node->size)));
         if node->rb.rb_left != 0 {
             if node->rb.rb_right != 0 {
                 have separate(memory(node->rb.rb_left), memory((node->rb.rb_left as (uint8 *) as (struct sized_node *))->size)) by {
@@ -305,10 +305,10 @@ theorem compute_size_has_size_contract()
                         separate(memory(node->rb.rb_right), memory((node->rb.rb_right as (uint8 *) as (struct sized_node *))->size)) => { close(); }
                     }
                 }
-                apply(separate_size_write_from_child_links(node as (int32 *),
-                    memory((node->rb.rb_left as (int32 *))[6..8])));
-                apply(separate_size_write_from_child_links(node as (int32 *),
-                    memory((node->rb.rb_right as (int32 *))[6..8])));
+                apply(separate_size_write_from_child_links(&node->rb.rb_right,
+                    memory((node->rb.rb_left as (uint8 *) as (struct sized_node *))->size)));
+                apply(separate_size_write_from_child_links(&node->rb.rb_right,
+                    memory((node->rb.rb_right as (uint8 *) as (struct sized_node *))->size)));
                 step(compute_size, { parent: p, left: l, right: r });
                 close();
             } else {
@@ -324,8 +324,8 @@ theorem compute_size_has_size_contract()
                         separate(memory(node->rb.rb_right), memory((node->rb.rb_left as (uint8 *) as (struct sized_node *))->size)) => { close(); }
                     }
                 }
-                apply(separate_size_write_from_child_links(node as (int32 *),
-                    memory((node->rb.rb_left as (int32 *))[6..8])));
+                apply(separate_size_write_from_child_links(&node->rb.rb_right,
+                    memory((node->rb.rb_left as (uint8 *) as (struct sized_node *))->size)));
                 step(compute_size, { parent: p, left: l, right: r });
                 close();
             }
@@ -343,8 +343,8 @@ theorem compute_size_has_size_contract()
                         separate(memory(node->rb.rb_right), memory((node->rb.rb_right as (uint8 *) as (struct sized_node *))->size)) => { close(); }
                     }
                 }
-                apply(separate_size_write_from_child_links(node as (int32 *),
-                    memory((node->rb.rb_right as (int32 *))[6..8])));
+                apply(separate_size_write_from_child_links(&node->rb.rb_right,
+                    memory((node->rb.rb_right as (uint8 *) as (struct sized_node *))->size)));
                 step(compute_size, { parent: p, left: l, right: r });
                 close();
             } else {

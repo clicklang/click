@@ -102,16 +102,14 @@ impl ResourceFieldSchema {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::{
-        ArrayCell, CallbackSignature, PointerArrayElement, ResourceFieldValues, SequenceType,
-    };
+    use crate::kernel::{CallbackSignature, ResourceFieldValues, SequenceType};
 
     #[test]
     fn a_model_field_and_sequence_admit_the_same_data_carriers() {
         for ty in [
             ProgramType::Void,
-            ProgramType::FunctionPointer(CallbackSignature::UNSPECIFIED),
-            ProgramType::Array(ArrayCell::Int32, 4),
+            ProgramType::Function(CallbackSignature::UNSPECIFIED).ptr(),
+            ProgramType::Int32.array(4),
         ] {
             assert!(SequenceType::of(ty).is_none());
             assert!(
@@ -119,7 +117,9 @@ mod tests {
                     .is_none()
             );
         }
-        let pointers = ProgramType::Array(ArrayCell::Pointer(PointerArrayElement::UInt8), 4);
+        let slots = ProgramType::UInt8.ptr().array(4);
+        assert!(SequenceType::of(slots).is_none());
+        let pointers = slots.ptr();
         assert!(SequenceType::of(pointers).is_some());
         let schema = ResourceFieldSchema::new(vec![
             ("p".into(), ResourceFieldType::Program(pointers)),

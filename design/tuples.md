@@ -402,7 +402,7 @@ Design check
   boundary, the tuple component types of the Rust lowering, and the sidecar
   `fn` signature parser. No kernel, fact-store, decision or search change.
 - Why this part: a mutable slice is the same wide value as a shared one
-  (`SlicePointer`), declared non-constant; a tuple of two is the T1
+  (`Pointer(Slice(T))`), declared non-constant. A tuple of two is the T1
   datatype at that type, which the kernel already represents.
 - Fast: the identity check reads the callee once; the call is an ordinary
   contract call; a component's type is chosen once per tuple type. No index
@@ -483,7 +483,7 @@ report the same counts before and after).
 call the library's `slice::split_at<u32>` and `slice::split_at_mut<i64>`:
 the identity check accepts a split at any integer element, the receiver
 and halves at the type a slice parameter of that element has
-(`ScalarSlice`), and refuses any other element.
+(`Pointer(Slice(T))`), and refuses any other element.
 
 The importer was not what refused them past the identity check. A
 reborrowed `&[u32]` already passes on as a call argument whole, as for

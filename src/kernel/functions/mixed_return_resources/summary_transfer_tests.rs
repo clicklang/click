@@ -14,8 +14,8 @@ pub(super) fn symbolic_contract() -> ProgramFunction {
         ProgramType::Void,
         "symbolic_transfer",
         vec![
-            program_parameter("p", ProgramType::Int32Pointer),
-            program_parameter("q", ProgramType::Int32Pointer),
+            program_parameter("p", ProgramType::Int32.ptr()),
+            program_parameter("q", ProgramType::Int32.ptr()),
             program_parameter("n", ProgramType::Int32),
         ],
         program_skip(),
@@ -39,8 +39,11 @@ pub(super) fn symbolic_state() -> (ExecutionState, PureFactContext, ResourceFact
     let state = ExecutionState::new()
         .with_population_creation_tracking()
         .with_memory(SymbolicMemory::new().with_block(pointer.base.clone(), 1024))
-        .with_local("p", ProgramValue::pointer(pointer.clone()))
-        .with_local("q", ProgramValue::pointer(pointer))
+        .with_local(
+            "p",
+            crate::kernel::test_terms::int32_pointer(pointer.clone()),
+        )
+        .with_local("q", crate::kernel::test_terms::int32_pointer(pointer))
         .with_local("n", t::int32_value(end))
         .with_resource_context(
             ResourceContext::new_with_equalities(&facts).unchecked_with_fact(owner.clone()),
@@ -299,9 +302,9 @@ pub(super) fn opaque_pointer_return_rule() -> VerifiedFunctionRule {
         checked_callees: None,
         applied_tactics: Default::default(),
         function: program_function(
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
             "opaque_pointer_return",
-            vec![program_parameter("p", ProgramType::Int32Pointer)],
+            vec![program_parameter("p", ProgramType::Int32.ptr())],
             program_return(variable("p")),
         )
         .with_resource_summary(vec![input], vec![output]),
@@ -344,7 +347,9 @@ fn verified_pointer_output_frames_without_a_geometric_recipe() {
     let paths = execute_program_function_call_paths(
         &state,
         &function,
-        &[ProgramExpression::value(ProgramValue::pointer(p))],
+        &[ProgramExpression::value(
+            crate::kernel::test_terms::int32_pointer(p),
+        )],
         &PureFactContext::new(),
         ExecutionContext::apply_verified_rules(&env),
         &mut ExecutionBudget::new(),
@@ -381,7 +386,7 @@ pub(super) fn partitioned_input_contract(count: u32, duplicate: bool) -> Program
     }
     let definition = CompositeResourceDefinition::new(
         "parts",
-        vec![program_parameter("base", ProgramType::Int32Pointer)],
+        vec![program_parameter("base", ProgramType::Int32.ptr())],
         None,
         false,
         children,
@@ -395,14 +400,14 @@ pub(super) fn partitioned_input_contract(count: u32, duplicate: bool) -> Program
         ResourceAccessMode::Own,
         "parts".into(),
         vec![variable("p")],
-        vec![ProgramType::Int32Pointer],
+        vec![ProgramType::Int32.ptr()],
     )
     .with_role(ResourceTransferRole::Produce)
     .with_state_source(ResourceStateSource::Post);
     program_function(
         ProgramType::Void,
         "partitioned_input",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         program_skip(),
     )
     .with_resource_summary(vec![input], vec![output])
@@ -422,7 +427,7 @@ fn constant_consumed_footprint_supplies_disjoint_fields_once() {
     let state = ExecutionState::new()
         .with_population_creation_tracking()
         .with_memory(SymbolicMemory::new().with_block(p.base.clone(), 16))
-        .with_local("p", ProgramValue::pointer(p))
+        .with_local("p", crate::kernel::test_terms::int32_pointer(p))
         .with_resource_context(
             ResourceContext::new_with_equalities(&facts).unchecked_with_fact(original.clone()),
         );

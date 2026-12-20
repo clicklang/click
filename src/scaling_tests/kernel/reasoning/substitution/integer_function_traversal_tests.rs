@@ -47,7 +47,7 @@ fn public_integer_substitution_keeps_array_ref_states_opaque() {
             AddressBase::Symbolic(Variable(841)),
             AddressOffset::constant(0),
         ),
-        ProgramType::VoidPointer,
+        ProgramType::Void.ptr(),
     ));
     let make_memory = |count: u64| {
         let mut memory = SymbolicMemory::new().with_block("array", 8);

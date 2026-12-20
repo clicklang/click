@@ -54,7 +54,7 @@ pub fn object_type_predicate_class(name: &str) -> Option<effective_type::CAccess
     use effective_type::{CAccessClass, CPointeeBase, CStructClass};
     let spelling = object_type_predicate_spelling(name)?;
     let without_stars = spelling.trim_end_matches('*');
-    let depth = u8::try_from(spelling.len() - without_stars.len()).ok()?;
+    let depth = spelling.len() - without_stars.len();
     let tag = without_stars.strip_prefix("struct ")?;
     if tag.is_empty() || !tag.chars().all(|c| c == '_' || c.is_ascii_alphanumeric()) {
         return None;
@@ -79,7 +79,7 @@ pub fn object_class_spelling(class: &effective_type::CAccessClass) -> String {
         CAccessClass::Pointer {
             base: CPointeeBase::Struct(class),
             depth,
-        } => format!("struct {}{}", class.tag(), "*".repeat(usize::from(*depth))),
+        } => format!("struct {}{}", class.tag(), "*".repeat(*depth)),
         other => other.to_string(),
     }
 }
@@ -329,7 +329,7 @@ mod tests {
         let make = |provenance| {
             let ProgramValue::Pointer(pointer) = ProgramValue::typed_pointer(
                 Address::symbolic(Variable(900_010)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             ) else {
                 unreachable!()
             };
@@ -379,7 +379,7 @@ mod tests {
     fn unrequired_formal_origins_survive_pointer_words_without_becoming_type_evidence() {
         let value = ProgramValue::typed_pointer(
             Address::symbolic(Variable(900_001)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         )
         .with_contract_pointer_object_class(Some(class()), None, 0, 42);
         let ProgramValue::Pointer(pointer) = value else {
@@ -398,7 +398,7 @@ mod tests {
         assert!(matches!(word, ProgramValue::PointerInteger(_)));
         let decoded = super::super::eval::cast_program_value_to_type(
             word,
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
             super::super::eval::IntegerConversion::Modular,
             &mut Vec::new(),
             &context,
@@ -418,7 +418,7 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let original = ProgramValue::typed_pointer(
             Address::symbolic(Variable(900_002)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         )
         .with_pointer_object_class(Some(class()));
         let ProgramValue::Pointer(source) = &original else {
@@ -433,7 +433,7 @@ mod tests {
             crate::kernel::MachineOperandView::Shared(&bits),
             &PureFactContext::new(),
             &mut Vec::new(),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         )
         .unwrap()
         .unwrap();
@@ -460,7 +460,7 @@ mod tests {
         .unwrap();
         let decoded = super::super::eval::cast_program_value_to_type(
             word,
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
             super::super::eval::IntegerConversion::Modular,
             &mut Vec::new(),
             &PureFactContext::new(),
@@ -478,7 +478,7 @@ mod tests {
                 PureFunctionArgument::from(
                     ProgramValue::typed_pointer(
                         Address::symbolic(Variable(900_002 + index as u64)),
-                        ProgramType::Int32Pointer,
+                        ProgramType::Int32.ptr(),
                     )
                     .with_contract_pointer_object_class(
                         Some(class()),
@@ -504,7 +504,7 @@ mod tests {
         let pointer = |index: usize, origin: CAccessClass| {
             ProgramValue::typed_pointer(
                 Address::symbolic(Variable(900_020 + index as u64)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )
             .with_contract_pointer_object_class(
                 Some(origin.clone()),
@@ -516,7 +516,7 @@ mod tests {
         let native = [
             crate::kernel::test_terms::int32_literal_value(7),
             pointer(1, class()),
-            ProgramValue::typed_pointer(Address::null(), ProgramType::Int32Pointer),
+            ProgramValue::typed_pointer(Address::null(), ProgramType::Int32.ptr()),
             pointer(3, class()),
             pointer(4, CAccessClass::Struct(CStructClass::opaque("other"))),
         ];

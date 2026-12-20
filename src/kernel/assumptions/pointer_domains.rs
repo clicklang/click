@@ -189,7 +189,7 @@ mod tests {
     use super::*;
 
     fn pointer(id: u64) -> Pointer {
-        Pointer::new(Address::symbolic(Variable(id)), ProgramType::Int32Pointer)
+        Pointer::new(Address::symbolic(Variable(id)), ProgramType::Int32.ptr())
     }
     fn equal(facts: PureFactContext, a: &Pointer, b: &Pointer) -> PureFactContext {
         facts.assume_condition_field(
@@ -289,7 +289,7 @@ mod tests {
         );
         let read = Pointer::from_read(
             Address::loaded_value(&memory, &cell),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
             &memory,
             &cell,
         );

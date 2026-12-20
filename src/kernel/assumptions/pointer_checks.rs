@@ -347,7 +347,7 @@ mod tests {
         let b = Address::symbolic(Variable(1012001));
         let provenance = Address::symbolic(Variable(1012002));
         let make = |start, width| {
-            Pointer::new(a.clone(), ProgramType::Int32Pointer)
+            Pointer::new(a.clone(), ProgramType::Int32.ptr())
                 .with_provenance(provenance.clone())
                 .with_bounds(Some(SubobjectBounds::constant(start, width)))
         };
@@ -385,12 +385,12 @@ mod tests {
         let cell = Address::symbolic(Variable(1012100));
         let read = Pointer::from_read(
             Address::loaded_value(&memory, &cell),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
             &memory,
             &cell,
         );
         let base = Address::new(AddressBase::Heap(1012101), AddressOffset::constant(0));
-        let stored = Pointer::new(base.clone(), ProgramType::Int32Pointer);
+        let stored = Pointer::new(base.clone(), ProgramType::Int32.ptr());
         let bounded = stored
             .clone()
             .with_bounds(Some(SubobjectBounds::constant(base.clone(), 4)));
@@ -454,11 +454,11 @@ mod value_equality_tests {
     fn same_allocation_and_address_do_not_make_an_opaque_pointer_a_block_pointer() {
         let block = Pointer::new(
             Address::new(AddressBase::Heap(4_211_001), AddressOffset::constant(0)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let parameter = Pointer::new(
             Address::symbolic(Variable(4_211_002)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let context = PureFactContext::new()
             .assume_proposition(crate::kernel::eval::same_allocation_proposition(
@@ -484,7 +484,7 @@ mod value_equality_tests {
     fn a_pointer_is_not_decided_equal_to_its_byte_view() {
         let parameter = Pointer::new(
             Address::symbolic(Variable(4_211_011)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let view = parameter.clone().with_root_bounds();
         let condition =
@@ -503,7 +503,7 @@ mod value_equality_tests {
     fn a_pointer_unequal_to_its_byte_view_is_consistent() {
         let parameter = Pointer::new(
             Address::symbolic(Variable(4_211_021)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let view = parameter.clone().with_root_bounds();
         let context = PureFactContext::new().assume_proposition(Proposition::condition_is(

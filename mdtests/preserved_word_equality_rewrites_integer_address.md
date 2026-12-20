@@ -26,7 +26,7 @@ struct node *caller(struct node *p, struct node *q, struct node *parent) {
     have p->word == at(statement(0).entry, p->word) by {
         close();
     }
-    have *((&p->word) as (int32 **)) == at(statement(0).entry, *((&p->word) as (int32 **))) by {
+    have load<Pointer>(&p->word) == at(statement(0).entry, load<Pointer>(&p->word)) by {
         close();
     }
     have ((p->word & ~3) as (struct node *)) == parent by {

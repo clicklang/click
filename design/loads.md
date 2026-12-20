@@ -283,13 +283,13 @@ Version selection stays with `point-named-reads.md` and its owner. Each step
 is one PR, measured with the gate harnesses, the raise-lower audit and
 `click audit legacy-walk`.
 
-0. **Click's untyped `Pointer` type.** The Surface type `Pointer` uses
-   `ProgramType::OpaquePointer` in the [kernel type language](kernel-types.md).
-   `load<Pointer>(a)` reads a pointer cell, `byte_offset` displaces the
-   address and casts to and from `Pointer` keep the value. The operations
-   `*q`, `q[i]` and `q + k` require a pointee type. A typed thin pointer
-   carries its target in `ProgramType::PointerTo`. Step 7 concerns which
-   operation supplies that type when decoding a load.
+0. **Click's untyped `Pointer` type.** Add `ProgramType::Pointer` and the
+   Surface type `Pointer`: `load<Pointer>(a)` reads any pointer cell,
+   `byte_offset` displaces it, casts to and from it keep the value, and
+   `*q`, `q[i]` and `q + k` on it are refused. Additive; it gives step 1 the
+   spelling for a pointer load that no place names. A declared pointer now carries its target
+   as `Pointer(T)`. The decoding selects the declared type and the load
+   identity remains independent of that type.
 1. **Pointer loads by version point, not type.** Drop the value type from
    `PointerLoadId`'s key and registry. In `indexed_typed_version`, a pointer
    load matches a pointer store of the same category, object or function, of

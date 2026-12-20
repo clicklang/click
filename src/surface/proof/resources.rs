@@ -5752,7 +5752,7 @@ mod guarded_unmatched_materialization_tests {
             "initialized_cell".into(),
             vec![ProgramValue::typed_pointer(
                 pointer.clone(),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )],
         );
         let state = state.with_resource_context(ResourceContext::new().unchecked_with_fact(held));
@@ -5809,7 +5809,7 @@ mod guarded_unmatched_materialization_tests {
             "link".into(),
             vec![ProgramValue::typed_pointer(
                 pointer.clone(),
-                ProgramType::Int32PointerPointer,
+                ProgramType::Int32.ptr().ptr(),
             )],
         );
         let state = ExecutionState::new()
@@ -5867,7 +5867,7 @@ mod guarded_unmatched_materialization_tests {
         let pointer = Address::symbolic(crate::kernel::Variable(88_023));
         let arguments = [ProgramExpression::value(ProgramValue::typed_pointer(
             pointer.clone(),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         ))];
         let state = ExecutionState::new()
             .with_memory(SymbolicMemory::new().with_block(pointer.base.clone(), 4))
@@ -5876,7 +5876,7 @@ mod guarded_unmatched_materialization_tests {
                     "initialized_cell".into(),
                     vec![ProgramValue::typed_pointer(
                         pointer.clone(),
-                        ProgramType::Int32Pointer,
+                        ProgramType::Int32.ptr(),
                     )],
                 ),
             ));
@@ -5953,7 +5953,7 @@ mod guarded_unmatched_materialization_tests {
             "initialized_cell".into(),
             vec![ProgramValue::typed_pointer(
                 pointer.clone(),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )],
         );
         let memory = SymbolicMemory::new().with_block(pointer.base.clone(), 4);
@@ -6033,7 +6033,7 @@ mod guarded_unmatched_materialization_tests {
             "cell".into(),
             vec![AlgebraicValue::Program(ProgramValue::typed_pointer(
                 pointer.clone(),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             ))]
             .into(),
             definition.instance_field_schema().unwrap().clone(),
@@ -6106,7 +6106,7 @@ mod guarded_unmatched_materialization_tests {
         let composite = Resource::Composite {
             name: definition.name().to_owned(),
             arguments: ResourceFieldValues::from(vec![AlgebraicValue::Program(
-                ProgramValue::typed_pointer(pointer.clone(), ProgramType::Int32Pointer),
+                ProgramValue::typed_pointer(pointer.clone(), ProgramType::Int32.ptr()),
             )]),
         };
         let resources = ResourceEnvironment::new(&file.resource_definitions);
@@ -6190,7 +6190,7 @@ resource cell(p: int32*) {
                 "cell".to_string(),
                 vec![AlgebraicValue::Program(ProgramValue::typed_pointer(
                     pointer.clone(),
-                    ProgramType::Int32Pointer,
+                    ProgramType::Int32.ptr(),
                 ))]
                 .into(),
                 schema.clone(),
@@ -6312,11 +6312,9 @@ mod declared_scalar_field_observation_tests {
             start: crate::kernel::program_expression::int32_literal(0),
             end: crate::kernel::program_expression::int32_literal(0),
             surface: ContractSegmentSurface::Field {
-                value_bytes: None,
                 base: None,
                 name: "payload".into(),
-                element_width: Some(4),
-                element_type: Some(element_type),
+                ty: Some(element_type),
             },
         }
     }
@@ -6382,7 +6380,7 @@ mod declared_scalar_field_observation_tests {
         let memory = SymbolicMemory::new();
         let segment = field(
             ProgramExpression::value(ProgramValue::pointer(base.clone())),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let named = materialize_composite_resource_cells_from_state(
             memory.clone(),
@@ -6407,7 +6405,7 @@ mod declared_scalar_field_observation_tests {
             &crate::kernel::ProgramPoint::at(&crate::kernel::intern_memory(memory)),
             &base,
         );
-        assert!(value == ProgramValue::typed_pointer(expected, ProgramType::Int32Pointer));
+        assert!(value == ProgramValue::typed_pointer(expected, ProgramType::Int32.ptr()));
         assert!(!matches!(
             named.load(&base.offset_by_bytes(4)),
             ExpressionOutcome::Value(_)
@@ -6422,7 +6420,7 @@ mod declared_scalar_field_observation_tests {
     fn declared_pointer_field_retains_its_recorded_store() {
         let _session = crate::kernel::VerificationSession::enter();
         let base = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
-        let ty = ProgramType::Int32Pointer;
+        let ty = ProgramType::Int32.ptr();
         let stored = ExecutionState::new().with_memory(SymbolicMemory::new().store(
             base.clone(),
             ProgramValue::typed_pointer(Address::symbolic(Variable(985_804)), ty),
@@ -6463,10 +6461,7 @@ mod declared_scalar_field_observation_tests {
         for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
             let ty = format.program_type();
             let segment = field(
-                ProgramExpression::value(ProgramValue::typed_pointer(
-                    base.clone(),
-                    ty.pointer_to().unwrap(),
-                )),
+                ProgramExpression::value(ProgramValue::typed_pointer(base.clone(), ty.ptr())),
                 ty,
             );
             let named = materialize_composite_resource_cells_from_state(
@@ -6504,7 +6499,7 @@ mod declared_scalar_field_observation_tests {
             let segment = field(
                 crate::kernel::program_expression::typed_load(
                     ProgramExpression::value(ProgramValue::pointer(base.clone())),
-                    ProgramType::Array(crate::kernel::ArrayCell::Int32, count),
+                    ProgramType::Int32.array(count),
                 ),
                 ProgramType::Int32,
             );

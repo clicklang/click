@@ -16,13 +16,13 @@ fn argument(id: u64) -> PureFunctionArgument {
 fn pointer_argument(p: Address) -> PureFunctionArgument {
     PureFunctionArgument::from(ProgramValue::Pointer(Pointer::new(
         p,
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     )))
 }
 fn equal_pointer_arguments(graph: &mut EqualityGraph, p: &Address, q: &Address) {
     graph.add_pointer_equality(
-        &Pointer::new(p.clone(), ProgramType::Int32Pointer),
-        &Pointer::new(q.clone(), ProgramType::Int32Pointer),
+        &Pointer::new(p.clone(), ProgramType::Int32.ptr()),
+        &Pointer::new(q.clone(), ProgramType::Int32.ptr()),
     );
 }
 
@@ -38,7 +38,7 @@ fn pointer_calls_follow_late_model_aliases_and_displaced_addresses() {
     let _session = VerificationSession::enter();
     let ty = super::algebraic_tests::model_type(
         "Handle",
-        AlgebraicValueType::Program(ProgramType::Int32Pointer),
+        AlgebraicValueType::Program(ProgramType::Int32.ptr()),
     );
     let a = super::algebraic_tests::variable(&ty, 10);
     let b = super::algebraic_tests::variable(&ty, 11);
@@ -69,7 +69,7 @@ fn pointer_calls_keep_sorts_order_states_and_noninjectivity() {
         .store(p.clone(), crate::kernel::test_terms::int32_value(word(32)));
     let array = |memory: &SymbolicMemory, pointer, element_type| PureFunctionArgument::ArrayRef {
         point: Some(crate::kernel::ProgramPoint::of_memory(memory)),
-        pointer: ProgramValue::Pointer(Pointer::new(pointer, ProgramType::Int32Pointer)),
+        pointer: ProgramValue::Pointer(Pointer::new(pointer, ProgramType::Int32.ptr())),
         element_type,
     };
     let a = call(
@@ -152,8 +152,8 @@ fn pointer_call_address_equality_does_not_merge_result_domains() {
     let _session = VerificationSession::enter();
     let a = call("left", vec![argument(61)]);
     let b = call("right", vec![argument(61)]);
-    let left = Pointer::new(a.clone(), ProgramType::Int32Pointer);
-    let right = Pointer::new(b.clone(), ProgramType::Int32Pointer);
+    let left = Pointer::new(a.clone(), ProgramType::Int32.ptr());
+    let right = Pointer::new(b.clone(), ProgramType::Int32.ptr());
     let context = PureFactContext::new().assume_proposition(equal(&a, &b));
     assert!(!context.pointer_provenance_match(&left, &right));
     let complete = context.clone().assume_condition_field(

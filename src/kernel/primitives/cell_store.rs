@@ -930,7 +930,7 @@ fn checked_cell_run_value(
         ProgramType::Bool => crate::kernel::bool_value(
             super::StoredMachineTerm::from_written_read(super::MachineIntegerType::UInt8, read),
         ),
-        program_type if program_type.is_pointer() => {
+        program_type if program_type.is_thin_pointer() => {
             // Keep the selected definition for later alias congruence.
             let value = Address::loaded_from_written_read(&read);
             let (point, address, kind) = read.written_read_parts();

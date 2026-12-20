@@ -71,7 +71,7 @@ macro_rules! child_visitor {
                     inner(then_branch)?;
                     inner(else_branch)
                 }
-                AddressOf(body) | CheckedObjectAddress(body) => inner(body),
+                AddressOf(body) | CheckedObjectAddress(_, body) => inner(body),
                 PointerOffsetBytes { pointer, .. }
                 | Subobject { pointer, .. }
                 | TypedLoad { pointer, .. } => inner(pointer),
@@ -126,6 +126,19 @@ pub fn cast(expression: ProgramExpression, target_type: ProgramType) -> ProgramE
     cast_with_pointee_volatile(expression, target_type, false)
 }
 
+/// Project an array address onto its elements without changing its bounds.
+pub fn array_data(expression: ProgramExpression, element: ProgramType) -> ProgramExpression {
+    ProgramExpression::Cast {
+        expression: Box::new(expression),
+        target_type: element.ptr(),
+        integer_mode: IntegerCastMode::PointerCoercion,
+        pointee_struct_size: None,
+        pointee_volatile: false,
+        pointee_constant: false,
+        explicit_qualification: false,
+    }
+}
+
 pub fn cast_with_pointee_volatile(
     expression: ProgramExpression,
     target_type: ProgramType,
@@ -140,27 +153,10 @@ pub fn cast_with_pointee_qualifiers(
     pointee_volatile: bool,
     pointee_constant: bool,
 ) -> ProgramExpression {
-    cast_with_pointee_qualifiers_and_struct(
-        expression,
-        target_type,
-        pointee_volatile,
-        pointee_constant,
-        None,
-    )
-}
-
-pub fn cast_with_pointee_qualifiers_and_struct(
-    expression: ProgramExpression,
-    target_type: ProgramType,
-    pointee_volatile: bool,
-    pointee_constant: bool,
-    pointee_struct: Option<String>,
-) -> ProgramExpression {
     ProgramExpression::Cast {
         expression: Box::new(expression),
         target_type,
         integer_mode: crate::kernel::IntegerCastMode::Standard,
-        pointee_struct,
         pointee_struct_size: None,
         pointee_volatile,
         pointee_constant,
@@ -171,18 +167,16 @@ pub fn cast_with_pointee_qualifiers_and_struct(
 /// A cast the C source wrote. Its result has exactly the destination's
 /// pointee `const` qualification, so unlike the lowering-inserted casts
 /// above it can drop the source pointer's `const`.
-pub fn c_source_cast_with_pointee_qualifiers_and_struct(
+pub fn c_source_cast_with_pointee_qualifiers(
     expression: ProgramExpression,
     target_type: ProgramType,
     pointee_volatile: bool,
     pointee_constant: bool,
-    pointee_struct: Option<String>,
 ) -> ProgramExpression {
     ProgramExpression::Cast {
         expression: Box::new(expression),
         target_type,
         integer_mode: crate::kernel::IntegerCastMode::Standard,
-        pointee_struct,
         pointee_struct_size: None,
         pointee_volatile,
         pointee_constant,
@@ -282,7 +276,20 @@ pub fn addr_of(name: impl Into<BindingName>) -> ProgramExpression {
 
 /// A non-reading check of the storage denoted by an lvalue.
 pub fn checked_object_address(lvalue: ProgramExpression) -> ProgramExpression {
-    ProgramExpression::CheckedObjectAddress(Box::new(lvalue))
+    ProgramExpression::CheckedObjectAddress(ObjectExtent::FromType, Box::new(lvalue))
+}
+
+/// Bind a reference to a whole record without a read or a change to the
+/// source pointer's designation. Its complete extent must be live.
+pub fn checked_record_address(
+    pointer: ProgramExpression,
+    record_type: ProgramType,
+    bytes: u32,
+) -> ProgramExpression {
+    ProgramExpression::CheckedObjectAddress(
+        ObjectExtent::Record(bytes),
+        Box::new(typed_load(pointer, record_type)),
+    )
 }
 
 pub fn pointer_offset_bytes(

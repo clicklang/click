@@ -9327,7 +9327,7 @@ mod tests {
                 PureFunctionArgument::Integer(IntegerTerm::Variable(integer).into()),
             ],
         );
-        let slice = Pointer::new(Address::symbolic(data), ProgramType::UInt8Pointer)
+        let slice = Pointer::new(Address::symbolic(data), ProgramType::UInt8.ptr())
             .with_application_count(&application);
         let root = KernelTerm::application_count(&application);
         let before = KernelTermExport::machine_export_count();
@@ -9568,7 +9568,7 @@ mod tests {
             numeric: Box::new(crate::kernel::test_terms::uint64_variable_value(numeric.0)),
             pointer: Box::new(Pointer::new(
                 Address::symbolic(block),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )),
             kind: PointerIntegerKind::Tagged,
         });
@@ -9598,7 +9598,7 @@ mod tests {
         let _session = VerificationSession::enter();
         let [numeric, base, float, count, integer] =
             [10_993_721, 10_993_722, 10_993_723, 10_993_724, 10_993_725].map(Variable);
-        let pointer = Pointer::new(Address::symbolic(base), ProgramType::Int32Pointer)
+        let pointer = Pointer::new(Address::symbolic(base), ProgramType::Int32.ptr())
             .with_element_count_variable(count);
         let word = ProgramValue::PointerInteger(PointerIntegerValue {
             numeric: Box::new(MachineIntegerType::UInt64.symbolic_value(numeric)),
@@ -9621,7 +9621,7 @@ mod tests {
                 AddressBase::PureFunctionApplication(call.clone()),
                 AddressOffset::constant(0),
             ),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let producer = RetainedProgramValue::from(ExecutionValue::Shared(
             KernelTerm::shared_pointer_value(result.shared().clone()),
@@ -9653,7 +9653,7 @@ mod tests {
         let pointer = |address: &Address| {
             AlgebraicValue::Program(ProgramValue::Pointer(Pointer::new(
                 address.clone(),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )))
         };
         // The same Integer read occurs in the scrutinee and in a declaration;
@@ -9663,7 +9663,7 @@ mod tests {
                 .unwrap(),
         ));
         let schema = KernelMatch::test_scrutinee(vec![
-            AlgebraicValueType::Program(ProgramType::Int32Pointer),
+            AlgebraicValueType::Program(ProgramType::Int32.ptr()),
             AlgebraicValueType::Integer,
         ]);
         let mut import = KernelTermImport::default();
@@ -10468,7 +10468,7 @@ mod tests {
                         point: Some(crate::kernel::ProgramPoint::of_memory(&memory)),
                         pointer: ProgramValue::Pointer(Pointer::new(
                             pointer,
-                            ProgramType::VoidPointer,
+                            ProgramType::Void.ptr(),
                         )),
                         element_type: ProgramType::UInt8,
                     }],
@@ -10539,7 +10539,7 @@ mod tests {
             source,
             TypedProgramValueReplacement::Pointer(Pointer::new(
                 replacement.clone(),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )),
         );
         let empty_integer_replacements = BTreeMap::new();
@@ -11166,7 +11166,7 @@ mod tests {
             LoadKind::Bits64,
             8,
         );
-        let pointer = Pointer::new(base, ProgramType::Int32Pointer);
+        let pointer = Pointer::new(base, ProgramType::Int32.ptr());
         use crate::kernel::test_terms as t;
         let cast = |word: KernelTerm| {
             pointer.clone().with_address(
@@ -11236,10 +11236,7 @@ mod tests {
             ("first", ProgramType::Int32),
             ("second", ProgramType::Int64),
         ];
-        let other = Pointer::new(
-            Address::symbolic(Variable(99832)),
-            ProgramType::Int32Pointer,
-        );
+        let other = Pointer::new(Address::symbolic(Variable(99832)), ProgramType::Int32.ptr());
         let results = declarations.map(|(name, ty)| {
             let owner = LocalFunctionId::new(None, "pointer_reduction".into());
             let binding = LocalBindingId::new(owner, false, 0, Some(name.into()));
@@ -11290,7 +11287,7 @@ mod tests {
         let addresses = [99841, 99842].map(|id| Address::symbolic(Variable(id)));
         let offsets = [99843, 99844].map(|id| AddressOffset::variable(Variable(id)));
         let pointers = [3, 4].map(|count| {
-            Pointer::new(addresses[0].clone(), ProgramType::Int32Pointer)
+            Pointer::new(addresses[0].clone(), ProgramType::Int32.ptr())
                 .with_element_count(crate::kernel::test_terms::uint64_literal(count))
         });
         for root in [
@@ -11340,10 +11337,7 @@ mod tests {
     fn stored_pointer_integer_equality_uses_cited_order_after_rewriting() {
         let _session = VerificationSession::enter();
         let [a, b] = [99846, 99847].map(|id| crate::kernel::test_terms::uint64_var(Variable(id)));
-        let base = Pointer::new(
-            Address::symbolic(Variable(99848)),
-            ProgramType::Int32Pointer,
-        );
+        let base = Pointer::new(Address::symbolic(Variable(99848)), ProgramType::Int32.ptr());
         let pointers = [&a, &b].map(|word| {
             base.clone()
                 .with_address(
@@ -11717,7 +11711,7 @@ mod tests {
     fn general_rewrite_reads_stored_pointer_equality_operands() {
         let _session = VerificationSession::enter();
         let wide = |id, count| {
-            Pointer::new(Address::symbolic(Variable(id)), ProgramType::Int32Pointer)
+            Pointer::new(Address::symbolic(Variable(id)), ProgramType::Int32.ptr())
                 .with_provenance(Address::symbolic(Variable(id + 1)))
                 .with_element_count(crate::kernel::test_terms::uint64_literal(count))
         };
@@ -11765,7 +11759,7 @@ mod tests {
                 )),
                 Some(owner.clone()),
             ),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let point = ProgramPoint::at(&crate::kernel::intern_memory(SymbolicMemory::new()));
         let read = (KernelMemoryRead::at(point.clone(), &cell), LoadKind::Bits64);
@@ -12001,7 +11995,7 @@ mod tests {
             PureFunctionArgument::from(crate::kernel::test_terms::int32_variable_value(word.0)),
             PureFunctionArgument::from(ProgramValue::Pointer(Pointer::new(
                 block.clone(),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             ))),
             PureFunctionArgument::from(ProgramValue::of_stored_bool(
                 StoredConditionTerm::variable(condition),
@@ -12040,7 +12034,7 @@ mod tests {
         let [element, value] = [1_007_451, 1_007_452].map(|id| Address::symbolic(Variable(id)));
         let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
         let pointer = |address: &Address| {
-            ProgramValue::Pointer(Pointer::new(address.clone(), ProgramType::Int32Pointer))
+            ProgramValue::Pointer(Pointer::new(address.clone(), ProgramType::Int32.ptr()))
         };
         let producer = SharedPureApplication::intern_carried(
             "captured_carrier_call".into(),
@@ -12140,7 +12134,7 @@ mod tests {
                 PureFunctionArgument::Integer(IntegerTerm::var(integer).into()),
                 PureFunctionArgument::from(ProgramValue::Pointer(Pointer::new(
                     value.clone(),
-                    ProgramType::Int32Pointer,
+                    ProgramType::Int32.ptr(),
                 ))),
             ],
             crate::kernel::DeclaredResultType::int32(),
@@ -12835,7 +12829,7 @@ mod tests {
             [1_007_440, 1_007_441, 1_007_442, 1_007_443].map(Variable);
         let base = Pointer::new(
             Address::new("bounded".into(), AddressOffset::variable(offset)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let word =
             |variable| KernelTerm::variable(KernelType::Program(ProgramType::UInt64), variable);
@@ -12933,7 +12927,7 @@ mod tests {
                 "pointer",
                 AlgebraicValue::Program(ProgramValue::typed_pointer(
                     Address::symbolic(Variable(10994402)),
-                    ProgramType::Int32Pointer,
+                    ProgramType::Int32.ptr(),
                 )),
             ),
             (
@@ -12998,7 +12992,7 @@ mod tests {
         let integer = Variable(1_007_433);
         let marker = Variable(1_007_434);
         let pointer = |address: &Address| {
-            ProgramValue::Pointer(Pointer::new(address.clone(), ProgramType::Int32Pointer))
+            ProgramValue::Pointer(Pointer::new(address.clone(), ProgramType::Int32.ptr()))
         };
         let marker_value = AlgebraicTerm {
             algebraic_type: algebraic_type.clone(),
@@ -14505,7 +14499,7 @@ mod pointer_integer_rewrite_tests {
                     AddressBase::ExternalArgument,
                     crate::kernel::test_terms::int32_var_offset(Variable(coordinate), 1),
                 ),
-                ProgramType::UInt8Pointer,
+                ProgramType::UInt8.ptr(),
             )
             .with_provenance(Address::new(
                 AddressBase::ExternalObject(Variable(allocation)),
@@ -14539,17 +14533,17 @@ mod pointer_integer_rewrite_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let from = Pointer::new(
             Address::symbolic(Variable(996_010)),
-            ProgramType::Int32PointerPointer,
+            ProgramType::Int32.ptr().ptr(),
         );
         let to = Pointer::new(
             Address::symbolic(Variable(996_011)),
-            ProgramType::Int32PointerPointer,
+            ProgramType::Int32.ptr().ptr(),
         );
         let stored = ProgramValue::pointer(Address::symbolic(Variable(996_012)));
         let memory = SymbolicMemory::new().store(to.address().clone(), stored.clone());
         let point = crate::kernel::ProgramPoint::starting_at(&memory);
-        let read = point.symbolic_pointer_version_load(from.address(), ProgramType::Int32Pointer);
-        let expected = point.symbolic_pointer_version_load(to.address(), ProgramType::Int32Pointer);
+        let read = point.symbolic_pointer_version_load(from.address(), ProgramType::Int32.ptr());
+        let expected = point.symbolic_pointer_version_load(to.address(), ProgramType::Int32.ptr());
         assert_ne!(expected, stored, "a rewritten logical read stays a read");
         let rewrite = || TermRewrite::for_pointer_value_exact(&from, &to).value(&read);
         assert_eq!(rewrite(), expected);
@@ -14558,7 +14552,7 @@ mod pointer_integer_rewrite_tests {
             ProgramValue::pointer(Address::symbolic(Variable(996_013))),
         );
         let later_read = crate::kernel::ProgramPoint::starting_at(&later)
-            .symbolic_pointer_version_load(to.address(), ProgramType::Int32Pointer);
+            .symbolic_pointer_version_load(to.address(), ProgramType::Int32.ptr());
         assert_ne!(later_read, expected);
         assert_eq!(
             rewrite(),
@@ -14599,7 +14593,7 @@ mod pointer_integer_rewrite_tests {
             ProgramValue::pointer(Address::symbolic(Variable(996_023))),
         );
         let _ = crate::kernel::ProgramPoint::starting_at(&later)
-            .symbolic_pointer_version_load(&address(to.clone()), ProgramType::Int32Pointer);
+            .symbolic_pointer_version_load(&address(to.clone()), ProgramType::Int32.ptr());
         assert_eq!(TermRewrite::for_bits(&from, &to).pointer(&input), expected);
         let value = ProgramValue::pointer(input);
         assert_eq!(
@@ -14713,7 +14707,7 @@ mod pointer_integer_rewrite_tests {
             );
             let base = Pointer::new(
                 Address::symbolic(Variable(id + 3)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             );
             let resource = Resource::Memory(
                 MemoryRange::from_retained_bounds(&base, start.into(), end.clone().into(), 4)
@@ -14754,7 +14748,7 @@ mod pointer_integer_rewrite_tests {
         let replacement = KernelTerm::written_machine_literal(MachineIntegerType::UInt64, 5);
         let pointer = Pointer::new(
             Address::symbolic(Variable(1_007_642)),
-            ProgramType::UInt8Pointer,
+            ProgramType::UInt8.ptr(),
         )
         .with_element_count(crate::kernel::test_terms::uint64_var(Variable(1_007_640)));
         assert!(pointer.shared().element_count_root().is_some());
@@ -14935,7 +14929,7 @@ mod pointer_integer_rewrite_tests {
         let context = PureFactContext::new();
         let pointer = Pointer::new(
             Address::symbolic(Variable(996_001)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let word = crate::kernel::eval::cast_program_value_to_type(
             ProgramValue::Pointer(pointer.clone()),
@@ -14956,7 +14950,7 @@ mod pointer_integer_rewrite_tests {
         assert_eq!(*record.numeric, alias_value);
         let back = crate::kernel::eval::cast_program_value_to_type(
             rewritten,
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
             crate::kernel::eval::IntegerConversion::Modular,
             &mut Vec::new(),
             &context,

@@ -30,12 +30,9 @@ fn function_type(definition: &ClickFunctionDefinition) -> ClickFunctionType {
             .iter()
             .map(|parameter| ClickFunctionParameterType {
                 click_type: parameter.click_type().clone(),
-                object_pointer_type: parameter.pointer_object_class().map(|class| {
-                    ClickType::from_object_pointer_class(parameter.interface_type(), &class)
-                }),
             })
             .collect(),
-        return_type: definition.return_type_with_object_class(),
+        return_type: definition.return_type().clone(),
     }
 }
 
@@ -155,8 +152,13 @@ pub(in crate::surface) fn validate_module_definitions(
     let mut click_function_types = BinderMap::new();
     for definition in &click_function_definitions {
         crate::surface::enter_ambient_declaration(definition.name());
-        if let ClickType::Program(InterfaceType::Slice(element)) = definition.return_type() {
-            crate::surface::diagnostics::record_slice_result_function(definition.name(), *element);
+        if let ClickType::Program(ty) = definition.return_type()
+            && ty.is_slice_pointer()
+        {
+            crate::surface::diagnostics::record_slice_result_function(
+                definition.name(),
+                ty.to_kernel_type(),
+            );
         }
         declarations.declare(
             DeclarationKind::Function,
@@ -258,7 +260,7 @@ pub(in crate::surface) fn validate_module_definitions(
             SpecDefinitions::of_file(
                 &predicate_environment,
                 &click_function_environment,
-                &file.struct_sizes,
+                &file.record_sizes,
             ),
         )?;
     }
@@ -994,7 +996,7 @@ fn validate_contract_applications_in_proposition_one(
                 }
                 let actual =
                     infer_contract_expression_type(value, variables, click_functions, context)?;
-                if actual.is_some_and(|actual| actual.is_pointer()) {
+                if actual.is_some_and(|actual| actual.is_thin_pointer()) {
                     return Err(ClickError::new(format!(
                         "contract `{name}` value parameters are scalars, got {} in {context}",
                         actual
@@ -1067,8 +1069,7 @@ fn validate_contract_applications_in_proposition_one(
                 ClickType::Resource => {
                     variables.remove(name);
                 }
-                ClickType::Program(interface_type)
-                | ClickType::CObjectPointer { interface_type, .. } => {
+                ClickType::Program(interface_type) => {
                     variables.insert(name.clone(), *interface_type);
                 }
                 ClickType::Integer => {
@@ -1474,7 +1475,7 @@ fn validate_iterated_resource_clauses(
             let bound = SyntaxTerm::ProgramExpression(bound.clone());
             if let Some(bound_type) =
                 infer_contract_expression_type(&bound, variables, click_function_types, &context)?
-                && (bound_type.to_kernel_type().is_pointer() || type_is_float(bound_type))
+                && (bound_type.to_kernel_type().is_thin_pointer() || type_is_float(bound_type))
             {
                 return Err(ClickError::new(format!(
                     "{context}: the index range bound `{}` has type `{}`; `{index}` ranges over integers",
@@ -1605,8 +1606,6 @@ fn resource_body_fields_as_parameters(
     parameters.extend(scalar.iter().map(|field| FunctionParameter {
         name: field.name.clone(),
         click_type: field.click_type.clone(),
-        struct_name: None,
-        function_pointer_signature: None,
         constant: false,
         pointee_constant: false,
         reference: false,
@@ -1713,14 +1712,10 @@ fn validate_resource_fact_memory_read_authority(
         .parameters()
         .iter()
         .map(|parameter| {
-            ImportedParameter::new(
-                parameter.interface_type(),
-                parameter.name().to_owned(),
-                parameter.struct_name().map(str::to_owned),
-            )
+            ImportedParameter::new(parameter.interface_type(), parameter.name().to_owned())
         })
         .chain(composite_body.witnesses().iter().map(|witness| {
-            ImportedParameter::new(witness.interface_type(), witness.name().to_owned(), None)
+            ImportedParameter::new(witness.interface_type(), witness.name().to_owned())
         }))
         .collect::<Vec<_>>();
     let arguments = validation_parameters
@@ -2474,7 +2469,7 @@ fn collect_resource_fact_reads_from_program_expression(
     // operands before the enclosing access.
     if matches!(
         expression,
-        ProgramExpression::AddressOf(_) | ProgramExpression::CheckedObjectAddress(_)
+        ProgramExpression::AddressOf(_) | ProgramExpression::CheckedObjectAddress(_, _)
     ) {
         return;
     }
@@ -2526,7 +2521,7 @@ fn object_segment_covers_typed_read(segment: &ContractSegment, read: &ResourceFa
     let base = match &segment.base {
         ProgramExpression::Cast {
             expression,
-            target_type: ProgramType::UInt8Pointer,
+            target_type: ProgramType::Pointer(interned!(ProgramType::UInt8)),
             ..
         } => expression.as_ref(),
         base => base,
@@ -2595,15 +2590,23 @@ fn analyze_resource_fact_read_authority(
                 notes,
             };
         }
-        if segment.base == read.base
-            && constant_segment_covers_index(&segment.start, &segment.end, &read.index)
-        {
+        // Matching indices prove coverage only in the same units. A
+        // typed load can read a pointer through a byte-addressed base.
+        let same_cells = segment.base == read.base
+            && match read.extent {
+                None => true,
+                Some(crate::kernel::AccessExtent::Bytes(bytes)) => {
+                    bytes != 0 && segment.stored_element_width() == Some(bytes)
+                }
+                Some(crate::kernel::AccessExtent::Object(_)) => false,
+            };
+        if same_cells && constant_segment_covers_index(&segment.start, &segment.end, &read.index) {
             return ResourceFactReadAuthorityAnalysis {
                 covered: true,
                 notes,
             };
         }
-        if segment.base == read.base {
+        if same_cells {
             if read.enclosing_range.as_ref().is_some_and(|(start, end)| {
                 symbolic_segment_covers(
                     &segment.start,
@@ -2718,18 +2721,32 @@ fn evaluated_segment_covers_resource_fact_read(
             None,
         )
     };
-    let Ok(segment) = evaluate_segment_bounds(
-        segment,
-        assumptions,
-        contract_environment,
-        &state,
-        segment.stored_element_width().unwrap_or(4),
-    ) else {
+    let Some(stride) = segment
+        .stored_element_width()
+        .or_else(|| evaluate(&segment.base).ok()?.program_type().pointee_width())
+        .filter(|&width| width != 0)
+    else {
+        return false;
+    };
+    let Ok(segment) =
+        evaluate_segment_bounds(segment, assumptions, contract_environment, &state, stride)
+    else {
         return false;
     };
     let Ok(read_base) = evaluate(&read.base) else {
         return false;
     };
+    let width = match read.extent {
+        Some(crate::kernel::AccessExtent::Bytes(bytes)) => bytes,
+        Some(crate::kernel::AccessExtent::Object(_)) => return false,
+        None => match read_base.program_type().pointee_width() {
+            Some(bytes) => bytes,
+            None => return false,
+        },
+    };
+    if width == 0 {
+        return false;
+    }
     let Some(read_base) = read_base.pointer() else {
         return false;
     };
@@ -2739,8 +2756,11 @@ fn evaluated_segment_covers_resource_fact_read(
     let Some((crate::kernel::MachineIntegerType::Int32, word)) = index.written_machine() else {
         return false;
     };
-    let read_pointer = offset_pointer_by_elements(read_base.address().clone(), word, 4);
-    segment_contains_pointer(&segment, &read_pointer, assumptions)
+    let read_pointer = offset_pointer_by_elements(read_base.address().clone(), word, width);
+    if let Some(covered) = segment.range.constant_byte_access(&read_pointer, width) {
+        return covered;
+    }
+    width <= stride && segment_contains_pointer(&segment, &read_pointer, assumptions)
 }
 
 /// Segment bounds accept C integer operands through 64 bits, including a Bool
@@ -3090,6 +3110,34 @@ mod read_authority_tests {
         let (bound, root) = capture(ProgramType::UInt64);
         assert_eq!(bound.unwrap().shared(), Some(&root));
         assert!(capture(ProgramType::UInt128).0.is_none());
+    }
+
+    #[test]
+    fn a_pointer_read_needs_all_of_its_bytes_even_at_the_view_base() {
+        let base = ProgramExpression::value(ProgramValue::typed_pointer(
+            Address::symbolic(Variable(983_342)),
+            ProgramType::UInt8.ptr(),
+        ));
+        let zero = ProgramExpression::value(int32(0));
+        let mut access = read(base.clone(), zero.clone());
+        let pointer = ProgramType::struct_type("node").ptr();
+        access.extent = Some(crate::kernel::AccessExtent::of_type(pointer));
+        for (end, covered) in [(4, false), (7, false), (8, true)] {
+            let mut view = segment(
+                ContractSegmentState::Current,
+                base.clone(),
+                zero.clone(),
+                ProgramExpression::value(int32(end)),
+            );
+            view.element_type = Some(ProgramType::UInt8);
+            let result = analysis(
+                &access,
+                &[ResourceClause::ViewMemory(view)],
+                &PureFactContext::new(),
+                &ProgramValueBindings::new(),
+            );
+            assert_eq!(result.covered, covered, "{end} bytes");
+        }
     }
 
     #[test]

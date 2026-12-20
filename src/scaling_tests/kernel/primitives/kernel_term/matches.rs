@@ -98,7 +98,7 @@ fn numeric_match_opaque_scrutinee_identity_keeps_exact_roots_and_shared_bodies()
                 arguments: vec![PureFunctionArgument::from(ProgramValue::Pointer(
                     Pointer::new(
                         Address::symbolic(Variable(991984)),
-                        ProgramType::Int32Pointer,
+                        ProgramType::Int32.ptr(),
                     ),
                 ))],
             };

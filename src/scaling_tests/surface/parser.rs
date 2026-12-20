@@ -52,7 +52,7 @@ fn literal_reference_parsing_shares_the_source_index_as_other_literals_grow() {
             let pointer = crate::kernel::SymbolicMemory::string_literal_pointer(&id, b"x\0");
             std::sync::Arc::make_mut(&mut layouts.string_literal_values).insert(
                 id,
-                ProgramValue::typed_pointer(pointer, ProgramType::UInt8Pointer),
+                ProgramValue::typed_pointer(pointer, ProgramType::UInt8.ptr()),
             );
         }
         std::sync::Arc::make_mut(&mut layouts.string_literal_owners)
@@ -86,9 +86,7 @@ fn compound_literal_selector_uses_the_declaration_index() {
             bindings.declarations.insert(
                 crate::kernel::LocalBindingId::compound_literal(owner.clone(), ordinal),
                 SourceBindingInfo {
-                    struct_name: None,
-                    aggregate: true,
-                    array_shape: None,
+                    ty: Some(crate::kernel::ProgramType::struct_type("example")),
                 },
             );
         }
@@ -160,7 +158,7 @@ fn embedded_field_identity_uses_only_its_explicit_path() {
     use crate::languages::interface::RecordLayout;
     fn fixture(depth: usize, unrelated: usize) -> (Parser, SyntaxTerm) {
         let leaf = RecordLayout::from_explicit_fields(
-            vec![("data".into(), InterfaceType::Int32Pointer, 0, 8)],
+            vec![("data".into(), InterfaceType::Int32.ptr(), 0, 8)],
             8,
             8,
         )
@@ -172,8 +170,7 @@ fn embedded_field_identity_uses_only_its_explicit_path() {
             let name = format!("Level{level}");
             let mut fields = vec![(
                 "inner".into(),
-                InterfaceType::Int32,
-                Some(previous),
+                InterfaceType::struct_type(&previous),
                 0,
                 bytes,
             )];
@@ -181,7 +178,6 @@ fn embedded_field_identity_uses_only_its_explicit_path() {
                 fields.push((
                     format!("unrelated{index}"),
                     InterfaceType::Int32,
-                    None,
                     bytes + index as u32 * 4,
                     4,
                 ));
@@ -195,11 +191,13 @@ fn embedded_field_identity_uses_only_its_explicit_path() {
             layouts.insert(format!("Unrelated{index}"), leaf.clone());
         }
         let mut parser = Parser::new_with_layouts("", layouts, BTreeMap::new()).unwrap();
-        parser.names.struct_params.insert("object".into(), previous);
+        parser
+            .names
+            .spec_types
+            .insert("object", InterfaceType::struct_type(&previous).ptr());
         let mut expression = SyntaxTerm::Binding("object".into());
         for _ in 0..depth {
             expression = SyntaxTerm::Field {
-                pointee_struct: None,
                 base: Box::new(expression),
                 field: "inner".into(),
                 field_type: None,
@@ -215,7 +213,7 @@ fn embedded_field_identity_uses_only_its_explicit_path() {
         let (identity, work) = crate::instrumentation::measure_deterministic_work(|| {
             parser.contract_expression_struct_name(&expression)
         });
-        assert_eq!(identity.as_deref(), Some("Leaf"));
+        assert_eq!(identity, Some("Leaf"));
         fixed.push(work);
         let layout = parser.struct_layouts.get("Level1").unwrap();
         let (path, lookup) = crate::instrumentation::measure_deterministic_work(|| {
@@ -235,7 +233,7 @@ fn embedded_field_identity_uses_only_its_explicit_path() {
         let (identity, work) = crate::instrumentation::measure_deterministic_work(|| {
             parser.contract_expression_struct_name(&expression)
         });
-        assert_eq!(identity.as_deref(), Some("Leaf"));
+        assert_eq!(identity, Some("Leaf"));
         let layout = parser
             .struct_layouts
             .get(&format!("Level{}", depth - 1))

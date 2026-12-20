@@ -9,7 +9,7 @@ fn node_layout() -> AggregateLayout {
         16,
         8,
         vec![
-            AggregateField::new("self", 0, ProgramType::Int32Pointer),
+            AggregateField::new("self", 0, ProgramType::Int32.ptr()),
             AggregateField::new("value", 8, ProgramType::Int32),
         ],
     )
@@ -17,9 +17,9 @@ fn node_layout() -> AggregateLayout {
 
 fn copy_function() -> ProgramFunction {
     program_function(
-        ProgramType::VoidPointer,
+        ProgramType::Void.ptr(),
         "copy_result",
-        vec![program_parameter("source", ProgramType::VoidPointer)],
+        vec![program_parameter("source", ProgramType::Void.ptr())],
         program_return(crate::kernel::program_expression::variable("source")),
     )
     .with_return_aggregate_layout(node_layout())
@@ -95,7 +95,7 @@ fn destination_procedure(name: &str, body: ProgramStatement) -> ProgramFunction 
         ProgramType::Void,
         name,
         vec![
-            program_parameter("destination", ProgramType::Int32Pointer),
+            program_parameter("destination", ProgramType::Int32.ptr()),
             program_parameter("input", ProgramType::Int32),
         ],
         program_seq(body, program_return(program_void_value())),
@@ -110,7 +110,7 @@ fn construction_function(name: &str, body: ProgramStatement) -> ProgramFunction 
         crate::kernel::program_expression::int32_literal(4),
     ));
     program_function(
-        ProgramType::VoidPointer,
+        ProgramType::Void.ptr(),
         name,
         vec![program_parameter("input", ProgramType::Int32)],
         body,
@@ -123,14 +123,10 @@ fn node_construction_body() -> ProgramStatement {
     let destination = crate::kernel::program_expression::variable(CONTRACT_RESULT);
     let field = crate::kernel::program_expression::cast(
         crate::kernel::program_expression::pointer_offset_bytes(destination.clone(), 8),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     );
     program_seq(
-        program_typed_store(
-            destination.clone(),
-            field.clone(),
-            ProgramType::Int32Pointer,
-        ),
+        program_typed_store(destination.clone(), field.clone(), ProgramType::Int32.ptr()),
         program_seq(
             program_typed_store(
                 field,
@@ -194,9 +190,9 @@ fn construction_return_rejects_missing_binding_authority_and_partial_values() {
                         crate::kernel::program_expression::variable(CONTRACT_RESULT),
                         8,
                     ),
-                    ProgramType::Int32Pointer,
+                    ProgramType::Int32.ptr(),
                 ),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             ),
             program_return(crate::kernel::program_expression::variable(CONTRACT_RESULT)),
         ),
@@ -298,7 +294,7 @@ fn direct_native_construction_distinguishes_fields_from_padding() {
     let function = program_function(
         ProgramType::Void,
         "native_constructor",
-        vec![program_parameter("target", ProgramType::Int32Pointer)],
+        vec![program_parameter("target", ProgramType::Int32.ptr())],
         program_return(program_void_value()),
     )
     .with_construction_parameter(0, node_layout());
@@ -357,7 +353,7 @@ fn construction_destination_can_alias_an_argument_without_becoming_fresh() {
     let result = crate::kernel::program_expression::variable(CONTRACT_RESULT);
     let field = crate::kernel::program_expression::cast(
         crate::kernel::program_expression::pointer_offset_bytes(result.clone(), 8),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     );
     let storage = ResourceSpec::owned_memory(MemorySegment::new(
         result.clone(),
@@ -382,13 +378,13 @@ fn construction_destination_can_alias_an_argument_without_becoming_fresh() {
             )
         };
         let function = program_function(
-            ProgramType::VoidPointer,
+            ProgramType::Void.ptr(),
             "alias_node",
-            vec![program_parameter("alias", ProgramType::Int32Pointer)],
+            vec![program_parameter("alias", ProgramType::Int32.ptr())],
             program_seq(
                 write,
                 program_seq(
-                    program_typed_store(result.clone(), field.clone(), ProgramType::Int32Pointer),
+                    program_typed_store(result.clone(), field.clone(), ProgramType::Int32.ptr()),
                     program_return(result.clone()),
                 ),
             ),
@@ -446,7 +442,7 @@ fn construction_temporary_retirement_preserves_copies_and_external_backing() {
         let result = crate::kernel::program_expression::variable(CONTRACT_RESULT);
         let field = crate::kernel::program_expression::cast(
             crate::kernel::program_expression::pointer_offset_bytes(result.clone(), 8),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let owner = ResourceSpec::owned_memory(MemorySegment::new(
             result.clone(),
@@ -454,9 +450,9 @@ fn construction_temporary_retirement_preserves_copies_and_external_backing() {
             crate::kernel::program_expression::int32_literal(4),
         ));
         let factory = program_function(
-            ProgramType::VoidPointer,
+            ProgramType::Void.ptr(),
             "materialize_descriptor",
-            vec![program_parameter("backing", ProgramType::Int32Pointer)],
+            vec![program_parameter("backing", ProgramType::Int32.ptr())],
             program_seq(
                 program_typed_store(
                     result.clone(),
@@ -465,7 +461,7 @@ fn construction_temporary_retirement_preserves_copies_and_external_backing() {
                     } else {
                         crate::kernel::program_expression::variable("backing")
                     },
-                    ProgramType::Int32Pointer,
+                    ProgramType::Int32.ptr(),
                 ),
                 program_seq(
                     program_typed_store(
@@ -643,7 +639,7 @@ fn aggregate_copy_return_preserves_self_pointer_through_two_materializations() {
     let _session = crate::kernel::VerificationSession::enter();
     let source = SymbolicMemory::frame_local_pointer(100, "node");
     let self_pointer =
-        ProgramValue::typed_pointer(source.offset_by_bytes(8), ProgramType::Int32Pointer);
+        ProgramValue::typed_pointer(source.offset_by_bytes(8), ProgramType::Int32.ptr());
     let memory = SymbolicMemory::new()
         .with_block(source.base.clone(), 16)
         .store(source.clone(), self_pointer.clone())
@@ -658,7 +654,7 @@ fn aggregate_copy_return_preserves_self_pointer_through_two_materializations() {
     let first = complete_aggregate_return(
         &mut state,
         &function,
-        ProgramValue::typed_pointer(source.clone(), ProgramType::VoidPointer),
+        ProgramValue::typed_pointer(source.clone(), ProgramType::Void.ptr()),
     )
     .expect("first copy result");
     let second = complete_aggregate_return(&mut state, &function, first.clone())
@@ -699,7 +695,7 @@ fn aggregate_copy_return_retirement_preserves_only_independently_live_backing() 
         } else {
             backing.clone()
         };
-        let field = ProgramValue::typed_pointer(referent.clone(), ProgramType::Int32Pointer);
+        let field = ProgramValue::typed_pointer(referent.clone(), ProgramType::Int32.ptr());
         let memory = caller
             .clone()
             .with_block(source.base.clone(), 16)
@@ -720,7 +716,7 @@ fn aggregate_copy_return_retirement_preserves_only_independently_live_backing() 
         let result = complete_aggregate_return(
             &mut state,
             &function,
-            ProgramValue::typed_pointer(source.clone(), ProgramType::VoidPointer),
+            ProgramValue::typed_pointer(source.clone(), ProgramType::Void.ptr()),
         )
         .expect("copy result");
         set_function_result(&mut state, &function, result.clone());
@@ -881,7 +877,7 @@ fn aggregate_copy_return_refuses_partial_initialization_without_changing_state()
                     source.clone(),
                     ProgramValue::typed_pointer(
                         source.offset_by_bytes(8),
-                        ProgramType::Int32Pointer,
+                        ProgramType::Int32.ptr(),
                     ),
                 ),
         );
@@ -890,7 +886,7 @@ fn aggregate_copy_return_refuses_partial_initialization_without_changing_state()
         complete_aggregate_return(
             &mut state,
             &copy_function(),
-            ProgramValue::typed_pointer(source, ProgramType::VoidPointer),
+            ProgramValue::typed_pointer(source, ProgramType::Void.ptr()),
         ),
         Err(AggregateReturnRefusal::UninitializedRead),
     );
@@ -907,14 +903,14 @@ fn symbolic_construction_storage_requires_written_fields_before_copy_return() {
     let mut state = ExecutionState::new()
         .with_population_creation_tracking()
         .with_memory(SymbolicMemory::new().with_uninitialized_block(source.base.clone(), 16));
-    let value = ProgramValue::typed_pointer(source.clone(), ProgramType::VoidPointer);
+    let value = ProgramValue::typed_pointer(source.clone(), ProgramType::Void.ptr());
     assert_eq!(
         complete_aggregate_return(&mut state, &copy_function(), value.clone()),
         Err(AggregateReturnRefusal::UninitializedRead),
     );
     state.set_memory(state.memory().clone().store(
         source.clone(),
-        ProgramValue::typed_pointer(source.offset_by_bytes(8), ProgramType::Int32Pointer),
+        ProgramValue::typed_pointer(source.offset_by_bytes(8), ProgramType::Int32.ptr()),
     ));
     assert_eq!(
         complete_aggregate_return(&mut state, &copy_function(), value.clone()),
@@ -1034,7 +1030,7 @@ fn symbolic_construction_storage_respects_known_aliases() {
                     &state,
                     &program_return(crate::kernel::program_expression::typed_load(
                         ProgramExpression::value(ProgramValue::Pointer(
-                            Pointer::new(source.clone(), ProgramType::Int32Pointer)
+                            Pointer::new(source.clone(), ProgramType::Int32.ptr())
                                 .with_address(read.clone()),
                         )),
                         ProgramType::Int32,
@@ -1236,13 +1232,13 @@ fn construction_parameter_completion_checks_original_storage() {
                 crate::kernel::program_expression::variable("destination"),
                 8,
             ),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let body = program_seq(
             program_typed_store(
                 crate::kernel::program_expression::variable("destination"),
                 field.clone(),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             ),
             if complete {
                 program_typed_store(
@@ -1308,8 +1304,8 @@ fn construction_parameter_completion_checks_original_storage() {
         ProgramType::Void,
         "redirect_constructor",
         vec![
-            program_parameter("destination", ProgramType::Int32Pointer),
-            program_parameter("other", ProgramType::Int32Pointer),
+            program_parameter("destination", ProgramType::Int32.ptr()),
+            program_parameter("other", ProgramType::Int32.ptr()),
         ],
         program_seq(
             program_assign(
@@ -1376,7 +1372,7 @@ fn value_only_constructor_preserves_descriptor_across_result_copy_chains() {
         16,
         8,
         vec![
-            AggregateField::new("data", 0, ProgramType::Int32Pointer),
+            AggregateField::new("data", 0, ProgramType::Int32.ptr()),
             AggregateField::new("extent", 8, ProgramType::UInt64),
         ],
     );
@@ -1393,15 +1389,15 @@ fn value_only_constructor_preserves_descriptor_across_result_copy_chains() {
         ProgramType::Void,
         "construct_descriptor",
         vec![
-            program_parameter("destination", ProgramType::Int32Pointer),
-            program_parameter("backing", ProgramType::Int32Pointer),
+            program_parameter("destination", ProgramType::Int32.ptr()),
+            program_parameter("backing", ProgramType::Int32.ptr()),
             program_parameter("extent", ProgramType::UInt64),
         ],
         program_seq(
             program_typed_store(
                 destination.clone(),
                 crate::kernel::program_expression::variable("backing"),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             ),
             program_seq(
                 program_typed_store(
@@ -1438,7 +1434,7 @@ fn value_only_constructor_preserves_descriptor_across_result_copy_chains() {
             vec![
                 crate::kernel::program_expression::cast(
                     crate::kernel::program_expression::variable(first),
-                    ProgramType::Int32Pointer,
+                    ProgramType::Int32.ptr(),
                 ),
                 crate::kernel::program_expression::addr_of("backing"),
                 crate::kernel::program_expression::uint64_literal(37),
@@ -1533,7 +1529,7 @@ fn copying_unknown_pointer_field_preserves_its_value_after_source_retirement() {
     let expected = crate::kernel::eval::symbolic_storage_cell_value(
         &state.program_point(),
         &source,
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     )
     .unwrap();
     let checked = prove_symbolic_program_execution_paths_with_environment(
@@ -1579,7 +1575,7 @@ mod scaling_tests {
 fn aggregate_return_temporary_copy_requires_its_recorded_size() {
     let layout = node_layout();
     let temporary = Address::verifier_temporary(Variable(870_101));
-    let source = Pointer::new(temporary.clone(), ProgramType::UInt8Pointer);
+    let source = Pointer::new(temporary.clone(), ProgramType::UInt8.ptr());
     let assumptions = PureFactContext::new();
     for bytes in [0, 8, 16] {
         let state = ExecutionState::new()
@@ -1600,7 +1596,7 @@ fn aggregate_return_temporary_copy_requires_its_recorded_size() {
         AddressBase::Symbolic(Variable(870_103)),
     ] {
         let pointer = Address::new(block.clone(), AddressOffset::constant(0));
-        let source = Pointer::new(pointer, ProgramType::UInt8Pointer);
+        let source = Pointer::new(pointer, ProgramType::UInt8.ptr());
         let state = ExecutionState::new().with_memory(SymbolicMemory::new().with_block(block, 16));
         assert!(
             crate::kernel::eval::missing_aggregate_copy_read_resource(
@@ -1624,7 +1620,7 @@ fn copying_unknown_uint32_pointer_field_keeps_its_value_and_initialization_check
         16,
         8,
         vec![
-            AggregateField::new("data", 0, ProgramType::UInt32Pointer),
+            AggregateField::new("data", 0, ProgramType::UInt32.ptr()),
             AggregateField::new("size", 8, ProgramType::UInt64),
         ],
     );
@@ -1633,12 +1629,9 @@ fn copying_unknown_uint32_pointer_field_keeps_its_value_and_initialization_check
         .with_block(target.base.clone(), 16)
         .with_initialized_object(&source, 16);
     let site = crate::kernel::ProgramPoint::starting_at(&memory);
-    let expected = crate::kernel::eval::symbolic_storage_cell_value(
-        &site,
-        &source,
-        ProgramType::UInt32Pointer,
-    )
-    .unwrap();
+    let expected =
+        crate::kernel::eval::symbolic_storage_cell_value(&site, &source, ProgramType::UInt32.ptr())
+            .unwrap();
     let copied = copy_aggregate_fields_checked(&site, &source, &target, &layout)
         .unwrap()
         .without_local_block(&source.base);
@@ -1660,7 +1653,7 @@ fn aggregate_return_storage_is_distinct_from_a_same_frame_source_named_return() 
     let _session = crate::kernel::VerificationSession::enter();
     let source = SymbolicMemory::frame_local_pointer(0, "__return");
     let self_pointer =
-        ProgramValue::typed_pointer(source.offset_by_bytes(8), ProgramType::Int32Pointer);
+        ProgramValue::typed_pointer(source.offset_by_bytes(8), ProgramType::Int32.ptr());
     let caller = SymbolicMemory::new();
     let mut state = ExecutionState::new().with_memory(
         caller
@@ -1676,7 +1669,7 @@ fn aggregate_return_storage_is_distinct_from_a_same_frame_source_named_return() 
     let first = complete_aggregate_return(
         &mut state,
         &function,
-        ProgramValue::typed_pointer(source.clone(), ProgramType::VoidPointer),
+        ProgramValue::typed_pointer(source.clone(), ProgramType::Void.ptr()),
     )
     .unwrap();
     let second = complete_aggregate_return(&mut state, &function, first.clone()).unwrap();

@@ -35,7 +35,7 @@ fn widened_exact_mixed_call_roots() -> [KernelTerm; 2] {
                         point: Some(at),
                         pointer: ProgramValue::Pointer(Pointer::new(
                             address.clone(),
-                            ProgramType::Int32Pointer,
+                            ProgramType::Int32.ptr(),
                         )),
                         element_type: ProgramType::Int32,
                     },
@@ -109,7 +109,7 @@ fn cast_of_equal_mixed_calls_keeps_each_written_array_read() {
                         point: Some(at),
                         pointer: ProgramValue::Pointer(Pointer::new(
                             address.clone(),
-                            ProgramType::Int32Pointer,
+                            ProgramType::Int32.ptr(),
                         )),
                         element_type: ProgramType::Int32,
                     },
@@ -397,7 +397,7 @@ fn machine_call_roots_preserve_opaque_producer_payloads() {
     let _session = crate::kernel::VerificationSession::enter();
     let pointer = Pointer::new(
         Address::symbolic(Variable(995801)),
-        ProgramType::VoidPointer,
+        ProgramType::Void.ptr(),
     );
     let application = SharedPureApplication::intern_fixture(
         "pointer_arg".into(),
@@ -717,7 +717,7 @@ fn pointer_value_fingerprints_follow_creation_order_not_addresses() {
     let build = || {
         let pointer = Pointer::new(
             Address::symbolic(Variable(995_809)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         KernelTerm::shared_pointer_value(pointer.into_shared())
     };
@@ -784,7 +784,7 @@ fn session_built_read_roots() -> [KernelTerm; 3] {
                     point: Some(at),
                     pointer: ProgramValue::Pointer(Pointer::new(
                         address.clone(),
-                        ProgramType::Int32Pointer,
+                        ProgramType::Int32.ptr(),
                     )),
                     element_type: ProgramType::Int32,
                 },
@@ -1065,7 +1065,7 @@ fn calls_differing_only_in_declared_object_class_share_one_identity_and_keep_eac
     let calls = [None, Some(CAccessClass::Scalar(CScalarClass::Int))].map(|class| {
         let pointer = Pointer::new(
             Address::symbolic(Variable(995_808)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         )
         .with_declared_object_class(class);
         SharedMachineIntegerTerm::from_click_application(

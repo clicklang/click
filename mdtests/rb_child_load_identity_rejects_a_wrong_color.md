@@ -101,9 +101,9 @@ void reparent_left_child(struct rb_node* victim, struct rb_node* new_node,
             match l.model {
                 RbTree::Empty => { close(); },
                 RbTree::Node(lid, lc, ll, lr) => {
-                    have separate(memory((new_node as (int32 *))[0..2]), memory(victim->rb_left)) by close();
-                    have separate(memory((new_node as (int32 *))[2..4]), memory(victim->rb_left)) by close();
-                    have separate(memory((new_node as (int32 *))[4..6]), memory(victim->rb_left)) by close();
+                    have separate(memory(new_node->__rb_parent_color), memory(victim->rb_left)) by close();
+                    have separate(memory(new_node->rb_right), memory(victim->rb_left)) by close();
+                    have separate(memory(new_node->rb_left), memory(victim->rb_left)) by close();
                     step();
                     have separate(statement(0).region(0).footprint, memory(victim->rb_left)) by close();
                     have victim->rb_left == at(statement(0).region(0).entry, victim->rb_left) by {

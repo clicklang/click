@@ -146,7 +146,7 @@ mod tests {
                 AlgebraicVariantType {
                     name: "Node".into(),
                     fields: vec![
-                        AlgebraicValueType::Program(ProgramType::Int32Pointer),
+                        AlgebraicValueType::Program(ProgramType::Int32.ptr()),
                         AlgebraicValueType::Program(ProgramType::Int32),
                         AlgebraicValueType::Parameter("T".into()),
                         recursive.clone(),
@@ -166,11 +166,8 @@ mod tests {
 
     #[test]
     fn constructor_cases_bind_each_wide_pointer_as_one_value() {
-        for element in [
-            crate::kernel::SliceElement::UInt8,
-            crate::kernel::SliceElement::Str,
-        ] {
-            let slice = ProgramType::SlicePointer(element);
+        for element in [ProgramType::UInt8.slice(), ProgramType::Str] {
+            let slice = element.ptr();
             let value = arbitrary(datatype(
                 "Wrapped",
                 vec![AlgebraicVariantType {
@@ -201,7 +198,7 @@ mod tests {
         let mut binders = BTreeSet::new();
         let mut ordered_binders = Vec::new();
         let expected_sorts = [
-            Sort::for_pointer(ProgramType::Int32Pointer, None).unwrap(),
+            Sort::for_pointer(ProgramType::Int32.ptr(), None).unwrap(),
             Sort::INT32,
             Sort::Algebraic(AlgebraicType::parameter("T".into())),
             Sort::Algebraic(value.algebraic_type.clone()),
@@ -238,7 +235,7 @@ mod tests {
             constructor.old_form().checked_constructor_fields().unwrap(),
             &[
                 AlgebraicValue::Program(symbolic_call_result(
-                    ProgramType::Int32Pointer,
+                    ProgramType::Int32.ptr(),
                     *ordered_binders[0]
                 )),
                 AlgebraicValue::Program(symbolic_call_result(
@@ -312,7 +309,7 @@ mod tests {
                                 arguments: vec![
                                     PureFunctionArgument::algebraic(variable(3)),
                                     PureFunctionArgument::from(symbolic_call_result(
-                                        ProgramType::Int32Pointer,
+                                        ProgramType::Int32.ptr(),
                                         Variable(4),
                                     )),
                                     PureFunctionArgument::from(symbolic_call_result(
@@ -445,7 +442,7 @@ mod tests {
             (
                 "Cell",
                 vec![AlgebraicValue::Program(symbolic_call_result(
-                    ProgramType::Int32Pointer,
+                    ProgramType::Int32.ptr(),
                     Variable(0),
                 ))],
             ),
@@ -508,7 +505,7 @@ mod tests {
             AlgebraicValueType::Parameter("T".into()),
             AlgebraicValueType::Program(ProgramType::Int32),
             AlgebraicValueType::Program(ProgramType::Int64),
-            AlgebraicValueType::Program(ProgramType::VoidPointer),
+            AlgebraicValueType::Program(ProgramType::Void.ptr()),
         ] {
             let key = AlgebraicValueType::application("List".into(), vec![item.clone()]);
             let variants: Arc<[AlgebraicVariantType]> = vec![
@@ -543,8 +540,8 @@ mod tests {
                 }
                 AlgebraicValueType::Program(ProgramType::Int32) => Sort::INT32,
                 AlgebraicValueType::Program(ProgramType::Int64) => Sort::INT64,
-                AlgebraicValueType::Program(ProgramType::VoidPointer) => {
-                    Sort::for_pointer(ProgramType::VoidPointer, None).unwrap()
+                AlgebraicValueType::Program(ProgramType::Pointer(interned!(ProgramType::Void))) => {
+                    Sort::for_pointer(ProgramType::Void.ptr(), None).unwrap()
                 }
                 _ => unreachable!(),
             };

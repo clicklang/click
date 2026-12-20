@@ -158,7 +158,7 @@ impl Adapter<'_> {
                 .enumerate()
                 .any(|(i, (_, ty))| {
                     if i == 0 || result == Type::Bool {
-                        *ty != Type::StrSlice
+                        !ty.is_str_ref()
                     } else {
                         *ty != Type::Usize
                     }

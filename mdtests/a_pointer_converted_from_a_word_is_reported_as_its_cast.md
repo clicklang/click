@@ -2,7 +2,7 @@
 
 A pointer converted from an integer word is the conversion written in the
 source, `(word as (T *))`. A report spells it that way, as the raiser does, at
-the type and pointee struct the pointer retains, here `int32 *`, never with the
+the type and pointee struct the pointer retains, here `struct node *`, never with the
 verifier's internal name for the conversion, `$integer-address(word)`, which
 is not Click and does not parse.
 
@@ -37,5 +37,5 @@ void f(struct node* old, struct node* parent) {
 ```
 
 ```expect
-fail: left side evaluated to ((old(old->pc) & 18446744073709551612u64) as (int32 *)), right side evaluated to ((old(old->pc) & 18446744073709551612u64) as (int32 *))
+fail: left side evaluated to ((old(old->pc) & 18446744073709551612u64) as (struct node *)), right side evaluated to ((old(old->pc) & 18446744073709551612u64) as (struct node *))
 ```

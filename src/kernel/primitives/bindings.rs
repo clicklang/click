@@ -126,8 +126,7 @@ struct LocalDeclaration {
     scope_depth: u32,
     spelling: Option<String>,
     program_type: OnceLock<ProgramType>,
-    array_shape: OnceLock<Arc<[u32]>>,
-    struct_name: OnceLock<Arc<str>>,
+
     /// For a prepared argument, the callee parameter it is passed as: the
     /// object is spelled `R.parameter(name)` at its call's region `R`.
     call_parameter: Option<Arc<str>>,
@@ -147,8 +146,7 @@ impl LocalBindingId {
             scope_depth: 0,
             spelling,
             program_type: OnceLock::new(),
-            array_shape: OnceLock::new(),
-            struct_name: OnceLock::new(),
+
             call_parameter: None,
         }))
     }
@@ -207,8 +205,7 @@ impl LocalBindingId {
             scope_depth: 0,
             spelling: None,
             program_type: OnceLock::new(),
-            array_shape: OnceLock::new(),
-            struct_name: OnceLock::new(),
+
             call_parameter: None,
         }))
     }
@@ -221,8 +218,7 @@ impl LocalBindingId {
             scope_depth: 0,
             spelling: None,
             program_type: OnceLock::from(ProgramType::Int32),
-            array_shape: OnceLock::new(),
-            struct_name: OnceLock::new(),
+
             call_parameter: None,
         }))
     }
@@ -236,8 +232,7 @@ impl LocalBindingId {
             scope_depth: 0,
             spelling: None,
             program_type: OnceLock::from(ProgramType::UInt64),
-            array_shape: OnceLock::new(),
-            struct_name: OnceLock::new(),
+
             call_parameter: None,
         }))
     }
@@ -323,8 +318,7 @@ impl LocalBindingId {
             scope_depth: 0,
             spelling: None,
             program_type: OnceLock::from(ty),
-            array_shape: OnceLock::new(),
-            struct_name: OnceLock::new(),
+
             call_parameter: None,
         }))
     }
@@ -385,8 +379,7 @@ impl LocalBindingId {
             scope_depth,
             spelling: self.0.spelling.clone(),
             program_type: OnceLock::new(),
-            array_shape: OnceLock::new(),
-            struct_name: OnceLock::new(),
+
             call_parameter: self.0.call_parameter.clone(),
         }))
     }
@@ -427,17 +420,8 @@ impl LocalBindingId {
     pub fn initialize_program_type(&self, ty: ProgramType) {
         let _ = self.0.program_type.set(ty);
     }
-    pub fn initialize_array_shape(&self, shape: &[u32]) {
-        let _ = self.0.array_shape.set(Arc::from(shape));
-    }
-    pub fn initialize_struct_name(&self, name: &str) {
-        let _ = self.0.struct_name.set(Arc::from(name));
-    }
-    pub fn array_shape(&self) -> Option<&[u32]> {
-        self.0.array_shape.get().map(|shape| shape.as_ref())
-    }
-    pub fn struct_name(&self) -> Option<&str> {
-        self.0.struct_name.get().map(|name| name.as_ref())
+    pub fn struct_name(&self) -> Option<&'static str> {
+        self.program_type()?.base_type().struct_name()
     }
     pub fn program_type(&self) -> Option<ProgramType> {
         self.0.program_type.get().copied()
@@ -730,9 +714,7 @@ pub enum StaticBindingOwner {
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct StaticBindingMetadata {
     pub program_type: ProgramType,
-    pub array_shape: Option<Arc<[u32]>>,
-    pub struct_name: Option<Arc<str>>,
-    pub aggregate: bool,
+
     pub volatile: bool,
     pub pointee_volatile: bool,
     pub constant: bool,
@@ -750,7 +732,6 @@ struct StaticDeclaration {
     spelling: String,
     fingerprint: u64,
     metadata: OnceLock<StaticBindingMetadata>,
-    struct_name: OnceLock<Arc<str>>,
 }
 impl StaticBindingId {
     pub fn new(owner: StaticBindingOwner, ordinal: u32, spelling: String) -> Self {
@@ -762,7 +743,6 @@ impl StaticBindingId {
             spelling,
             fingerprint: hasher.finish(),
             metadata: OnceLock::new(),
-            struct_name: OnceLock::new(),
         }))
     }
     pub fn owner(&self) -> &StaticBindingOwner {
@@ -795,18 +775,8 @@ impl StaticBindingId {
     pub fn program_type(&self) -> Option<ProgramType> {
         self.metadata().map(|m| m.program_type)
     }
-    pub fn array_shape(&self) -> Option<&[u32]> {
-        self.metadata()?.array_shape.as_deref()
-    }
-    pub fn initialize_struct_name(&self, name: &str) {
-        let _ = self.0.struct_name.set(Arc::from(name));
-    }
-    pub fn struct_name(&self) -> Option<&str> {
-        self.0
-            .struct_name
-            .get()
-            .map(AsRef::as_ref)
-            .or_else(|| self.metadata()?.struct_name.as_deref())
+    pub fn struct_name(&self) -> Option<&'static str> {
+        self.program_type()?.base_type().struct_name()
     }
     fn identity(&self) -> (&StaticBindingOwner, u32) {
         (&self.0.owner, self.0.ordinal)
@@ -954,13 +924,6 @@ impl BindingName {
             _ => None,
         }
     }
-    pub fn array_shape(&self) -> Option<&[u32]> {
-        match self {
-            Self::Local(id) => id.array_shape(),
-            Self::Static(id) => id.array_shape(),
-            _ => None,
-        }
-    }
     pub fn struct_name(&self) -> Option<&str> {
         match self {
             Self::Local(id) => id.struct_name(),
@@ -988,12 +951,22 @@ impl BindingName {
 pub struct BindingDeclaration {
     reference: BindingName,
     spelling: Option<Arc<str>>,
-    array_shape: Option<Arc<[u32]>>,
-    struct_name: Option<Arc<str>>,
+    /// Only arrays of records need a declaration to supply their stride
+    /// and alignment. Type identity never depends on a layout.
+    record_element: Option<Arc<crate::kernel::AggregateLayout>>,
     scope_depth: u32,
     static_metadata: Option<Arc<StaticBindingMetadata>>,
 }
 impl BindingDeclaration {
+    pub fn with_record_element(mut self, layout: crate::kernel::AggregateLayout) -> Self {
+        self.record_element = Some(Arc::new(layout));
+        self
+    }
+
+    pub(in crate::kernel) fn record_element(&self) -> Option<&crate::kernel::AggregateLayout> {
+        self.record_element.as_deref()
+    }
+
     pub fn binding(&self) -> &BindingName {
         &self.reference
     }
@@ -1016,18 +989,15 @@ impl From<BindingName> for BindingDeclaration {
             BindingName::ReferenceCarrier(referent) => Some(Arc::from(referent.source_name())),
         };
         let scope_depth = reference.local_id().map_or(0, LocalBindingId::scope_depth);
-        let array_shape = reference.array_shape().map(Arc::from);
-        let struct_name = reference.struct_name().map(Arc::from);
         let static_metadata = reference
             .static_id()
             .and_then(StaticBindingId::metadata)
             .map(|metadata| Arc::new(metadata.clone()));
         Self {
             static_metadata,
+            record_element: None,
             reference,
             spelling,
-            array_shape,
-            struct_name,
             scope_depth,
         }
     }
@@ -1264,7 +1234,7 @@ mod tests {
                 ResourceStateSource::Entry,
                 ResourceStateSource::Current,
             ],
-            vec![ProgramType::Int32Pointer; 3],
+            vec![ProgramType::Int32.ptr(); 3],
             ResourceTransferRole::Consume,
             ResourceStateSource::Current,
         )

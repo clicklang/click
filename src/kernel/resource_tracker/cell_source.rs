@@ -296,6 +296,9 @@ pub(in crate::kernel) enum AccessInRangeEvidence {
         last: Option<PointerInRangeEvidence>,
     },
     SymbolicField,
+    /// A constant displacement inside a concrete element. Both ends of the
+    /// access are within the declared byte bounds, with no extra premises.
+    InteriorBytes,
     /// The range's whole object of an abstract type, accessed at its base.
     WholeObject,
 }
@@ -314,7 +317,11 @@ impl AccessInRangeEvidence {
         if Self::is_whole_object(pointer, extent, range) {
             return Some(Self::WholeObject);
         }
-        let last_offset = Self::last_offset(extent.bytes()?, range)?;
+        let bytes = extent.bytes()?;
+        let last_offset = Self::last_offset(bytes, range)?;
+        if let Some(covered) = range.constant_interior_access(pointer, bytes) {
+            return covered.then_some(Self::InteriorBytes);
+        }
         Some(Self::Elements {
             first: PointerInRangeEvidence::for_pointer(pointer, range, assumptions)?,
             last: if last_offset == 0 {
@@ -938,6 +945,36 @@ pub(in crate::kernel) fn join_read_agreement(
 #[cfg(test)]
 mod wide_range_reader_tests {
     use super::*;
+    #[test]
+    fn a_record_member_access_has_to_fit_to_its_last_byte() {
+        let base = Address::symbolic(Variable(984_310)).offset_by_int32_elements(
+            crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_var(Variable(
+                984_311,
+            ))),
+        );
+        let range = MemoryRange::new_with_element_width(
+            base.clone(),
+            &crate::kernel::test_terms::int32_literal(0u32),
+            &crate::kernel::test_terms::int32_literal(1u32),
+            16,
+        );
+        let facts = PureFactContext::new();
+        let covered = |at, bytes: u32| {
+            let access = base.offset_by_bytes(at);
+            let held = facts.access_held_by_range(&access, bytes.into(), &range);
+            assert_eq!(
+                held,
+                AccessInRangeEvidence::for_access(&access, bytes, &range, &facts).is_some()
+            );
+            held
+        };
+        assert!(covered(8, 8));
+        assert!(!covered(8, 9));
+        assert!(covered(15, 1));
+        assert!(!covered(15, 2));
+        assert!(!covered(16, 1));
+    }
+
     // A signed certificate is not reusable against a native range, even when
     // its base and the low words of its bounds agree.
     #[test]

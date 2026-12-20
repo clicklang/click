@@ -751,7 +751,7 @@ mod tests {
             let name = nominal("Evidence");
             let variants = Arc::from([variant(
                 "Wrap",
-                vec![Field::Program(ProgramType::Int64Pointer)],
+                vec![Field::Program(ProgramType::Int64.ptr())],
             )]);
             let fields = BTreeMap::from([(
                 "Wrap".to_string(),

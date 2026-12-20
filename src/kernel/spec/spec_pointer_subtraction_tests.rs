@@ -2,6 +2,8 @@ use super::*;
 
 #[test]
 fn specification_subtraction_widens_coordinates_and_retains_pointer_provenance() {
+    use crate::kernel::test_terms::int32_pointer;
+
     let external = |variable| {
         Address::new(
             AddressBase::ExternalArgument,
@@ -11,8 +13,8 @@ fn specification_subtraction_widens_coordinates_and_retains_pointer_provenance()
     let left = external(32_000);
     let right = external(32_001);
     let state = ExecutionState::new()
-        .with_local("left", ProgramValue::pointer(left.clone()))
-        .with_local("right", ProgramValue::pointer(right.clone()));
+        .with_local("left", int32_pointer(left.clone()))
+        .with_local("right", int32_pointer(right.clone()));
     let expression = SpecExpression::Subtract(
         Box::new(SpecExpression::ProgramExpression(
             crate::kernel::program_expression::variable("right"),

@@ -581,7 +581,6 @@ pub(in crate::surface) fn certified_statement_transitions(
     pure_facts: &PureFactList,
     input: impl Into<crate::kernel::StatementProofInput>,
     function_environment: &ExecutionEnvironment,
-    predicate_environment: Option<&PredicateEnvironment>,
     execution_semantics: ExecutionSemantics,
     context_label: &str,
     next_opaque_call: &mut u64,
@@ -639,7 +638,6 @@ pub(in crate::surface) fn certified_statement_transitions(
         loop_rule,
         pure_facts,
         function_environment,
-        predicate_environment,
         context_label,
         prerequisite_policy,
         context,
@@ -653,7 +651,6 @@ pub(in crate::surface::proof) fn certified_loop_exit_transitions_with_proven_pha
     pure_facts: &PureFactList,
     input: impl Into<crate::kernel::StatementProofInput>,
     function_environment: &ExecutionEnvironment,
-    predicate_environment: Option<&PredicateEnvironment>,
     context_label: &str,
     initialization_proven: bool,
     preservation_proven: bool,
@@ -701,7 +698,6 @@ pub(in crate::surface::proof) fn certified_loop_exit_transitions_with_proven_pha
         loop_rule,
         pure_facts,
         function_environment,
-        predicate_environment,
         context_label,
         StatementPrerequisitePolicy::Fast,
         None,
@@ -726,7 +722,6 @@ fn certified_transitions_from_execution(
     loop_rule: Option<VerifiedLoopRule>,
     pure_facts: &PureFactList,
     environment: &ExecutionEnvironment,
-    predicate_environment: Option<&PredicateEnvironment>,
     context_label: &str,
     prerequisite_policy: StatementPrerequisitePolicy,
     context: Option<&PureFactContext>,
@@ -894,7 +889,6 @@ fn certified_transitions_from_execution(
                                 state,
                                 statement,
                                 environment,
-                                predicate_environment,
                             ),
                                 ),
                                 obligation,
@@ -946,7 +940,6 @@ fn certified_transitions_from_execution(
                                         state,
                                         statement,
                                         environment,
-                                        predicate_environment,
                                     ),
                                 ),
                                 obligation,
@@ -997,7 +990,6 @@ fn certified_transitions_from_execution(
                                             state,
                                             statement,
                                             environment,
-                                            predicate_environment,
                                         ),
                                     ),
                                     obligation,
@@ -1184,7 +1176,7 @@ mod condition_transition_tests {
     fn condition_transition_still_checks_execution_obligations() {
         let state = ExecutionState::new().with_local(
             "p",
-            ProgramValue::pointer(Address::new(
+            crate::kernel::test_terms::int32_pointer(Address::new(
                 "havoc:condition-obligation".into(),
                 AddressOffset::constant(0),
             )),
@@ -1271,7 +1263,7 @@ mod condition_transition_tests {
         let state = ExecutionState::new()
             .with_local(
                 parsed[0].parameters()[0].binding_name(),
-                ProgramValue::pointer(pointer.clone()),
+                crate::kernel::test_terms::int32_pointer(pointer.clone()),
             )
             .with_resource_context(ResourceContext::new().unchecked_with_fact(
                 ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
@@ -1287,7 +1279,6 @@ mod condition_transition_tests {
             &PureFactList::default(),
             &statement,
             &ExecutionEnvironment::new(),
-            None,
             ExecutionSemantics::APPLY_VERIFIED_RULES,
             "real load transition test",
             &mut next_opaque_call,
@@ -1354,7 +1345,7 @@ mod condition_transition_tests {
         let state = ExecutionState::new()
             .with_local(
                 parsed[0].parameters()[0].binding_name(),
-                ProgramValue::pointer(pointer.clone()),
+                crate::kernel::test_terms::int32_pointer(pointer.clone()),
             )
             .with_resource_context(ResourceContext::new().unchecked_with_fact(
                 ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
@@ -1370,7 +1361,6 @@ mod condition_transition_tests {
             &PureFactList::default(),
             &statement,
             &ExecutionEnvironment::new(),
-            None,
             ExecutionSemantics::APPLY_VERIFIED_RULES,
             "compound field update source-event test",
             &mut next_opaque_call,
@@ -1432,7 +1422,6 @@ mod condition_transition_tests {
             &PureFactList::default(),
             &statement,
             &ExecutionEnvironment::new(),
-            None,
             ExecutionSemantics::APPLY_VERIFIED_RULES,
             "failed load source-event test",
             &mut next_opaque_call,
@@ -1454,10 +1443,9 @@ mod condition_transition_tests {
     #[test]
     fn typed_load_source_metadata_is_semantically_neutral() {
         use std::collections::HashSet;
-        let pointer = ProgramExpression::value(ProgramValue::pointer(Address::new(
-            AddressBase::ExternalArgument,
-            AddressOffset::constant(8),
-        )));
+        let pointer = ProgramExpression::value(crate::kernel::test_terms::int32_pointer(
+            Address::new(AddressBase::ExternalArgument, AddressOffset::constant(8)),
+        ));
         let source = |occurrence| {
             crate::kernel::ExpressionLoadSource::new(crate::kernel::LoadSourceId {
                 owner: crate::kernel::LoadSourceOwnerId {

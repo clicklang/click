@@ -321,7 +321,7 @@ mod tests {
             .store(other, crate::kernel::test_terms::int32_literal_value(3));
         let source = Pointer::new(
             Address::symbolic(Variable(1007010)),
-            ProgramType::VoidPointer,
+            ProgramType::Void.ptr(),
         )
         .with_bounds(Some(SubobjectBounds::new(
             field.clone(),
@@ -372,7 +372,7 @@ mod tests {
             AddressOffset::constant(4),
             AddressOffset::raw_add(AddressOffset::constant(0), AddressOffset::constant(0)),
         ] {
-            let source = Pointer::new(base.with_offset(offset), ProgramType::VoidPointer)
+            let source = Pointer::new(base.with_offset(offset), ProgramType::Void.ptr())
                 .with_provenance(loaded.clone())
                 .with_bounds_owner(Some(loaded.clone()));
             assert!(source.address().shared().integer_address_root().is_none());
@@ -412,7 +412,7 @@ mod tests {
                 ),
             ))
             .expect("test value reconstructs a numeric address"),
-            ProgramType::VoidPointer,
+            ProgramType::Void.ptr(),
         )
         .with_provenance(loaded.clone())
         .with_bounds_owner(Some(loaded));

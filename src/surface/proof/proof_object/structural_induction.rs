@@ -141,7 +141,6 @@ impl<'a> Proof<'a> {
                     result: None,
                     recorded_states: &recorded_states,
                     integer_values: &local_integer_values,
-                    pointer_element_widths: BTreeMap::new(),
                 },
                 self.facts().assumptions(),
                 context.spec_definitions,

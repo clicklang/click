@@ -448,6 +448,10 @@ fn charon_local_record_receiver_requirements_replay() {
             "--in-place",
         ],
     );
+    let expanded = fs::read_to_string(p.root.join("borrow.click")).unwrap();
+    let (_, local) = expanded.split_once("fn local(").unwrap();
+    assert!(local.contains("words.0[0]"), "{local}");
+    assert!(!local.contains("struct U32X4"), "{local}");
 }
 
 #[test]

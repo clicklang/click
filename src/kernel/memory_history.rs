@@ -2931,6 +2931,19 @@ pub(in crate::kernel) fn indexed_store_byte_separation_evidence(
         .anchored_memory_separation_candidates(write, pointer)
         .find_map(check_stated)
         .or_else(|| {
+            // A field may lie in the middle of a single record element.
+            // Probe the containing bases directly, then check both accesses
+            // against the actual byte spans of the selected premise.
+            let write_base = write.object_base();
+            let read_base = pointer.object_base();
+            if write_base == *write && read_base == *pointer {
+                return None;
+            }
+            assumptions
+                .anchored_memory_separation_candidates(&write_base, &read_base)
+                .find_map(check_stated)
+        })
+        .or_else(|| {
             assumptions
                 .separated_address_classes
                 .candidates(write, pointer, &assumptions.equality_graph)
@@ -3204,33 +3217,34 @@ fn owned_composition_store_separated_evidence_impl(
                 if !resources.has_multiple_owned_memory_members() {
                     return None;
                 }
-                let member = |pointer: &Address, bases: &[Address]| {
+                let member = |pointer: &Address, bytes: AccessExtent, bases: &[Address]| {
+                    let check = |(entry, range)| {
+                        let access =
+                            AccessInRangeEvidence::for_access(pointer, bytes, range, assumptions)?;
+                        Some((entry, range, access))
+                    };
                     bases
                         .iter()
                         .find_map(|candidate| {
-                            resources.owned_memory_members_with_base(candidate).find(
-                                |(_, range)| {
-                                    PointerInRangeEvidence::for_pointer(pointer, range, assumptions)
-                                        .is_some()
-                                },
-                            )
+                            resources
+                                .owned_memory_members_with_base(candidate)
+                                .find_map(check)
                         })
                         .or_else(|| {
                             (!indexed_only)
                                 .then(|| resources.owned_memory_member_containing_pointer(pointer))
                                 .flatten()
+                                .and_then(check)
                         })
                 };
-                let (write_entry, left) = member(write, &write_bases)?;
-                let (load_entry, right) = member(pointer, &load_bases)?;
+                let (write_entry, left, write_membership) =
+                    member(write, write_bytes.into(), &write_bases)?;
+                let (load_entry, right, load_membership) =
+                    member(pointer, load_bytes, &load_bases)?;
                 if write_entry == load_entry {
                     return None;
                 }
                 let (left, right) = (left.clone(), right.clone());
-                let write_membership =
-                    AccessInRangeEvidence::for_access(write, write_bytes, &left, assumptions)?;
-                let load_membership =
-                    AccessInRangeEvidence::for_access(pointer, load_bytes, &right, assumptions)?;
                 // Only a viable pair needs the alias veto. Reuse that one
                 // answer if another composition supplies the same question.
                 if *alias_equal.get_or_init(&same_pointer) {
@@ -3500,7 +3514,7 @@ pub(in crate::kernel) fn complete_pointer_read_retained_value(
     origin: &Address,
 ) -> Option<ExecutionValue> {
     complete_pointer_carrier_read_retained_value(origin)
-        .filter(|value| value.program_type().is_pointer())
+        .filter(|value| value.program_type().is_thin_pointer())
 }
 
 /// Recover an actual complete pointer or pointer-carrying integer store.
@@ -3633,7 +3647,7 @@ pub(in crate::kernel) fn checked_pointer_read_stored_value(
             (
                 definition.point.clone(),
                 definition.defining_address.clone(),
-                LoadKind::of_type(ProgramType::Int32Pointer)?,
+                LoadKind::of_type(ProgramType::Opaque.ptr())?,
             )
         };
     if crate::kernel::load_term_access_width_at(&point, &address, kind)
@@ -6328,7 +6342,10 @@ pub(super) fn store_value_equation_at(
     value: &ProgramValue,
 ) -> Option<Proposition> {
     if let ProgramValue::Pointer(value) = value
-        && matches!(value.program_type(), ProgramType::FunctionPointer(_))
+        && matches!(
+            value.program_type(),
+            ProgramType::Pointer(interned!(ProgramType::Function(_)))
+        )
     {
         // The producer knows this exact store's value. Retain its read equation;
         // registration relates aliases by congruence, without looking in cells.
@@ -7642,7 +7659,7 @@ mod opaque_pointer_frame_tests {
             let paths = crate::kernel::eval::evaluate_logical_memory_load_paths(
                 state.memory(),
                 field.clone(),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
                 Default::default(),
                 Vec::new(),
                 &PureFactContext::new(),
@@ -7837,7 +7854,7 @@ mod opaque_pointer_frame_tests {
         let field = header.clone().offset_by_bytes(8);
         let buffer = Address::symbolic(Variable(9_880_421));
         let target = Address::symbolic(Variable(9_880_422));
-        let stored = Pointer::new(target.clone(), ProgramType::Int32Pointer)
+        let stored = Pointer::new(target.clone(), ProgramType::Int32.ptr())
             .with_bounds(Some(SubobjectBounds::constant(target, 4)));
         let before =
             SymbolicMemory::new().store(field.clone(), ProgramValue::Pointer(stored.clone()));
@@ -7854,7 +7871,7 @@ mod opaque_pointer_frame_tests {
         let read = |memory: &SharedMemory| {
             Pointer::from_read(
                 stored.address().clone(),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
                 memory,
                 &field,
             )
@@ -7946,7 +7963,7 @@ mod opaque_pointer_frame_tests {
         let stored = Address::symbolic(Variable(9_880_202));
         let memory = SymbolicMemory::new().store(
             field.clone(),
-            ProgramValue::typed_pointer(stored.clone(), ProgramType::Int32Pointer),
+            ProgramValue::typed_pointer(stored.clone(), ProgramType::Int32.ptr()),
         );
         let memory =
             memory.without_possible_aliasing_cells(&possible_write, 4, &PureFactContext::new());
@@ -7960,7 +7977,7 @@ mod opaque_pointer_frame_tests {
         // the step that last changed its cell.
         let written = ExecutionState::new().with_memory(SymbolicMemory::new().store(
             field.clone(),
-            ProgramValue::typed_pointer(stored.clone(), ProgramType::Int32Pointer),
+            ProgramValue::typed_pointer(stored.clone(), ProgramType::Int32.ptr()),
         ));
         let forgotten =
             written
@@ -7979,7 +7996,7 @@ mod opaque_pointer_frame_tests {
         let replacement = Address::symbolic(Variable(9_880_203));
         let changed = read_from(forgotten.memory().clone().store(
             field.clone(),
-            ProgramValue::typed_pointer(replacement.clone(), ProgramType::Int32Pointer),
+            ProgramValue::typed_pointer(replacement.clone(), ProgramType::Int32.ptr()),
         ));
         assert!(!pointer_read_has_recorded_value(
             &changed, &stored, &context
@@ -9269,9 +9286,9 @@ mod common_boolean_transport_tests {
                             4,
                         ),
                     ),
-                    ProgramType::Int32Pointer,
+                    ProgramType::Int32.ptr(),
                 ),
-                &Pointer::new(Address::null(), ProgramType::Int32Pointer),
+                &Pointer::new(Address::null(), ProgramType::Int32.ptr()),
             ),
             StoredConditionTerm::written_address_equal(
                 &Address::new(
@@ -9336,7 +9353,7 @@ mod common_boolean_transport_tests {
         let wide = |pointer, count| {
             Pointer::new(
                 Address::symbolic(Variable(pointer)),
-                ProgramType::UInt8Pointer,
+                ProgramType::UInt8.ptr(),
             )
             .with_element_count_variable(Variable(count))
         };
@@ -9368,12 +9385,11 @@ mod common_boolean_transport_tests {
         );
         let slice = crate::kernel::spec::pure_slice_application_value(
             &application,
-            crate::kernel::SliceElement::UInt8,
-            ProgramType::SlicePointer(crate::kernel::SliceElement::UInt8),
+            ProgramType::UInt8.slice().ptr(),
         );
         let other = Pointer::new(
             Address::symbolic(Variable(972_021)),
-            ProgramType::UInt8Pointer,
+            ProgramType::UInt8.ptr(),
         )
         .with_element_count_variable(Variable(972_022));
         let after = crate::kernel::ProgramPoint::of_memory(&SymbolicMemory::new());
@@ -9535,8 +9551,8 @@ fn reconstructed_pointer_dependencies_keep_selected_reads_cold_and_ordered() {
     let conditions = [
         StoredConditionTerm::written_address_equal(&address, &null),
         StoredConditionTerm::written_pointer_equal(
-            &Pointer::new(address.clone(), ProgramType::Int32Pointer),
-            &Pointer::new(null, ProgramType::Int32Pointer),
+            &Pointer::new(address.clone(), ProgramType::Int32.ptr()),
+            &Pointer::new(null, ProgramType::Int32.ptr()),
         ),
     ];
     assert!(!operand.has_machine_leaf_output());

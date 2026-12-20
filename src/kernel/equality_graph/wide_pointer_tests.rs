@@ -7,7 +7,7 @@ pub(super) fn count(id: u64) -> KernelTerm {
     crate::kernel::test_terms::uint64_var(Variable(id))
 }
 pub(super) fn thin(id: u64) -> Pointer {
-    Pointer::new(Address::symbolic(Variable(id)), ProgramType::UInt8Pointer)
+    Pointer::new(Address::symbolic(Variable(id)), ProgramType::UInt8.ptr())
 }
 pub(super) fn wide(pointer: u64, length: u64) -> Pointer {
     thin(pointer).with_element_count_variable(Variable(length))

@@ -1,5 +1,4 @@
 use super::*;
-use crate::kernel::ArrayCell;
 use crate::kernel::MachineBinaryOp;
 use crate::kernel::constant_u32;
 use crate::kernel::{
@@ -142,9 +141,8 @@ struct PlaceScope {
     /// The fields of each struct a pointer field reaches, by struct name, so
     /// a read through a loaded pointer is a place too.
     structs: std::sync::Arc<BTreeMap<String, Vec<crate::surface::FieldPlace>>>,
-    /// An expansion scope's function: whether its signature is written in
-    /// Rust syntax, and its slice parameters (`enter_rust_spelling`).
-    rust_spelling: Option<Option<std::sync::Arc<[String]>>>,
+    /// The language of an expansion scope's signature, when present.
+    rust_spelling: Option<bool>,
     rust_loop_spelling: Option<rust_spelling::RustLoopSpelling>,
 }
 
@@ -174,7 +172,7 @@ impl StatementPlaces {
         let mut carriers = reference_carriers(function);
         for parameter in function.parameters() {
             if let Some(struct_name) = parameter.struct_name()
-                && parameter.interface_type().is_pointer()
+                && parameter.interface_type().is_thin_pointer()
                 && !carriers.contains_key(parameter.binding_name())
                 && let Some(fields) = parameter
                     .pointee_struct_layout()
@@ -277,17 +275,12 @@ impl ParameterPlaceScope {
                 struct_pointer_parameters: parameters.iter().map(|parameter| {
                     (parameter.struct_name().is_some()
                         && !parameter.is_reference()
-                        && matches!(parameter.click_type(), ClickType::Program(interface_type) if interface_type.is_pointer()))
+                        && matches!(parameter.click_type(), ClickType::Program(interface_type) if interface_type.is_thin_pointer()))
                         .then(|| parameter.name().to_string())
                 }).collect(),
                 carriers: std::sync::Arc::new(shapes),
                 structs: std::sync::Arc::new(block.pointee_field_places().clone()),
-                rust_spelling: Some(
-                    block
-                        .signature()
-                        .rust_slice_parameters()
-                        .map(std::sync::Arc::<[String]>::from),
-                ),
+                rust_spelling: Some(block.signature().uses_rust_syntax()),
                 rust_loop_spelling: Some(rust_spelling::RustLoopSpelling::of(block.signature())),
             })
         });
@@ -344,8 +337,7 @@ fn field_at(
     pointee_constant: bool,
 ) -> Option<&crate::surface::FieldPlace> {
     fields.iter().find(|field| {
-        field.array.is_none()
-            && field.offset_bytes == offset_bytes
+        field.offset_bytes == offset_bytes
             && field.value_type == value_type
             && field.pointee_constant == pointee_constant
     })
@@ -363,23 +355,24 @@ fn field_place_at(
         return Some(field.name.clone());
     }
     fields.iter().find_map(|field| {
-        let (width, length) = field.array?;
-        // The whole array, read as an array, is the field itself.
-        let whole = match field.value_type {
-            ProgramType::Int32 => ProgramType::Array(ArrayCell::Int32, length),
-            ProgramType::UInt32 => ProgramType::Array(ArrayCell::UInt32, length),
-            ProgramType::UInt8 => ProgramType::Array(ArrayCell::UInt8, length),
-            _ => return None,
-        };
-        if offset_bytes == field.offset_bytes && value_type == whole {
-            return Some(field.name.clone());
+        use std::fmt::Write;
+        let mut within = offset_bytes.checked_sub(field.offset_bytes)?;
+        let mut ty = field.value_type;
+        let mut path = String::new();
+        while let Some((element, bound)) = ty.array_parts() {
+            let width = element.byte_width();
+            let index = within.checked_div(width)?;
+            if index >= bound {
+                return None;
+            }
+            write!(path, "[{index}]").expect("write to a string");
+            within %= width;
+            if within == 0 && value_type == element && pointee_constant == field.pointee_constant {
+                return Some(format!("{}{path}", field.name));
+            }
+            ty = element;
         }
-        let within = offset_bytes.checked_sub(field.offset_bytes)?;
-        (field.value_type == value_type
-            && !pointee_constant
-            && within % width == 0
-            && within / width < length)
-            .then(|| format!("{}[{}]", field.name, within / width))
+        None
     })
 }
 
@@ -405,7 +398,9 @@ fn struct_pointer_place<'a>(
             let (base, offset_bytes) = strip_byte_offsets(pointer)?;
             let (base, fields) = struct_pointer_place(base, scope)?;
             let field = field_at(fields, offset_bytes, *value_type, *pointee_constant)?;
-            let fields = scope.structs.get(field.pointee_struct.as_ref()?)?;
+            let fields = scope
+                .structs
+                .get(field.value_type.pointee()?.struct_name()?)?;
             Some((describe_field_place(&base, &field.name), fields))
         }
         _ => None,
@@ -672,7 +667,6 @@ pub(super) fn describe_pure_fact_with_environment(
     fact: &Proposition,
     parameter_binding: ParameterBinding<'_>,
     environment: &crate::kernel::ExecutionEnvironment,
-    predicate_environment: Option<&PredicateEnvironment>,
 ) -> String {
     let description = describe_pure_fact(fact, parameter_binding);
     let Some((contract, target)) = concrete_named_contract_fact(fact) else {
@@ -682,7 +676,6 @@ pub(super) fn describe_pure_fact_with_environment(
         environment,
         contract,
         target,
-        &declared_contract_parameter_spellings(predicate_environment, contract),
     ) else {
         return description;
     };
@@ -707,50 +700,6 @@ pub(super) fn describe_pure_fact_with_environment(
     format!(
         "function `{target}` does not satisfy named contract `{contract}` automatically;\nprove it explicitly:\n{skeleton}{apply}"
     )
-}
-
-/// The C spelling each of a named contract's parameters has in its source
-/// declaration, for the positions the kernel cannot spell on its own.
-///
-/// The kernel models an aggregate pointer as a layout and keeps no struct
-/// tag, so it prints `struct node*` as the pointer type it is modeled by. The
-/// declaration that names the struct is right here on the surface, and this
-/// is where the skeleton is rendered, so recover the tag from it rather than
-/// teaching the kernel about tags. Every other position is left empty and
-/// keeps the kernel's spelling.
-fn declared_contract_parameter_spellings(
-    predicate_environment: Option<&PredicateEnvironment>,
-    contract: &str,
-) -> Vec<Option<String>> {
-    let Some(definition) =
-        predicate_environment.and_then(|environment| environment.contract_definition(contract))
-    else {
-        return Vec::new();
-    };
-    definition
-        .function_block()
-        .signature()
-        .parameters()
-        .iter()
-        .map(|parameter| {
-            let name = parameter.struct_name()?;
-            // A struct-valued parameter is modeled as a byte array; every
-            // other tagged parameter is a pointer to the struct.
-            let base = if matches!(
-                parameter.click_type(),
-                ClickType::Program(InterfaceType::UInt8Array(_))
-            ) {
-                format!("struct {name}")
-            } else {
-                format!("struct {name}*")
-            };
-            Some(if parameter.pointee_is_constant() {
-                format!("const {base}")
-            } else {
-                base
-            })
-        })
-        .collect()
 }
 
 /// The contract and concrete target of a named-contract fact over an exact
@@ -796,14 +745,18 @@ pub(in crate::surface) fn value_naming_tables(
     let mut arguments = Vec::with_capacity(values.len());
     for (name, value) in values.iter_retained() {
         let parameter = crate::languages::interface::ImportedParameter::new(
-            crate::surface::generics::interface_type_from_program_type(value.program_type()),
+            InterfaceType::from(value.program_type()),
             name.clone(),
-            None,
         );
         // A struct-pointer local spells its pointee's fields: `job->begin`.
         let parameter = match object_fields::ambient_local_struct_pointee(name) {
-            Some((struct_name, layout)) if parameter.interface_type().is_pointer() => {
-                parameter.with_pointee_struct_layout(struct_name, layout)
+            Some((_, layout))
+                if matches!(
+                    parameter.interface_type().pointee(),
+                    Some(InterfaceType::Struct(_))
+                ) =>
+            {
+                parameter.with_pointee_struct_layout(layout)
             }
             _ => parameter,
         };
@@ -1618,27 +1571,23 @@ pub(super) fn local_naming_tables_with_source(
             let mut parameter = match source_parameters.get(&binding) {
                 Some(source) => (**source).clone(),
                 None => crate::languages::interface::ImportedParameter::new(
-                    crate::surface::generics::interface_type_from_program_type(
-                        value.program_type(),
-                    ),
+                    InterfaceType::from(value.program_type()),
                     spelling,
-                    None,
                 ),
             };
             if !source_parameters.contains_key(&binding) {
-                if let Some((name, layout)) = function.and_then(|function| {
-                    let name = function.local_struct_pointers().get(&binding)?;
-                    Some((name, function.structs().get(name)?))
+                if let Some(layout) = function.and_then(|function| {
+                    let name = parameter.interface_type().pointee()?.struct_name()?;
+                    function.structs().get(name)
                 }) {
-                    parameter = parameter.with_pointee_struct_layout(name.clone(), layout.clone());
-                } else if parameter.interface_type().is_pointer() {
+                    parameter = parameter.with_pointee_struct_layout(layout.clone());
+                } else if parameter.interface_type().is_thin_pointer() {
                     parameter = crate::languages::interface::ImportedParameter::new(
-                        InterfaceType::CharPointer(syntax::PlainChar::Unsigned),
+                        InterfaceType::Char(syntax::PlainChar::Unsigned).ptr(),
                         format!(
                             "((char *){})",
                             crate::surface::surface_parameter_binding(parameter.binding_name())
                         ),
-                        None,
                     );
                 }
             }
@@ -2594,13 +2543,13 @@ fn describe_layout_place_range(
         if low == field_low
             && (high == slot_high
                 || high == field_low + u64::from(field.byte_width())
-                || (field.interface_type().is_pointer() && low < high && high <= slot_high))
+                || (field.interface_type().is_thin_pointer() && low < high && high <= slot_high))
         {
             return Some(member(field_name));
         }
         // A single scalar array element keeps its field/index spelling even
         // when the range base has folded the index into a byte offset.
-        if !field.interface_type().is_pointer()
+        if !field.interface_type().is_thin_pointer()
             && field.struct_name().is_none()
             && field.array_shape().is_none_or(|shape| shape.len() == 1)
             && let Some(width) =
@@ -2666,14 +2615,11 @@ fn describe_struct_place_range(
             || parameter
                 .interface_type()
                 .pointee_type()
-                .is_some_and(|ty| ty.is_pointer())
+                .is_some_and(|ty| ty.is_thin_pointer())
         {
             continue;
         }
-        let Some(layout) = parameter
-            .pointee_struct_layout()
-            .or_else(|| parameter.struct_layout())
-        else {
+        let Some(layout) = parameter.struct_layout() else {
             continue;
         };
         if let Some(offset) = diagnostic_pointer_element_index_from_base(range.base(), base, 1)
@@ -2768,13 +2714,11 @@ fn struct_byte_bounds(
                 || parameter
                     .interface_type()
                     .pointee_type()
-                    .is_some_and(|ty| ty.is_pointer())
+                    .is_some_and(|ty| ty.is_thin_pointer())
             {
                 return None;
             }
-            let layout = parameter
-                .pointee_struct_layout()
-                .or_else(|| parameter.struct_layout())?;
+            let layout = parameter.struct_layout()?;
             let offset = pointer_offset_bytes(&range.base().offset_from_base(base.address())?)?;
             Some((parameter, layout, offset))
         })
@@ -2834,7 +2778,7 @@ fn scalar_array_field_indices<'a>(
     layout.size().bytes()?;
     let (name, field) = layout.fields().iter().find(|(_, field)| {
         let low = i64::from(field.offset_bytes());
-        !field.interface_type().is_pointer()
+        !field.interface_type().is_thin_pointer()
             && field.struct_name().is_none()
             && field.array_shape().is_none_or(|shape| shape.len() == 1)
             && scalar_element_width(field.interface_type()).is_some()
@@ -3024,9 +2968,7 @@ pub(super) fn describe_memory_range(
         if let Some(field) =
             describe_parameter_struct_field_pointer(range.base(), parameter, base.address())
         {
-            let layout = parameter
-                .pointee_struct_layout()
-                .or_else(|| parameter.struct_layout());
+            let layout = parameter.struct_layout();
             let slot = layout.and_then(|layout| {
                 layout.fields().iter().find_map(|(name, slot)| {
                     (field
@@ -3042,7 +2984,7 @@ pub(super) fn describe_memory_range(
                 .filter(|slot| slot.struct_name().is_none())
                 .and_then(|slot| {
                     slot.interface_type()
-                        .pointee_type()
+                        .subscript_type()
                         .map(|pointee| diagnostic_c_type_byte_width(pointee, slot.byte_width()))
                 })
                 .and_then(|width| u32::try_from(width).ok())
@@ -3431,8 +3373,7 @@ pub(super) fn describe_missing_range_end_note(
     };
     let required_parameter = parameter_relative_base(required, parameter_binding);
     let byte_coordinates = required_parameter.as_ref().is_some_and(|(parameter, _)| {
-        parameter.pointee_struct_layout().is_some()
-            || parameter.struct_layout().is_some()
+        parameter.struct_layout().is_some()
             || diagnostic_parameter_element_width(parameter) != i64::from(required.element_width())
     });
     // The scalar array field of the parameter's struct the required range
@@ -3782,7 +3723,7 @@ pub(super) fn same_cell_at_different_points(
     left: &StoredProgramValue,
     right: &StoredProgramValue,
 ) -> bool {
-    if left.program_type().is_pointer() || right.program_type().is_pointer() {
+    if left.program_type().is_thin_pointer() || right.program_type().is_thin_pointer() {
         if left.program_type() != right.program_type() {
             return false;
         }
@@ -5044,12 +4985,7 @@ pub(in crate::surface) fn diagnostic_aggregate_parameter_load_cell(
         } else if parameter.is_reference() {
             continue;
         } else {
-            (
-                parameter
-                    .pointee_struct_layout()
-                    .or_else(|| parameter.struct_layout()),
-                "->",
-            )
+            (parameter.struct_layout(), "->")
         };
         let Some(layout) = layout else {
             continue;
@@ -5105,7 +5041,7 @@ pub(in crate::surface) fn diagnostic_source_pointer_cell(
     base_point: Option<&str>,
 ) -> Option<String> {
     if let Some((cell, value_type)) = cpp_model::describe_model_field_at(pointer, parameter_binding)
-        && value_type.is_pointer()
+        && value_type.is_thin_pointer()
     {
         return Some(base_point.map_or(cell.clone(), |point| format!("at({point}, {cell})")));
     }
@@ -5842,10 +5778,7 @@ pub(in crate::surface) fn describe_mutex_pointer(
         let Some(base) = argument.pointer_literal() else {
             continue;
         };
-        let Some(layout) = parameter
-            .pointee_struct_layout()
-            .or_else(|| parameter.struct_layout())
-        else {
+        let Some(layout) = parameter.struct_layout() else {
             continue;
         };
         let Some(offset) = diagnostic_pointer_element_index_from_base(pointer, base, 1)
@@ -5873,15 +5806,10 @@ pub(in crate::surface) fn describe_mutex_pointer(
 /// scalar type, the only shape a byte count can be read back as an element
 /// count for.
 fn scalar_element_width(interface_type: InterfaceType) -> Option<i64> {
-    use InterfaceType::*;
-    let element = interface_type.pointee_type()?;
-    match element {
-        Char(_) | Int8 | UInt8 | Int16 | UInt16 | Int32 | UInt32 | Int64(_) | UInt64(_)
-        | Int128 | UInt128 | Float32 | Float64 => {
-            Some(i64::from(element.to_kernel_type().byte_width()))
-        }
-        _ => None,
-    }
+    let element = interface_type.subscript_type()?.to_kernel_type();
+    (MachineIntegerType::from_program_type(element).is_some()
+        || matches!(element, ProgramType::Float32 | ProgramType::Float64))
+    .then(|| i64::from(element.byte_width()))
 }
 
 thread_local! {
@@ -6097,9 +6025,7 @@ fn describe_parameter_struct_field_pointer(
     parameter: &crate::languages::interface::ImportedParameter,
     base: &Address,
 ) -> Option<String> {
-    let layout = parameter
-        .pointee_struct_layout()
-        .or_else(|| parameter.struct_layout())?;
+    let layout = parameter.struct_layout()?;
     // The value a load of the field read, or its storage-relative encoding.
     let (loaded_at, byte_width) = match pointer.as_loaded_value() {
         Some(read) if matches!(read.displacement.view(), OffsetView::Constant(0)) => {
@@ -6182,9 +6108,7 @@ fn describe_struct_member_from(
     select: &str,
     parameter_binding: ParameterBinding<'_>,
 ) -> Option<String> {
-    let layout = parameter
-        .pointee_struct_layout()
-        .or_else(|| parameter.struct_layout())?;
+    let layout = parameter.struct_layout()?;
     // A symbolic layout's field is named by its `offsetof` term.
     if let Some(symbolic) = layout.symbolic_layout() {
         let rest = pointer.offset_from_base(base)?;
@@ -6249,14 +6173,8 @@ fn describe_struct_member_from(
 }
 
 fn diagnostic_c_type_byte_width(interface_type: InterfaceType, pointer_width: u32) -> i64 {
-    match interface_type {
-        InterfaceType::Bool | InterfaceType::Char(_) | InterfaceType::UInt8 => 1,
-        InterfaceType::Int8 => 1,
-        InterfaceType::Int16 | InterfaceType::UInt16 => 2,
-        InterfaceType::Int32 | InterfaceType::UInt32 => 4,
-        InterfaceType::Int64(_) | InterfaceType::UInt64(_) => 8,
-        _ => i64::from(pointer_width),
-    }
+    let width = interface_type.to_kernel_type().byte_width();
+    i64::from(if width == 0 { pointer_width } else { width })
 }
 
 pub(super) fn diagnostic_parameter_element_width(
@@ -6265,29 +6183,9 @@ pub(super) fn diagnostic_parameter_element_width(
     if let Some(width) = parameter.array_element_width() {
         return i64::from(width);
     }
-    if let Some(pointee) = parameter
-        .interface_type()
-        .pointee_type()
-        .filter(|ty| ty.is_pointer())
-    {
-        return i64::from(pointee.to_kernel_type().byte_width());
-    }
-    if let Some(size) = parameter
-        .pointee_struct_layout()
-        .and_then(|layout| layout.size().bytes())
-    {
-        return i64::from(size);
-    }
-    if !parameter.is_struct_value()
-        && parameter
-            .interface_type()
-            .pointee_type()
-            .is_some_and(|pointee| !pointee.is_pointer())
-        && let Some(size) = parameter
-            .struct_layout()
-            .and_then(|layout| layout.size().bytes())
-    {
-        return i64::from(size);
+    let ty = parameter.interface_type().to_kernel_type();
+    if let Some(element) = ty.pointee_type().filter(|ty| ty.is_pointer()) {
+        return i64::from(element.byte_width());
     }
     // A pointer to (or array of) one scalar type is indexed by that scalar's
     // width, whatever the pointer itself occupies.
@@ -6295,18 +6193,15 @@ pub(super) fn diagnostic_parameter_element_width(
         return width;
     }
     match parameter.interface_type() {
-        InterfaceType::Parameter(_)
-        | InterfaceType::Slice(crate::kernel::SliceElement::Parameter(_)) => 0,
-        // Standalone byte values retain their promoted diagnostic width.
-        InterfaceType::Char(_) | InterfaceType::UInt8 => 4,
-        InterfaceType::Slice(element) => {
-            let ty = element
-                .thin_pointer_type()
-                .pointee_type()
-                .expect("slice element");
-            i64::from(ty.byte_width())
-        }
-        ty => i64::from(ty.to_kernel_type().byte_width()),
+        InterfaceType::Parameter(_) => 0,
+        // A slice is indexed by its element: `&bytes[k]`.
+        ty if ty.is_slice_pointer() => i64::from(
+            ty.to_kernel_type()
+                .slice_element()
+                .expect("slice")
+                .byte_width(),
+        ),
+        ty => i64::from(ty.without_array_bounds().to_kernel_type().byte_width()),
     }
 }
 
@@ -7031,7 +6926,7 @@ pub(in crate::surface) fn describe_contract_segment(segment: &ContractSegment) -
             referent
         }
         ContractSegmentSurface::Range { base, start, end }
-        | ContractSegmentSurface::StructRange {
+        | ContractSegmentSurface::RecordRange {
             base, start, end, ..
         } => {
             let rendered_base = describe_contract_expression(base);
@@ -7069,6 +6964,20 @@ pub(in crate::surface) fn describe_contract_segment(segment: &ContractSegment) -
                 }),
             None => describe_field_place(&base, name),
         },
+        ContractSegmentSurface::FieldSpan {
+            base: surface_base,
+            fields,
+        } => {
+            let base = surface_base
+                .as_deref()
+                .map(describe_contract_expression)
+                .unwrap_or(base);
+            let names = fields
+                .iter()
+                .map(|(name, _)| describe_field_place(&base, name))
+                .collect::<Vec<_>>();
+            format!("{{{}}}", names.join(", "))
+        }
         ContractSegmentSurface::ObjectPlace { name, .. } => name.to_string(),
         // The object at a named object's address is that object.
         ContractSegmentSurface::Object(_)
@@ -7189,36 +7098,26 @@ fn qualified_native_pointer_spelling(target: &str, constant: bool, volatile: boo
 /// struct, otherwise the program type, qualified as written.
 pub(in crate::surface) fn cast_target_spelling(
     target_type: ProgramType,
-    pointee_struct: Option<&str>,
     pointee_constant: bool,
     pointee_volatile: bool,
 ) -> String {
-    if let Some(struct_name) = pointee_struct {
-        return format!("struct {struct_name} *");
+    if let Some(name) = target_type.pointee().and_then(ProgramType::struct_name) {
+        return format!("struct {name} *");
     }
     let spelling = match target_type {
-        ProgramType::Float32Pointer => "float*",
-        ProgramType::Float64Pointer => "double*",
+        ProgramType::Pointer(interned!(ProgramType::Float32)) => "float*",
+        ProgramType::Pointer(interned!(ProgramType::Float64)) => "double*",
         _ => crate::kernel::program_type_spelling(target_type),
     };
     qualified_native_pointer_spelling(spelling, pointee_constant, pointee_volatile)
 }
 
-/// The written conversion a pointer converted from an integer word stands
-/// for: its word, and the cast's target type and pointee struct, recovered
-/// from the pointer's retained type and object class. The raiser and the
-/// diagnostic renderer both spell `(word as (T *))` from it.
+/// The source word and exact target of a retained integer-to-pointer cast.
+/// Raising and diagnostics use the same declared type.
 pub(in crate::surface) fn integer_pointer_cast(
     pointer: &crate::kernel::Pointer,
-) -> Option<(&crate::kernel::KernelTerm, ProgramType, Option<String>)> {
-    let word = pointer.integer_cast_root()?;
-    let pointee_struct = match pointer.object_class() {
-        Some(crate::kernel::effective_type::CAccessClass::Struct(class)) => {
-            Some(class.tag().to_string())
-        }
-        _ => None,
-    };
-    Some((word, pointer.program_type(), pointee_struct))
+) -> Option<(&crate::kernel::KernelTerm, ProgramType)> {
+    Some((pointer.integer_cast_root()?, pointer.program_type()))
 }
 
 pub(in crate::surface) fn click_cast(operand: &str, target: &str) -> String {
@@ -7321,8 +7220,8 @@ pub(in crate::surface) fn typed_load_type_argument(
     pointee_constant: bool,
 ) -> String {
     let spelled = match value_type {
-        ProgramType::FunctionPointer(signature) => {
-            super::validation::describe_callback_signature(signature)
+        ProgramType::Pointer(interned!(ProgramType::Function(signature))) => {
+            super::validation::describe_callback_signature(*signature)
         }
         ProgramType::Bool => "Bool".to_string(),
         value_type => crate::kernel::program_type_spelling(value_type)
@@ -7340,7 +7239,10 @@ pub(super) fn describe_program_expression(expression: &ProgramExpression) -> Str
         ProgramExpression::Value(literal_value)
             if let Some(pointer) = literal_value.value().pointer()
                 && pointer.is_null()
-                && !matches!(pointer.program_type(), ProgramType::FunctionPointer(_))
+                && !matches!(
+                    pointer.program_type(),
+                    ProgramType::Pointer(interned!(ProgramType::Function(_)))
+                )
                 && PROOF_LITERAL_SOURCE.with(std::cell::Cell::get) =>
         {
             let target = qualified_native_pointer_spelling(
@@ -7408,14 +7310,13 @@ pub(super) fn describe_program_expression(expression: &ProgramExpression) -> Str
         ProgramExpression::Cast {
             expression,
             target_type,
-            pointee_struct,
             pointee_constant,
             pointee_volatile,
             ..
         } => {
             // The contract parser accepts the null pointer constant directly;
             // a C header's `(void *)0` must not expose the kernel type name.
-            if target_type.is_pointer()
+            if target_type.is_thin_pointer()
                 && !pointee_constant
                 && !pointee_volatile
                 && matches!(
@@ -7425,15 +7326,6 @@ pub(super) fn describe_program_expression(expression: &ProgramExpression) -> Str
             {
                 return "0".into();
             }
-            if let Some(struct_name) = pointee_struct {
-                return format!(
-                    "({})",
-                    click_cast(
-                        &describe_program_expression(expression),
-                        &cast_target_spelling(*target_type, Some(struct_name), false, false)
-                    )
-                );
-            }
             if rust_spelling()
                 && let Some(spelling) = rust_scalar_spelling(target_type)
             {
@@ -7442,8 +7334,7 @@ pub(super) fn describe_program_expression(expression: &ProgramExpression) -> Str
                     describe_program_expression(expression)
                 );
             }
-            let spelling =
-                cast_target_spelling(*target_type, None, *pointee_constant, *pointee_volatile);
+            let spelling = cast_target_spelling(*target_type, *pointee_constant, *pointee_volatile);
             // Contract expressions use the `expression as type` cast syntax.
             // Wrap the complete cast so it remains a single term when it is
             // embedded in a generated comparison or another proposition.
@@ -7509,7 +7400,7 @@ pub(super) fn describe_program_expression(expression: &ProgramExpression) -> Str
             describe_program_expression(else_branch)
         ),
         ProgramExpression::AddressOf(target) => format!("&{}", describe_program_expression(target)),
-        ProgramExpression::CheckedObjectAddress(target) => {
+        ProgramExpression::CheckedObjectAddress(_, target) => {
             format!(
                 "address of live object `{}`",
                 describe_program_expression(target)
@@ -7608,7 +7499,7 @@ pub(super) fn describe_program_expression(expression: &ProgramExpression) -> Str
             // A read through the checked address of a C++ reference's
             // object is the original lvalue. The read itself requires live
             // storage; diagnostic address prose is not source syntax.
-            if let ProgramExpression::CheckedObjectAddress(object) = base.as_ref()
+            if let ProgramExpression::CheckedObjectAddress(_, object) = base.as_ref()
                 && matches!(
                     index.as_ref(),
                     ProgramExpression::Value(value) if matches!(value.int32_word().and_then(|word| word.written_leaf()), Some(crate::kernel::WrittenMachineLeaf::Literal(MachineIntegerType::Int32, 0)))
@@ -7653,7 +7544,7 @@ pub(in crate::surface) fn diagnostic_loaded_pointer_field_cell(
     parameter_binding: ParameterBinding<'_>,
 ) -> Option<String> {
     loaded_field_cell(pointer, parameter_binding, |field_type| {
-        field_type.is_pointer()
+        field_type.is_thin_pointer()
     })
 }
 
@@ -7736,10 +7627,7 @@ fn describe_load_at(pointer: &Address, parameter_binding: ParameterBinding<'_>) 
                 .then_some((parameter, parameter.name()))
         });
     match referent {
-        Some((parameter, referent)) => match parameter
-            .pointee_struct_layout()
-            .or_else(|| parameter.struct_layout())
-        {
+        Some((parameter, referent)) => match parameter.struct_layout() {
             None => referent.to_string(),
             Some(layout) => match layout.leaf_field_offsets().find(|(_, offset)| *offset == 0) {
                 Some((field, _)) => format!("{referent}.{field}"),
@@ -7796,8 +7684,7 @@ fn describe_struct_field_load(
             continue;
         }
         let Some(layout) = parameter
-            .pointee_struct_layout()
-            .or_else(|| parameter.struct_layout())
+            .struct_layout()
             .or_else(|| struct_layouts?.get(parameter.struct_name()?))
         else {
             continue;
@@ -7902,7 +7789,7 @@ fn pointee_struct_at_depth(
     let field_at = |layout: &crate::languages::interface::RecordLayout, offset: u64| {
         let mut pointers = layout.fields().iter().filter(|(_, field)| {
             field.offset().bytes().map(u64::from) == Some(offset)
-                && field.interface_type().is_pointer()
+                && field.interface_type().is_thin_pointer()
         });
         match (pointers.next(), pointers.next()) {
             (Some((_, field)), None) => field.struct_name().map(str::to_string),
@@ -7920,10 +7807,7 @@ fn pointee_struct_at_depth(
         if parameter.is_struct_value() || parameter.is_reference() {
             continue;
         }
-        let Some(layout) = parameter
-            .pointee_struct_layout()
-            .or_else(|| parameter.struct_layout())
-        else {
+        let Some(layout) = parameter.struct_layout() else {
             continue;
         };
         if let Some(offset) = diagnostic_pointer_element_index_from_base(address, base.address(), 1)
@@ -8123,13 +8007,7 @@ fn describe_contract_state(expression: &SyntaxTerm, wrap: &dyn Fn(String) -> Str
         SyntaxTerm::Binding(_) => describe_contract_expression(expression),
         SyntaxTerm::CUnary { operand, op }
             if matches!(operand.as_ref(), SyntaxTerm::Binding(_))
-                && matches!(
-                    op,
-                    CUnaryOp::Cast(CastShape {
-                        pointee_struct: None,
-                        ..
-                    })
-                ) =>
+                && matches!(op, CUnaryOp::Cast(CastShape { .. })) =>
         {
             describe_contract_expression(expression)
         }
@@ -8161,9 +8039,7 @@ fn describe_c_state(expression: &ProgramExpression, wrap: &dyn Fn(String) -> Str
         // `result` and a scalar cast of it read no state.
         ProgramExpression::Variable(_) => describe_program_expression(expression),
         ProgramExpression::Cast {
-            expression: inner,
-            pointee_struct: None,
-            ..
+            expression: inner, ..
         } if matches!(inner.as_ref(), ProgramExpression::Variable(_)) => {
             describe_program_expression(expression)
         }
@@ -8456,14 +8332,14 @@ fn describe_untyped_array_field_read(base: &SyntaxTerm, index: &SyntaxTerm) -> O
     }) {
         return None;
     }
-    let element_type = crate::languages::interface::integer_array_element(*value_type)?;
+    let element_type = value_type.array_leaf_type()?;
+    MachineIntegerType::from_program_type(element_type)?;
     let index = crate::surface::lowering::contract_expression_as_program_expression(index)?;
     let pointer = ProgramExpression::Add(
         Box::new(ProgramExpression::Cast {
             expression: pointer.clone(),
-            target_type: ProgramType::UInt8Pointer,
+            target_type: ProgramType::UInt8.ptr(),
             integer_mode: crate::kernel::IntegerCastMode::CConversion,
-            pointee_struct: None,
             pointee_struct_size: None,
             pointee_volatile: *volatile,
             pointee_constant: *pointee_constant,
@@ -8719,7 +8595,7 @@ fn describe_contract_expression_grouping_casts(
             match op {
                 CUnaryOp::FunctionAddress { .. } => format!("&{operand}"),
                 CUnaryOp::Cast(CastShape {
-                    target_type: ProgramType::VoidPointer,
+                    target_type: ProgramType::Pointer(interned!(ProgramType::Void)),
                     integer_mode: crate::kernel::IntegerCastMode::PointerCoercion,
                     ..
                 }) => {
@@ -8729,32 +8605,24 @@ fn describe_contract_expression_grouping_casts(
                 CUnaryOp::Cast(CastShape {
                     target_type: ProgramType::UInt64,
                     integer_mode: crate::kernel::IntegerCastMode::Standard,
-                    pointee_struct: None,
                     ..
                 }) => format!("address({operand})"),
                 CUnaryOp::Cast(CastShape {
                     target_type,
-                    pointee_struct,
                     pointee_constant,
                     pointee_volatile,
                     ..
                 }) => {
-                    let cast = if pointee_struct.is_none()
-                        && rust_spelling()
+                    let cast = if rust_spelling()
                         && let Some(spelling) = rust_scalar_spelling(target_type)
                     {
                         format!("{operand} as {spelling}")
                     } else {
-                        let spelling = pointee_struct
-                            .as_ref()
-                            .map(|name| format!("struct {name} *"))
-                            .unwrap_or_else(|| {
-                                qualified_native_pointer_spelling(
-                                    crate::kernel::program_type_spelling(*target_type),
-                                    *pointee_constant,
-                                    *pointee_volatile,
-                                )
-                            });
+                        let spelling = cast_target_spelling(
+                            *target_type,
+                            *pointee_constant,
+                            *pointee_volatile,
+                        );
                         click_cast(&operand, &spelling)
                     };
                     if group_cast {
@@ -8779,7 +8647,7 @@ fn describe_contract_expression_grouping_casts(
                 CUnaryOp::AddressOf { .. } | CUnaryOp::Subobject { .. } => {
                     format!("&({operand})")
                 }
-                CUnaryOp::CheckedObjectAddress => {
+                CUnaryOp::CheckedObjectAddress(_) => {
                     unreachable!("the parser builds no checked object address over Surface syntax")
                 }
             }
@@ -8791,12 +8659,11 @@ fn describe_contract_expression_grouping_casts(
             expression,
             target_type: ProgramType::UInt64,
             integer_mode: crate::kernel::IntegerCastMode::Standard,
-            pointee_struct: None,
             ..
         }) => format!("address({})", describe_program_expression(expression)),
         // A C++ reference actual denotes the address of its checked place.
         // Print the source expression when replaying its call requirements.
-        SyntaxTerm::ProgramExpression(ProgramExpression::CheckedObjectAddress(place)) => {
+        SyntaxTerm::ProgramExpression(ProgramExpression::CheckedObjectAddress(_, place)) => {
             format!("&({})", describe_program_expression(place))
         }
         SyntaxTerm::ProgramExpression(expression) => describe_program_expression(expression),
@@ -8826,9 +8693,7 @@ fn describe_contract_expression_grouping_casts(
                 if binding
                     .static_id()
                     .and_then(|id| id.metadata())
-                    .is_some_and(|metadata| {
-                        metadata.aggregate && metadata.array_shape.is_none()
-                    }) =>
+                    .is_some_and(|metadata| metadata.program_type.struct_name().is_some()) =>
             {
                 format!("{}.{field}", describe_contract_expression(base))
             }
@@ -8926,6 +8791,7 @@ fn describe_contract_expression_grouping_casts(
             let index = describe_contract_expression(index);
             if index == "0"
                 && let SyntaxTerm::ProgramExpression(ProgramExpression::CheckedObjectAddress(
+                    _,
                     object,
                 )) = base.as_ref()
             {
@@ -10152,7 +10018,7 @@ mod boolean_value_diagnostic_tests {
             ("wrong_width", InterfaceType::UInt32),
             ("ready", InterfaceType::UInt8),
         ]
-        .map(|(name, ty)| ImportedParameter::new(ty, name.into(), None));
+        .map(|(name, ty)| ImportedParameter::new(ty, name.into()));
         let arguments = [
             crate::kernel::test_terms::uint32_value(crate::kernel::test_terms::uint32_var(
                 variable,
@@ -10184,7 +10050,6 @@ mod boolean_value_diagnostic_tests {
         declared_names.push(ImportedParameter::new(
             InterfaceType::Bool,
             "selected".into(),
-            None,
         ));
         let mut declared_arguments = arguments.to_vec();
         declared_arguments.push(ProgramExpression::value(ExecutionValue::Shared(
@@ -10249,7 +10114,7 @@ mod boolean_value_diagnostic_tests {
         assert_ne!(guards[0].root(), guards[1].root());
         assert_eq!(guards[0], guards[1]);
         let names = ["left_flag", "right_flag"]
-            .map(|name| ImportedParameter::new(InterfaceType::UInt8, name.into(), None));
+            .map(|name| ImportedParameter::new(InterfaceType::UInt8, name.into()));
         let arguments = guards.each_ref().map(|guard| {
             ProgramExpression::value(crate::kernel::test_terms::machine_value(
                 MachineIntegerType::UInt8,
@@ -10837,13 +10702,12 @@ mod wide_pointer_description_tests {
         assert_eq!(describe_pointer_offset(&offset), format!("{expected} * 4"));
         let base = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
         let parameters = [crate::languages::interface::ImportedParameter::new(
-            crate::languages::interface::InterfaceType::Int32Pointer,
+            crate::languages::interface::InterfaceType::Int32.ptr(),
             "p".into(),
-            None,
         )];
         let arguments = [ProgramExpression::value(ProgramValue::typed_pointer(
             base.clone(),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         ))];
         let indexed = Address::new(base.base.clone(), offset);
         assert_eq!(
@@ -11067,7 +10931,7 @@ mod wide_pointer_description_tests {
         let slice = |pointer, length| {
             crate::kernel::Pointer::new(
                 Address::symbolic(Variable(pointer)),
-                crate::kernel::ProgramType::UInt8Pointer,
+                crate::kernel::ProgramType::UInt8.ptr(),
             )
             .with_element_count(crate::kernel::test_terms::uint64_var(Variable(length)))
         };
@@ -11144,6 +11008,26 @@ mod wide_pointer_description_tests {
 #[cfg(test)]
 mod reference_place_description_tests {
     use super::*;
+
+    #[test]
+    fn array_field_places_retain_dimensions_and_nominal_pointer_elements() {
+        let value = ProgramType::struct_type("node").ptr();
+        let row = value.array(3);
+        let table = row.array(2);
+        let fields = [crate::surface::FieldPlace {
+            name: "links".into(),
+            offset_bytes: 8,
+            value_type: table,
+            pointee_constant: false,
+        }];
+        let read = |offset, ty| field_place_at(&fields, offset, ty, false);
+        assert_eq!(read(8, table).as_deref(), Some("links"));
+        assert_eq!(read(32, row).as_deref(), Some("links[1]"));
+        assert_eq!(read(48, value).as_deref(), Some("links[1][2]"));
+        assert_eq!(read(48, ProgramType::Int32.ptr()), None);
+        assert_eq!(read(49, value), None);
+        assert_eq!(read(56, value), None);
+    }
 
     fn carrier_expression() -> ProgramExpression {
         ProgramExpression::Variable(crate::kernel::BindingName::reference_carrier(
@@ -11253,7 +11137,6 @@ mod member_array_element_tests {
         let object = ProgramExpression::Variable(BindingName::Named("b_vec".into()));
         let read = SyntaxTerm::Index(
             Box::new(SyntaxTerm::Field {
-                pointee_struct: None,
                 base: Box::new(SyntaxTerm::ProgramExpression(object.clone())),
                 field: "_0".into(),
                 field_type: None,
@@ -11262,7 +11145,7 @@ mod member_array_element_tests {
                         pointer: Box::new(object),
                         width: 16,
                     }),
-                    value_type: ProgramType::Array(ArrayCell::UInt32, 4),
+                    value_type: ProgramType::UInt32.array(4),
                     volatile: false,
                     pointee_constant: false,
                     access_class: None,

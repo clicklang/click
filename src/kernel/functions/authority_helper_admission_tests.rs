@@ -5,7 +5,7 @@ fn quantity_exchange_net_certification_scales_beside_unrelated_populations() {
     let samples = [(2, 16), (64, 64), (65536, 256)].map(|(amount, unrelated)| {
         let pointer = ProgramValue::typed_pointer(
             Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let description = ResourceDescription::new(
             "member".into(),
@@ -31,7 +31,7 @@ fn quantity_exchange_net_certification_scales_beside_unrelated_populations() {
             let other = ResourceDescription::new(
                 "unrelated".into(),
                 vec![
-                    ProgramValue::pointer(Address::new(
+                    crate::kernel::test_terms::int32_pointer(Address::new(
                         AddressBase::ExternalArgument,
                         AddressOffset::variable(Variable(950_000 + index as u64)),
                     ))
@@ -56,7 +56,7 @@ fn quantity_exchange_net_certification_scales_beside_unrelated_populations() {
             ResourceAccessMode::Own,
             "member".into(),
             vec![crate::kernel::program_expression::variable("p")],
-            vec![ProgramType::Int32Pointer],
+            vec![ProgramType::Int32.ptr()],
         );
         let authority_spec = ResourceSpec::new(
             ResourceTerm::PopulationAuthority {
@@ -92,7 +92,7 @@ fn quantity_exchange_net_certification_scales_beside_unrelated_populations() {
         let function = program_function(
             ProgramType::Void,
             "shrink",
-            vec![program_parameter("p", ProgramType::Int32Pointer)],
+            vec![program_parameter("p", ProgramType::Int32.ptr())],
             program_return(program_void_value()),
         )
         .with_resource_summary(
@@ -101,7 +101,7 @@ fn quantity_exchange_net_certification_scales_beside_unrelated_populations() {
         )
         .with_composite_resource_definitions(vec![CompositeResourceDefinition::new(
             "member",
-            vec![program_parameter("p", ProgramType::Int32Pointer)],
+            vec![program_parameter("p", ProgramType::Int32.ptr())],
             None,
             false,
             vec![],
@@ -219,12 +219,14 @@ fn contained_transfer_frontier_scales_with_selected_depth_and_indexed_definition
     let memory = SymbolicMemory::new().with_block("payload", 4);
     let at = ProgramPoint::starting_at(&memory);
     let assumptions = PureFactContext::new();
-    let root =
-        ResourceFact::own_composite("wrapper-0000".into(), vec![ProgramValue::pointer(pointer)]);
+    let root = ResourceFact::own_composite(
+        "wrapper-0000".into(),
+        vec![crate::kernel::test_terms::int32_pointer(pointer)],
+    );
     let definition = |name: String, next: Option<String>| {
         CompositeResourceDefinition::new(
             name,
-            vec![program_parameter("p", ProgramType::Int32Pointer)],
+            vec![program_parameter("p", ProgramType::Int32.ptr())],
             None,
             false,
             next.into_iter()
@@ -233,7 +235,7 @@ fn contained_transfer_frontier_scales_with_selected_depth_and_indexed_definition
                         ResourceAccessMode::Own,
                         next,
                         vec![crate::kernel::program_expression::variable("p")],
-                        vec![ProgramType::Int32Pointer],
+                        vec![ProgramType::Int32.ptr()],
                     )
                 })
                 .collect(),
@@ -393,7 +395,7 @@ fn assumed_authority_contracts_preserve_named_identity_without_lifecycle_rights(
         ResourceAccessMode::Own,
         "ticket".into(),
         vec![crate::kernel::program_expression::variable("p")],
-        vec![ProgramType::Int32Pointer],
+        vec![ProgramType::Int32.ptr()],
     );
     let named = ResourceSpec::instance(
         identity,
@@ -454,7 +456,7 @@ fn companion_interface(member_family: &str) -> FunctionContractInterface {
         ResourceAccessMode::Own,
         member_family.into(),
         vec![crate::kernel::program_expression::variable("p")],
-        vec![ProgramType::Int32Pointer],
+        vec![ProgramType::Int32.ptr()],
     );
     let authority = ResourceSpec::new(
         ResourceTerm::PopulationAuthority {
@@ -484,7 +486,7 @@ fn companion_interface(member_family: &str) -> FunctionContractInterface {
             ResourceAccessMode::Own,
             "parent".into(),
             vec![crate::kernel::program_expression::variable("slot")],
-            vec![ProgramType::Int32Pointer],
+            vec![ProgramType::Int32.ptr()],
         ),
         ResourceTransferRole::Produce,
         ResourceStateSource::Post,
@@ -532,7 +534,7 @@ fn member_move_admission_requires_two_scoped_authorities_and_one_unchanged_membe
                 crate::kernel::program_expression::variable(anchor),
                 crate::kernel::program_expression::variable(trailing),
             ],
-            vec![ProgramType::Int32Pointer, ProgramType::Int32Pointer],
+            vec![ProgramType::Int32.ptr(), ProgramType::Int32.ptr()],
         )
     };
     let authority = |anchor| {
@@ -544,7 +546,7 @@ fn member_move_admission_requires_two_scoped_authorities_and_one_unchanged_membe
                         ResourceAccessMode::Own,
                         "slot".into(),
                         vec![crate::kernel::program_expression::variable(anchor)],
-                        vec![ProgramType::Int32Pointer],
+                        vec![ProgramType::Int32.ptr()],
                     )),
                     schema: ResourceFieldSchema::new(vec![]).unwrap(),
                 }),
@@ -600,7 +602,7 @@ fn member_move_admission_requires_two_scoped_authorities_and_one_unchanged_membe
 #[test]
 fn family_exchange_admission_requires_both_exact_authorities_and_one_effect_each() {
     let member = |name: &str, arguments: Vec<ProgramExpression>| {
-        let types = vec![ProgramType::Int32Pointer; arguments.len()];
+        let types = vec![ProgramType::Int32.ptr(); arguments.len()];
         ResourceSpec::composite(ResourceAccessMode::Own, name.into(), arguments, types)
     };
     let authority = |name: &str, arity| {
@@ -694,7 +696,7 @@ fn four_effect_exchange_admission_checks_every_scope_quantity_and_exact_identity
         if item {
             arguments.push(crate::kernel::program_expression::variable("p"));
         }
-        let types = vec![ProgramType::Int32Pointer; arguments.len()];
+        let types = vec![ProgramType::Int32.ptr(); arguments.len()];
         ResourceSpec::composite(ResourceAccessMode::Own, family.into(), arguments, types)
     };
     let authority = |family: &str, anchor: &str, item: bool| {
@@ -780,7 +782,7 @@ fn four_effect_exchange_admission_checks_every_scope_quantity_and_exact_identity
             crate::kernel::program_expression::variable("destination"),
             crate::kernel::program_expression::variable("q"),
         ],
-        vec![ProgramType::Int32Pointer; 2],
+        vec![ProgramType::Int32.ptr(); 2],
     )
     .with_role(ResourceTransferRole::Produce);
     assert!(!authority_supports_resource_contract(&changed_item));
@@ -802,7 +804,7 @@ fn two_control_births_require_each_scope_return_and_unit_effect() {
             ResourceAccessMode::Own,
             name.into(),
             vec![crate::kernel::program_expression::variable(anchor)],
-            vec![ProgramType::Int32Pointer],
+            vec![ProgramType::Int32.ptr()],
         )
     };
     let authority = ResourceSpec::new(
@@ -823,7 +825,7 @@ fn two_control_births_require_each_scope_return_and_unit_effect() {
     let definition = |name: &str| {
         CompositeResourceDefinition::new(
             name,
-            vec![program_parameter("p", ProgramType::Int32Pointer)],
+            vec![program_parameter("p", ProgramType::Int32.ptr())],
             None,
             false,
             vec![authority.clone()],
@@ -902,7 +904,7 @@ fn member_effect_requires_its_own_authority_family() {
         ResourceAccessMode::Own,
         "different".into(),
         vec![crate::kernel::program_expression::variable("p")],
-        vec![ProgramType::Int32Pointer],
+        vec![ProgramType::Int32.ptr()],
     )
     .with_role(ResourceTransferRole::Produce);
     assert!(authority_member_effect(&interface).is_none());
@@ -917,7 +919,7 @@ fn effect_cannot_hide_an_unprotected_composite_birth() {
             ResourceAccessMode::Own,
             "unprotected".into(),
             vec![crate::kernel::program_expression::variable("p")],
-            vec![ProgramType::Int32Pointer],
+            vec![ProgramType::Int32.ptr()],
         )
         .with_role(ResourceTransferRole::Produce),
     );
@@ -938,7 +940,8 @@ fn resource_expansion_diagnostics_bound_the_named_frontier() {
     let resources = ResourceContext::new().unchecked_with_facts((0..32).map(|id| {
         ResourceFact::own(Resource::Composite {
             name: format!("resource_{id}_{}", "x".repeat(1000)),
-            arguments: vec![ProgramValue::pointer(Address::null()).into()].into(),
+            arguments: vec![crate::kernel::test_terms::int32_pointer(Address::null()).into()]
+                .into(),
         })
     }));
     let diagnostic = bounded_contract_resource_frontier(&resources);

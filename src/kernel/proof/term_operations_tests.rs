@@ -28,7 +28,7 @@ fn cases(mut check: impl FnMut(&dyn Fn(Variable) -> Proposition, &Proposition, S
     ];
     let pointer = |id| {
         KernelTerm::shared_pointer_value(
-            Pointer::new(Address::symbolic(Variable(id)), ProgramType::Int32Pointer)
+            Pointer::new(Address::symbolic(Variable(id)), ProgramType::Int32.ptr())
                 .shared()
                 .clone(),
         )
@@ -327,7 +327,7 @@ fn nested_mixed(c: Variable, x: Variable) -> KernelTerm {
     let guard = KernelTerm::variable(KernelType::Bool, c);
     let word = KernelTerm::variable(KernelType::Program(ProgramType::Int32), x);
     let choice = |a, b| KernelTerm::written_conditional([guard.clone(), a, b]).unwrap();
-    let ptr = |n| KernelTerm::variable(KernelType::Program(ProgramType::Int32Pointer), Variable(n));
+    let ptr = |n| KernelTerm::variable(KernelType::Program(ProgramType::Int32.ptr()), Variable(n));
     let arguments = vec![
         word.clone(),
         choice(word, KernelTerm::int32_literal(8)),
@@ -379,7 +379,7 @@ fn a_cold_boolean_storage_key_keeps_mixed_arguments_and_both_pointer_arms() {
     let input = nested_mixed(guard, value);
     let other_guard = nested_mixed(Variable(805), value);
     let other_value = nested_mixed(guard, Variable(806));
-    let ptr = |n| KernelTerm::variable(KernelType::Program(ProgramType::Int32Pointer), Variable(n));
+    let ptr = |n| KernelTerm::variable(KernelType::Program(ProgramType::Int32.ptr()), Variable(n));
     let read = |l, r| {
         let argument = KernelTerm::written_conditional([
             KernelTerm::variable(KernelType::Bool, guard),
@@ -473,7 +473,7 @@ fn stored_program_rewriting_keeps_logical_values_and_complete_pointer_words() {
         assert_eq!(result.root(), Some(&expected));
     }
 
-    let ptr = |id| Pointer::new(Address::symbolic(id), ProgramType::Int32Pointer);
+    let ptr = |id| Pointer::new(Address::symbolic(id), ProgramType::Int32.ptr());
     let wide = |name| MachineIntegerType::UInt64.symbolic_value(name);
     let tagged = |name, id| {
         ProgramValue::PointerInteger(PointerIntegerValue {
@@ -521,7 +521,7 @@ fn stored_predicate_keys_select_logical_values_and_pointer_choices_directly() {
     let build = |c, x| {
         let guard = KernelTerm::variable(KernelType::Bool, c);
         let ptr =
-            |id| KernelTerm::variable(KernelType::Program(ProgramType::Int32Pointer), Variable(id));
+            |id| KernelTerm::variable(KernelType::Program(ProgramType::Int32.ptr()), Variable(id));
         let choice = KernelTerm::written_conditional([guard, ptr(906), ptr(907)]).unwrap();
         Proposition::Predicate {
             name: "accepts_stored".into(),
@@ -555,7 +555,7 @@ fn stored_outputs_without_a_native_pointer_keep_the_unselected_choice() {
     }
     let _session = VerificationSession::enter();
     let ptr =
-        |id| KernelTerm::variable(KernelType::Program(ProgramType::Int32Pointer), Variable(id));
+        |id| KernelTerm::variable(KernelType::Program(ProgramType::Int32.ptr()), Variable(id));
     let guard = KernelTerm::variable(KernelType::Bool, Variable(908));
     let choice = |a, b| KernelTerm::written_conditional([guard.clone(), ptr(a), ptr(b)]).unwrap();
     let root = choice(909, 910);
@@ -591,7 +591,7 @@ fn captured_integer_calls_rebuild_only_the_selected_argument() {
     use super::term_rewrite::TermRewrite;
     let _session = VerificationSession::enter();
     let [word, real, addr, other] = [836, 837, 838, 839].map(Variable);
-    let pointer = |id| Pointer::new(Address::symbolic(id), ProgramType::Int32Pointer);
+    let pointer = |id| Pointer::new(Address::symbolic(id), ProgramType::Int32.ptr());
     let scalar = |id| KernelTerm::variable(KernelType::Program(ProgramType::Float32), id);
     let numeric = |id| MachineIntegerType::UInt64.symbolic_value(id);
     let build = |n, f, p| {
@@ -685,7 +685,7 @@ fn typed_integer_call_in_a_fold_does_not_require_a_pointer_descriptor() {
     let word = |v| KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(v));
     let integer = |v| KernelTerm::variable(KernelType::Integer, Variable(v));
     let pointer =
-        |v| KernelTerm::variable(KernelType::Program(ProgramType::Int32Pointer), Variable(v));
+        |v| KernelTerm::variable(KernelType::Program(ProgramType::Int32.ptr()), Variable(v));
     let choice = KernelTerm::written_conditional([
         KernelTerm::variable(KernelType::Bool, Variable(891)),
         pointer(892),
@@ -920,7 +920,7 @@ fn moving_the_cell_of_a_pointer_argument_keeps_its_read_point() {
     let [x, y] = [9901, 9902].map(|id| {
         Pointer::new(
             Address::symbolic(Variable(id)),
-            ProgramType::Int32PointerPointer,
+            ProgramType::Int32.ptr().ptr(),
         )
     });
     let memory = SymbolicMemory::new().store(
@@ -930,7 +930,7 @@ fn moving_the_cell_of_a_pointer_argument_keeps_its_read_point() {
     let point = ProgramPoint::starting_at(&memory);
     let read = |point: &ProgramPoint, cell: &Pointer| {
         let ProgramValue::Pointer(value) =
-            point.symbolic_pointer_version_load(cell.address(), ProgramType::Int32Pointer)
+            point.symbolic_pointer_version_load(cell.address(), ProgramType::Int32.ptr())
         else {
             panic!("expected a pointer-valued read")
         };
@@ -1038,7 +1038,7 @@ fn read_arguments_visit_the_cell_and_keep_the_decoding_and_version() {
 fn predicate_fields_retain_mixed_calls_without_a_native_application() {
     use super::{fact_keys::proposition_identity_key, term_rewrite::TermRewrite};
     let _session = VerificationSession::enter();
-    let ptr = |n| KernelTerm::variable(KernelType::Program(ProgramType::Int32Pointer), Variable(n));
+    let ptr = |n| KernelTerm::variable(KernelType::Program(ProgramType::Int32.ptr()), Variable(n));
     let word = |id| KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(id));
     let build = |id, left| {
         let choice = KernelTerm::written_conditional([
@@ -1071,7 +1071,7 @@ fn predicate_fields_retain_mixed_calls_without_a_native_application() {
     let moved = build(
         1083,
         KernelTerm::shared_pointer_value(
-            Pointer::new(replacement.clone(), ProgramType::Int32Pointer)
+            Pointer::new(replacement.clone(), ProgramType::Int32.ptr())
                 .shared()
                 .clone(),
         ),
@@ -1150,7 +1150,7 @@ fn predicate_fields_retain_mixed_calls_without_a_native_application() {
             unreachable!()
         };
         let item = item.root().unwrap().children();
-        let expected = Pointer::new(replacement.clone(), ProgramType::Int32Pointer);
+        let expected = Pointer::new(replacement.clone(), ProgramType::Int32.ptr());
         for choice in [
             &number.root().unwrap().children()[0],
             &item[0].children()[0],
@@ -1237,7 +1237,7 @@ fn datatype_reflexivity_and_disequality_keep_opaque_call_arguments() {
     let _session = VerificationSession::enter();
     let value = |right| {
         let ptr =
-            |id| KernelTerm::variable(KernelType::Program(ProgramType::Int32Pointer), Variable(id));
+            |id| KernelTerm::variable(KernelType::Program(ProgramType::Int32.ptr()), Variable(id));
         let choice = KernelTerm::written_conditional([
             KernelTerm::variable(KernelType::Bool, Variable(1131)),
             ptr(1132),
@@ -1319,7 +1319,7 @@ fn datatype_rewrite_matches_a_fresh_array_argument_only_at_its_selected_point() 
         crate::kernel::test_terms::int32_literal_value(1),
     );
     let view = |memory: &SymbolicMemory| {
-        let pointer = Pointer::new(address.clone(), ProgramType::Int32Pointer);
+        let pointer = Pointer::new(address.clone(), ProgramType::Int32.ptr());
         let array = KernelTerm::shared_array_reference(
             Some(ProgramPoint::of_memory(memory)),
             KernelTerm::shared_pointer_value(pointer.shared().clone()),
@@ -1358,9 +1358,9 @@ fn address_rewrite_keeps_the_domain_of_a_pointer_inside_a_datatype_argument() {
     let premise =
         Proposition::condition_is(StoredConditionTerm::written_address_equal(&from, &to), true);
     let facts = PureFactStore::from_ordered(std::slice::from_ref(&premise));
-    let pointer = Pointer::new(from.clone(), ProgramType::Int32Pointer);
+    let pointer = Pointer::new(from.clone(), ProgramType::Int32.ptr());
     let moved = pointer.clone().with_address(to.clone());
-    let other = Pointer::new(to, ProgramType::Int32Pointer);
+    let other = Pointer::new(to, ProgramType::Int32.ptr());
     assert_ne!(moved.provenance(), other.provenance());
     let ty = AlgebraicType::parameter("Owner".into());
     let inner = nested_mixed(Variable(1152), Variable(1153)).children()[2].clone();

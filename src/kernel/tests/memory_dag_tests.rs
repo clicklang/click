@@ -969,7 +969,7 @@ fn a_materialized_pointer_cell_must_not_launder_a_havoc() {
         sibling.clone(),
         ProgramValue::typed_pointer(
             Address::new("arg-memory".into(), scale_int32(own, 4)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         ),
     );
     let havocked = materialized.clone().with_call_memory_havoc(
@@ -1252,7 +1252,7 @@ fn canonical_load_form_keeps_a_cell_a_wide_read_covers() {
     assert!(
         !canonical_equal_across_store_at(
             -4,
-            ProgramValue::Pointer(Pointer::new(arc_pointer(0), ProgramType::Int32Pointer))
+            ProgramValue::Pointer(Pointer::new(arc_pointer(0), ProgramType::Int32.ptr()))
         ),
         "a stored pointer is eight bytes, so one four bytes below the load \
          covers the load's first four bytes"
@@ -1715,10 +1715,7 @@ fn pointer_read_producer_admits_one_separate_store_into_the_shared_graph() {
         &left, &right, &context
     ));
     let argument = |value| {
-        AlgebraicValue::Program(ProgramValue::typed_pointer(
-            value,
-            ProgramType::Int32Pointer,
-        ))
+        AlgebraicValue::Program(ProgramValue::typed_pointer(value, ProgramType::Int32.ptr()))
     };
     assert!(
         resource_arguments_proven_equal(&argument(left), &argument(right), &context),
@@ -1841,7 +1838,7 @@ fn initialization_metadata_keeps_complete_pointer_identity_without_access_author
     let read = |state: &ExecutionState| {
         Pointer::from_point_read(
             state.program_point().pointer_read_point(&address),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
             &address,
         )
     };
@@ -2214,12 +2211,12 @@ fn full_pointer_read_survives_a_join_of_stores_to_its_sibling() {
     let p = Address::symbolic(Variable(998_710));
     let q = Pointer::new(
         Address::symbolic(Variable(998_711)),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     );
     let Some(ProgramValue::Pointer(child)) = crate::kernel::eval::symbolic_load_value(
         &crate::kernel::ProgramPoint::of_memory(&before),
         &p,
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     ) else {
         panic!("pointer load")
     };
@@ -2266,7 +2263,7 @@ fn full_pointer_read_survives_a_join_of_stores_to_its_sibling() {
         before.memory(),
         joined.memory(),
         q.address(),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
         &facts,
     )
     .expect("the selected join footprint preserves the complete pointer");
@@ -2371,6 +2368,45 @@ fn anchored_byte_separation_checks_full_width_and_scope() {
         true,
     );
     assert!(!check(&overlapping, 8));
+}
+
+#[test]
+fn record_separation_covers_an_interior_access_only_up_to_the_last_byte() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let record = Address::new(
+        AddressBase::ExternalArgument,
+        AddressOffset::variable(Variable(970_113)),
+    );
+    let output = Address::new(
+        AddressBase::ExternalArgument,
+        AddressOffset::variable(Variable(970_114)),
+    );
+    let field = record.offset_by_bytes(8);
+    let separation = Proposition::ResourceSeparate {
+        left: Box::new(Resource::Memory(MemoryRange::new_with_element_width(
+            record,
+            &crate::kernel::test_terms::int32_literal(0u32),
+            &crate::kernel::test_terms::int32_literal(1u32),
+            16,
+        ))),
+        right: Box::new(Resource::Memory(memory_range(output.clone(), 0, 1))),
+    };
+    let context = PureFactContext::new().assume_proposition(separation);
+    let check = |context: &PureFactContext, bytes| {
+        crate::kernel::memory_history::indexed_store_byte_separation_evidence(
+            &output, 4, &field, bytes, context,
+        )
+        .is_some()
+    };
+    assert!(check(&context, 4));
+    assert!(check(&context, 8));
+    assert!(!check(&context, 9));
+    assert!(!check(&PureFactContext::new(), 4));
+    let overlapping = context.assume_condition_field(
+        root_condition::uint64_equal(integer_address(&output), integer_address(&field)),
+        true,
+    );
+    assert!(!check(&overlapping, 4));
 }
 
 #[test]

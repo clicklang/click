@@ -3011,7 +3011,7 @@ mod root_bool_call_tests {
         let pointer = KernelTerm::shared_pointer_value(
             Pointer::new(
                 Address::symbolic(Variable(base + 2)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )
             .shared()
             .clone(),
@@ -3096,7 +3096,7 @@ mod root_bool_call_tests {
                     AlgebraicValueType::Program(ProgramType::UInt64),
                     AlgebraicValueType::Integer,
                     nominal.clone(),
-                    AlgebraicValueType::Program(ProgramType::Int32Pointer),
+                    AlgebraicValueType::Program(ProgramType::Int32.ptr()),
                 ],
             },
         ]
@@ -3132,7 +3132,7 @@ mod root_bool_call_tests {
                         AlgebraicValue::Algebraic(value),
                         AlgebraicValue::Program(ProgramValue::typed_pointer(
                             Address::symbolic(Variable(at + 3)),
-                            ProgramType::Int32Pointer,
+                            ProgramType::Int32.ptr(),
                         )),
                     ],
                 },
@@ -3225,7 +3225,7 @@ mod root_bool_call_tests {
                         AlgebraicValue::Algebraic(variable(base + 8)),
                         AlgebraicValue::Program(ProgramValue::Pointer(Pointer::new(
                             Address::symbolic(Variable(base + 9)),
-                            ProgramType::Int32Pointer,
+                            ProgramType::Int32.ptr(),
                         ))),
                     ],
                     body: variable(base + 8),

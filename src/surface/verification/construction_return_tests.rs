@@ -25,7 +25,7 @@ fn context_with_member_view(
             destination.clone(),
             member.offset_bytes(),
         ),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     );
     // Model &result.value, including its selected member bounds. A raw
     // offset has the same address but retains the enclosing object's view.
@@ -38,15 +38,11 @@ fn context_with_member_view(
         field
     };
     let factory = program_function(
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
         "factory",
         vec![program_parameter("input", ProgramType::Int32)],
         program_seq(
-            program_typed_store(
-                destination.clone(),
-                field.clone(),
-                ProgramType::Int32Pointer,
-            ),
+            program_typed_store(destination.clone(), field.clone(), ProgramType::Int32.ptr()),
             program_seq(
                 if initialize_value {
                     program_typed_store(
@@ -63,7 +59,7 @@ fn context_with_member_view(
     )
     .with_construction_return(layout.clone());
     let forward = program_function(
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
         "forward",
         vec![program_parameter("input", ProgramType::Int32)],
         program_seq(
@@ -91,7 +87,7 @@ fn context_with_member_view(
                 program_return(crate::kernel::program_expression::load(
                     crate::kernel::program_expression::typed_load(
                         crate::kernel::program_expression::variable("node"),
-                        ProgramType::Int32Pointer,
+                        ProgramType::Int32.ptr(),
                     ),
                 )),
             ),
@@ -101,19 +97,18 @@ fn context_with_member_view(
         vec![crate::languages::interface::ImportedParameter::new(
             InterfaceType::Int32,
             "input".into(),
-            None,
         )]
     };
     Arc::make_mut(&mut unit).functions = vec![
         crate::languages::interface::ImportedFunction::external(
-            InterfaceType::Int32Pointer,
+            InterfaceType::Int32.ptr(),
             "factory".into(),
             parameters(),
         )
         .with_test_struct_return("Node".into(), nominal.clone())
         .with_test_body(factory),
         crate::languages::interface::ImportedFunction::external(
-            InterfaceType::Int32Pointer,
+            InterfaceType::Int32.ptr(),
             "forward".into(),
             parameters(),
         )
@@ -124,8 +119,7 @@ fn context_with_member_view(
             "probe".into(),
             parameters(),
         )
-        .with_test_body(caller)
-        .with_test_local_struct_values(BTreeMap::from([("node".into(), "Node".into())])),
+        .with_test_body(caller),
     ];
     sources
         .parsed_units

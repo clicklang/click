@@ -43,7 +43,7 @@ fn reader_with_output(name: &str, output_start: u32, output_end: u32) -> Program
     program_function(
         ProgramType::Int32,
         name,
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         program_return(crate::kernel::program_expression::load(
             crate::kernel::program_expression::variable("p"),
         )),
@@ -76,7 +76,7 @@ fn reader_for_input(name: &str, input_end: u32) -> ProgramFunction {
     program_function(
         ProgramType::Int32,
         name,
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         program_return(crate::kernel::program_expression::load(
             crate::kernel::program_expression::variable("p"),
         )),
@@ -93,7 +93,7 @@ fn reader_with_mutable_range(name: &str, mutable_start: u32, mutable_end: u32) -
     program_function(
         ProgramType::Int32,
         name,
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         program_return(crate::kernel::program_expression::load(
             crate::kernel::program_expression::variable("p"),
         )),
@@ -125,7 +125,7 @@ fn reader(name: &str, duplicate_view: bool) -> ProgramFunction {
     program_function(
         ProgramType::Int32,
         name,
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         program_return(crate::kernel::program_expression::load(
             crate::kernel::program_expression::variable("p"),
         )),
@@ -144,14 +144,14 @@ fn composite_reader(name: &str) -> ProgramFunction {
         ResourceAccessMode::View,
         "cell".into(),
         vec![crate::kernel::program_expression::variable("p")],
-        vec![ProgramType::Int32Pointer],
+        vec![ProgramType::Int32.ptr()],
         ResourceTransferRole::Borrow,
         ResourceStateSource::Entry,
     )
     .unwrap();
     let definition = CompositeResourceDefinition::new(
         "cell",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         None,
         false,
         vec![ResourceSpec::owned_memory(segment)],
@@ -160,7 +160,7 @@ fn composite_reader(name: &str) -> ProgramFunction {
     program_function(
         ProgramType::Int32,
         name,
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         program_return(crate::kernel::program_expression::load(
             crate::kernel::program_expression::variable("p"),
         )),
@@ -178,7 +178,7 @@ fn early_reader(name: &str) -> ProgramFunction {
     program_function(
         ProgramType::Void,
         name,
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         ProgramStatement::If {
             condition: crate::kernel::program_expression::int32_literal(1),
             then_branch: Box::new(program_return(program_void_value())),
@@ -193,13 +193,13 @@ fn early_reader(name: &str) -> ProgramFunction {
 fn conditional_owner(name: &str) -> (ProgramFunction, ExecutionEnvironment) {
     let definition = CompositeResourceDefinition::new(
         "guarded_item",
-        vec![program_parameter("item", ProgramType::Int32Pointer)],
+        vec![program_parameter("item", ProgramType::Int32.ptr())],
         Some(SpecProposition::Comparison {
             left: SpecExpression::ProgramExpression(crate::kernel::program_expression::variable(
                 "item",
             )),
             operator: ComparisonOperator::NotEqual,
-            right: SpecExpression::value(ProgramValue::pointer(Address::null())),
+            right: SpecExpression::value(crate::kernel::test_terms::int32_pointer(Address::null())),
         }),
         false,
         vec![ResourceSpec::owned_memory(MemorySegment::new(
@@ -212,7 +212,7 @@ fn conditional_owner(name: &str) -> (ProgramFunction, ExecutionEnvironment) {
     let function = program_function(
         ProgramType::Int32,
         name,
-        vec![program_parameter("item", ProgramType::Int32Pointer)],
+        vec![program_parameter("item", ProgramType::Int32.ptr())],
         program_return(crate::kernel::program_expression::int32_literal(0)),
     )
     .with_resource_summary(
@@ -220,7 +220,7 @@ fn conditional_owner(name: &str) -> (ProgramFunction, ExecutionEnvironment) {
             ResourceAccessMode::Own,
             "guarded_item".to_string(),
             vec![crate::kernel::program_expression::variable("item")],
-            vec![ProgramType::Int32Pointer],
+            vec![ProgramType::Int32.ptr()],
         )],
         Vec::new(),
     )
@@ -274,7 +274,7 @@ fn candidate_reader_escrows_owner_until_return() {
     let pointer = pointer();
     let function = reader("candidate_reader", false);
     let caller = caller(&pointer);
-    let argument_values = vec![ProgramValue::pointer(pointer.clone())];
+    let argument_values = vec![crate::kernel::test_terms::int32_pointer(pointer.clone())];
     let callee = bind_program_function_arguments(&caller, &function, &argument_values)
         .expect("reader argument should bind");
     let transfer = prepare_function_resource_transfer(
@@ -320,7 +320,7 @@ fn candidate_function_entry_preserves_outer_borrow_authority() {
     let function = program_function(
         ProgramType::Void,
         "candidate_empty_resource_entry",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         program_return(program_void_value()),
     );
     let ledger = BorrowLedger::new();
@@ -331,7 +331,7 @@ fn candidate_function_entry_preserves_outer_borrow_authority() {
     let callee = bind_program_function_arguments(
         &caller_state,
         &function,
-        &[ProgramValue::pointer(pointer)],
+        &[crate::kernel::test_terms::int32_pointer(pointer)],
     )
     .expect("the function argument should bind");
 
@@ -343,8 +343,10 @@ fn candidate_function_entry_preserves_outer_borrow_authority() {
 #[test]
 fn candidate_composite_call_lends_primitive_body_and_recovers_head() {
     let pointer = pointer();
-    let head =
-        ResourceFact::own_composite("cell".into(), vec![ProgramValue::pointer(pointer.clone())]);
+    let head = ResourceFact::own_composite(
+        "cell".into(),
+        vec![crate::kernel::test_terms::int32_pointer(pointer.clone())],
+    );
     let caller = ExecutionState::new()
         .with_memory(
             SymbolicMemory::new()
@@ -356,7 +358,7 @@ fn candidate_composite_call_lends_primitive_body_and_recovers_head() {
     let callee = bind_program_function_arguments(
         &caller,
         &function,
-        &[ProgramValue::pointer(pointer.clone())],
+        &[crate::kernel::test_terms::int32_pointer(pointer.clone())],
     )
     .expect("composite reader arguments should bind");
     let transfer = prepare_function_resource_transfer(
@@ -382,7 +384,10 @@ fn candidate_composite_call_lends_primitive_body_and_recovers_head() {
         Err(BorrowRefusal::ActiveDependency)
     );
     assert!(transfer.callee_resources.satisfies_fact(
-        &ResourceFact::view_composite("cell".into(), vec![ProgramValue::pointer(pointer.clone())],),
+        &ResourceFact::view_composite(
+            "cell".into(),
+            vec![crate::kernel::test_terms::int32_pointer(pointer.clone())],
+        ),
         &PureFactContext::new(),
     ));
     let callee_state = callee_state_with_resource_transfer(callee, &transfer);
@@ -413,7 +418,7 @@ fn composite_reader_with_definition(
         ResourceAccessMode::View,
         "cell".into(),
         vec![crate::kernel::program_expression::variable("p")],
-        vec![ProgramType::Int32Pointer],
+        vec![ProgramType::Int32.ptr()],
         ResourceTransferRole::Borrow,
         ResourceStateSource::Entry,
     )
@@ -421,7 +426,7 @@ fn composite_reader_with_definition(
     program_function(
         ProgramType::Int32,
         name,
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         program_return(crate::kernel::program_expression::load(
             crate::kernel::program_expression::variable("p"),
         )),
@@ -438,7 +443,7 @@ fn fact_bearing_cell_definition() -> CompositeResourceDefinition {
     );
     CompositeResourceDefinition::new(
         "cell",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         None,
         false,
         vec![ResourceSpec::owned_memory(segment)],
@@ -448,8 +453,10 @@ fn fact_bearing_cell_definition() -> CompositeResourceDefinition {
 
 fn plan_composite_lend(function: &ProgramFunction) -> Result<(), RuntimeError> {
     let pointer = pointer();
-    let head =
-        ResourceFact::own_composite("cell".into(), vec![ProgramValue::pointer(pointer.clone())]);
+    let head = ResourceFact::own_composite(
+        "cell".into(),
+        vec![crate::kernel::test_terms::int32_pointer(pointer.clone())],
+    );
     let caller = ExecutionState::new()
         .with_memory(
             SymbolicMemory::new()
@@ -457,9 +464,12 @@ fn plan_composite_lend(function: &ProgramFunction) -> Result<(), RuntimeError> {
                 .store(pointer.clone(), int32(7)),
         )
         .with_resource_context(ResourceContext::new().unchecked_with_fact(head));
-    let callee =
-        bind_program_function_arguments(&caller, function, &[ProgramValue::pointer(pointer)])
-            .expect("composite reader arguments should bind");
+    let callee = bind_program_function_arguments(
+        &caller,
+        function,
+        &[crate::kernel::test_terms::int32_pointer(pointer)],
+    )
+    .expect("composite reader arguments should bind");
     prepare_function_resource_transfer(
         &caller,
         &callee,
@@ -506,7 +516,7 @@ fn candidate_composite_with_unstable_facts_is_refused() {
         "candidate_counted_fact_reader",
         CompositeResourceDefinition::authority_control(
             "cell",
-            vec![program_parameter("p", ProgramType::Int32Pointer)],
+            vec![program_parameter("p", ProgramType::Int32.ptr())],
             None,
             vec![ResourceSpec::owned_memory(segment)],
             vec![SpecProposition::Defined(SpecExpression::value(int32(0)))],
@@ -527,7 +537,7 @@ fn cell_definition(end: u32, facts: Vec<SpecProposition>) -> CompositeResourceDe
     );
     CompositeResourceDefinition::new(
         "cell",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         None,
         false,
         vec![ResourceSpec::owned_memory(segment)],
@@ -543,7 +553,7 @@ fn wide_definition(end: u32) -> CompositeResourceDefinition {
     );
     CompositeResourceDefinition::new(
         "wide",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         None,
         false,
         vec![ResourceSpec::owned_memory(segment)],
@@ -562,7 +572,7 @@ fn adapter_reader(
         ResourceAccessMode::View,
         "cell".into(),
         vec![crate::kernel::program_expression::variable("p")],
-        vec![ProgramType::Int32Pointer],
+        vec![ProgramType::Int32.ptr()],
         ResourceTransferRole::Borrow,
         ResourceStateSource::Entry,
     )
@@ -570,7 +580,7 @@ fn adapter_reader(
     program_function(
         ProgramType::Int32,
         name,
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         program_return(crate::kernel::program_expression::load(
             crate::kernel::program_expression::variable("p"),
         )),
@@ -592,7 +602,7 @@ fn adapter_caller(pointer: &Address) -> ExecutionState {
         .with_resource_context(ResourceContext::new().unchecked_with_fact(
             ResourceFact::own_composite(
                 "wide".into(),
-                vec![ProgramValue::pointer(pointer.clone())],
+                vec![crate::kernel::test_terms::int32_pointer(pointer.clone())],
             ),
         ))
 }
@@ -608,7 +618,7 @@ fn plan_adapter_lend(
     let callee = bind_program_function_arguments(
         &caller,
         function,
-        &[ProgramValue::pointer(pointer.clone())],
+        &[crate::kernel::test_terms::int32_pointer(pointer.clone())],
     )
     .expect("adapter reader arguments should bind");
     let transfer = prepare_function_resource_transfer(
@@ -644,7 +654,10 @@ fn candidate_composite_view_is_backed_by_a_covering_owned_composite() {
         .expect("the adapter lend records a borrow plan");
     assert_eq!(plan.stable_views().len(), 1);
     assert!(transfer.callee_resources.satisfies_fact(
-        &ResourceFact::view_composite("cell".into(), vec![ProgramValue::pointer(pointer.clone())]),
+        &ResourceFact::view_composite(
+            "cell".into(),
+            vec![crate::kernel::test_terms::int32_pointer(pointer.clone())]
+        ),
         &PureFactContext::new(),
     ));
     // The whole escrowed frontier is protected, not just the adapted
@@ -659,7 +672,7 @@ fn candidate_composite_view_is_backed_by_a_covering_owned_composite() {
     let callee = bind_program_function_arguments(
         &caller,
         &function,
-        &[ProgramValue::pointer(pointer.clone())],
+        &[crate::kernel::test_terms::int32_pointer(pointer.clone())],
     )
     .expect("adapter reader arguments should bind");
     let callee_state = callee_state_with_resource_transfer(callee, &transfer);
@@ -674,7 +687,10 @@ fn candidate_composite_view_is_backed_by_a_covering_owned_composite() {
         &[],
     )
     .expect("the adapter lend should recover");
-    let head = ResourceFact::own_composite("wide".into(), vec![ProgramValue::pointer(pointer)]);
+    let head = ResourceFact::own_composite(
+        "wide".into(),
+        vec![crate::kernel::test_terms::int32_pointer(pointer)],
+    );
     assert!(resources.satisfies_fact(&head, &PureFactContext::new()));
     assert_eq!(resources.facts(), [head]);
 }
@@ -701,7 +717,7 @@ fn candidate_composite_view_over_an_uncovered_owner_is_refused() {
         diagnostic.subject().resource_fact(),
         Some(&ResourceFact::view_composite(
             "cell".into(),
-            vec![ProgramValue::pointer(pointer())]
+            vec![crate::kernel::test_terms::int32_pointer(pointer())]
         ))
     );
 }
@@ -734,7 +750,10 @@ fn candidate_composite_view_with_an_unestablished_fact_is_refused() {
     };
     assert_eq!(
         assembled.as_ref(),
-        &ResourceFact::view_composite("cell".into(), vec![ProgramValue::pointer(pointer())])
+        &ResourceFact::view_composite(
+            "cell".into(),
+            vec![crate::kernel::test_terms::int32_pointer(pointer())]
+        )
     );
     // The same adapter with a fact the call already establishes is
     // accepted, so the refusal above is the fact check and not the shape.
@@ -763,7 +782,7 @@ fn candidate_composite_view_is_materialized_from_the_caller_frontier() {
     let callee = bind_program_function_arguments(
         &caller,
         &function,
-        &[ProgramValue::pointer(pointer.clone())],
+        &[crate::kernel::test_terms::int32_pointer(pointer.clone())],
     )
     .expect("composite reader arguments should bind");
     let transfer = prepare_function_resource_transfer(
@@ -789,7 +808,10 @@ fn candidate_composite_view_is_materialized_from_the_caller_frontier() {
     );
     assert_eq!(plan.ledger.permits_memory_access(&kept), Ok(()));
     assert!(transfer.callee_resources.satisfies_fact(
-        &ResourceFact::view_composite("cell".into(), vec![ProgramValue::pointer(pointer.clone())]),
+        &ResourceFact::view_composite(
+            "cell".into(),
+            vec![crate::kernel::test_terms::int32_pointer(pointer.clone())]
+        ),
         &PureFactContext::new(),
     ));
     let callee_state = callee_state_with_resource_transfer(callee, &transfer);
@@ -828,14 +850,14 @@ fn view_and_produce_reader(name: &str) -> ProgramFunction {
         ResourceAccessMode::Own,
         "zz_box3".into(),
         vec![crate::kernel::program_expression::variable("p")],
-        vec![ProgramType::Int32Pointer],
+        vec![ProgramType::Int32.ptr()],
         ResourceTransferRole::Produce,
         ResourceStateSource::Post,
     )
     .unwrap();
     let definition = CompositeResourceDefinition::new(
         "zz_box3",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         None,
         false,
         vec![ResourceSpec::owned_memory(segment.clone())],
@@ -844,7 +866,7 @@ fn view_and_produce_reader(name: &str) -> ProgramFunction {
     program_function(
         ProgramType::Int32,
         name,
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         program_return(crate::kernel::program_expression::load(
             crate::kernel::program_expression::variable("p"),
         )),
@@ -892,8 +914,10 @@ fn produced_composite_overlap(error: &RuntimeError) -> bool {
 #[test]
 fn candidate_composite_reader_can_be_called_twice() {
     let pointer = pointer();
-    let head =
-        ResourceFact::own_composite("cell".into(), vec![ProgramValue::pointer(pointer.clone())]);
+    let head = ResourceFact::own_composite(
+        "cell".into(),
+        vec![crate::kernel::test_terms::int32_pointer(pointer.clone())],
+    );
     let caller = ExecutionState::new()
         .with_population_creation_tracking()
         .with_memory(
@@ -906,9 +930,9 @@ fn candidate_composite_reader_can_be_called_twice() {
     let first = execute_program_function_call_paths(
         &caller,
         &function,
-        &[ProgramExpression::value(ProgramValue::pointer(
-            pointer.clone(),
-        ))],
+        &[ProgramExpression::value(
+            crate::kernel::test_terms::int32_pointer(pointer.clone()),
+        )],
         &PureFactContext::new(),
         ExecutionContext::verify_loops(&environment(&function)),
         &mut ExecutionBudget::new(),
@@ -929,9 +953,9 @@ fn candidate_composite_reader_can_be_called_twice() {
     let second = execute_program_function_call_paths(
         after_first,
         &function,
-        &[ProgramExpression::value(ProgramValue::pointer(
-            pointer.clone(),
-        ))],
+        &[ProgramExpression::value(
+            crate::kernel::test_terms::int32_pointer(pointer.clone()),
+        )],
         &PureFactContext::new(),
         ExecutionContext::verify_loops(&environment(&function)),
         &mut ExecutionBudget::new(),
@@ -961,9 +985,9 @@ fn candidate_reader_recovers_owner_for_following_write() {
     let paths = execute_program_function_call_paths(
         &caller_state,
         &function,
-        &[ProgramExpression::value(ProgramValue::pointer(
-            pointer.clone(),
-        ))],
+        &[ProgramExpression::value(
+            crate::kernel::test_terms::int32_pointer(pointer.clone()),
+        )],
         &PureFactContext::new(),
         ExecutionContext::apply_verified_rules(&environment(&function)),
         &mut ExecutionBudget::new(),
@@ -1003,9 +1027,9 @@ fn candidate_direct_reader_recovers_owner_for_following_write() {
     let paths = execute_program_function_paths(
         &caller(&pointer),
         &function,
-        &[ProgramExpression::value(ProgramValue::pointer(
-            pointer.clone(),
-        ))],
+        &[ProgramExpression::value(
+            crate::kernel::test_terms::int32_pointer(pointer.clone()),
+        )],
         &PureFactContext::new(),
         ExecutionContext::verify_loops(&environment(&function)),
         &mut ExecutionBudget::new(),
@@ -1039,7 +1063,9 @@ fn candidate_evidence_rejects_definitionally_equal_resources_with_new_identity()
     let paths = execute_program_function_call_paths(
         &caller_state,
         &function,
-        &[ProgramExpression::value(ProgramValue::pointer(pointer))],
+        &[ProgramExpression::value(
+            crate::kernel::test_terms::int32_pointer(pointer),
+        )],
         &PureFactContext::new(),
         ExecutionContext::apply_verified_rules(&environment(&function)),
         &mut ExecutionBudget::new(),
@@ -1090,7 +1116,9 @@ fn candidate_local_array_view_uses_a_checked_borrow_and_recovers() {
     let paths = execute_program_function_call_paths(
         &caller,
         &function,
-        &[ProgramExpression::value(ProgramValue::pointer(pointer))],
+        &[ProgramExpression::value(
+            crate::kernel::test_terms::int32_pointer(pointer),
+        )],
         &PureFactContext::new(),
         ExecutionContext::verify_loops(&environment(&function)),
         &mut ExecutionBudget::new(),
@@ -1135,7 +1163,9 @@ fn candidate_local_array_view_out_of_bounds_is_refused() {
     let paths = execute_program_function_call_paths(
         &caller,
         &function,
-        &[ProgramExpression::value(ProgramValue::pointer(pointer))],
+        &[ProgramExpression::value(
+            crate::kernel::test_terms::int32_pointer(pointer),
+        )],
         &PureFactContext::new(),
         ExecutionContext::verify_loops(&environment(&function)),
         &mut ExecutionBudget::new(),
@@ -1285,7 +1315,9 @@ fn candidate_inline_reader_uses_the_callers_checked_resources() {
     let paths = execute_program_function_call_paths(
         &caller(&pointer),
         &function,
-        &[ProgramExpression::value(ProgramValue::pointer(pointer))],
+        &[ProgramExpression::value(
+            crate::kernel::test_terms::int32_pointer(pointer),
+        )],
         &PureFactContext::new(),
         ExecutionContext::verify_loops(&environment(&function)),
         &mut ExecutionBudget::new(),
@@ -1305,7 +1337,7 @@ fn candidate_unresolved_return_obligation_refuses_recovery() {
     let pointer = pointer();
     let function = reader("candidate_unresolved_return", false);
     let caller = caller(&pointer);
-    let arguments = vec![ProgramValue::pointer(pointer.clone())];
+    let arguments = vec![crate::kernel::test_terms::int32_pointer(pointer.clone())];
     let callee = bind_program_function_arguments(&caller, &function, &arguments)
         .expect("reader argument should bind");
     let transfer = prepare_function_resource_transfer(
@@ -1358,7 +1390,7 @@ fn candidate_rejects_malformed_ledger_participant_pairs() {
     let callee = bind_program_function_arguments(
         &caller_with_ledger,
         &function,
-        &[ProgramValue::pointer(pointer.clone())],
+        &[crate::kernel::test_terms::int32_pointer(pointer.clone())],
     )
     .expect("reader argument should bind");
     let error = prepare_function_resource_transfer(
@@ -1385,7 +1417,7 @@ fn candidate_rejects_malformed_ledger_participant_pairs() {
     let callee = bind_program_function_arguments(
         &caller_with_participant,
         &function,
-        &[ProgramValue::pointer(pointer)],
+        &[crate::kernel::test_terms::int32_pointer(pointer)],
     )
     .expect("reader argument should bind");
     let error = prepare_function_resource_transfer(
@@ -1412,7 +1444,7 @@ fn candidate_rejects_wrong_callee_participant_on_recovery() {
     let pointer = pointer();
     let function = reader("candidate_wrong_participant", false);
     let caller = caller(&pointer);
-    let arguments = vec![ProgramValue::pointer(pointer.clone())];
+    let arguments = vec![crate::kernel::test_terms::int32_pointer(pointer.clone())];
     let callee = bind_program_function_arguments(&caller, &function, &arguments)
         .expect("reader argument should bind");
     let transfer = prepare_function_resource_transfer(
@@ -1478,7 +1510,7 @@ fn candidate_joint_planner_reuses_one_escrow_for_two_aliases() {
     let callee = bind_program_function_arguments(
         &caller,
         &function,
-        &[ProgramValue::pointer(pointer.clone())],
+        &[crate::kernel::test_terms::int32_pointer(pointer.clone())],
     )
     .expect("reader argument should bind");
     let transfer = prepare_function_resource_transfer(
@@ -1512,7 +1544,7 @@ fn candidate_nested_reader_reborrows_and_restores_outer_view_binding() {
     let outer_template = bind_program_function_arguments(
         &caller,
         &function,
-        &[ProgramValue::pointer(pointer.clone())],
+        &[crate::kernel::test_terms::int32_pointer(pointer.clone())],
     )
     .expect("outer reader arguments should bind");
     let outer_transfer = prepare_function_resource_transfer(
@@ -1530,7 +1562,7 @@ fn candidate_nested_reader_reborrows_and_restores_outer_view_binding() {
     let inner_template = bind_program_function_arguments(
         &outer_callee,
         &function,
-        &[ProgramValue::pointer(pointer.clone())],
+        &[crate::kernel::test_terms::int32_pointer(pointer.clone())],
     )
     .expect("inner reader arguments should bind");
     let inner_transfer = prepare_function_resource_transfer(
@@ -1588,7 +1620,7 @@ fn candidate_nested_call_preserves_outer_view_for_wider_output() {
     let outer_template = bind_program_function_arguments(
         &caller,
         &outer_function,
-        &[ProgramValue::pointer(pointer.clone())],
+        &[crate::kernel::test_terms::int32_pointer(pointer.clone())],
     )
     .expect("outer arguments should bind");
     let outer_transfer = prepare_function_resource_transfer(
@@ -1608,7 +1640,7 @@ fn candidate_nested_call_preserves_outer_view_for_wider_output() {
     let inner_template = bind_program_function_arguments(
         &outer_callee,
         &inner_function,
-        &[ProgramValue::pointer(pointer.clone())],
+        &[crate::kernel::test_terms::int32_pointer(pointer.clone())],
     )
     .expect("inner arguments should bind");
     let inner_transfer = prepare_function_resource_transfer(
@@ -1649,7 +1681,9 @@ fn assert_unbacked_output_rejected(output_start: u32, output_end: u32, name: &st
     let paths = execute_program_function_call_paths(
         &caller_with_owned_end(&pointer, 3, 12),
         &function,
-        &[ProgramExpression::value(ProgramValue::pointer(pointer))],
+        &[ProgramExpression::value(
+            crate::kernel::test_terms::int32_pointer(pointer),
+        )],
         &PureFactContext::new(),
         ExecutionContext::apply_verified_rules(&environment(&function)),
         &mut ExecutionBudget::new(),
@@ -1689,7 +1723,7 @@ fn recover_with_extra_returned_view(
     let callee_template = bind_program_function_arguments(
         &caller,
         &function,
-        &[ProgramValue::pointer(pointer.clone())],
+        &[crate::kernel::test_terms::int32_pointer(pointer.clone())],
     )
     .expect("reader argument should bind");
     let mut transfer = prepare_function_resource_transfer(
@@ -1787,9 +1821,12 @@ fn recover_with_a_carried_view_of_another_block(
                 8,
                 read_only,
             ));
-    let callee_template =
-        bind_program_function_arguments(&caller, &function, &[ProgramValue::pointer(pointer)])
-            .expect("reader argument should bind");
+    let callee_template = bind_program_function_arguments(
+        &caller,
+        &function,
+        &[crate::kernel::test_terms::int32_pointer(pointer)],
+    )
+    .expect("reader argument should bind");
     let mut transfer = prepare_function_resource_transfer(
         &caller,
         &callee_template,
@@ -1988,7 +2025,9 @@ fn assert_mutable_view_effect_result(
     execute_program_function_call_paths(
         &caller_with_owned_end(&pointer, 2, 8),
         &function,
-        &[ProgramExpression::value(ProgramValue::pointer(pointer))],
+        &[ProgramExpression::value(
+            crate::kernel::test_terms::int32_pointer(pointer),
+        )],
         &PureFactContext::new(),
         ExecutionContext::apply_verified_rules(&environment(&function)),
         &mut ExecutionBudget::new(),
@@ -2022,7 +2061,7 @@ fn verified_call_checks_its_writes_against_preexisting_borrows() {
     let function = program_function(
         ProgramType::Void,
         "summary_write",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         program_store(
             parameter,
             crate::kernel::program_expression::int32_literal(9),
@@ -2114,7 +2153,9 @@ fn candidate_rejects_symbolic_same_base_overlapping_effect() {
     let paths = execute_program_function_call_paths(
         &caller_with_owned_end(&pointer, 2, 8),
         &function,
-        &[ProgramExpression::value(ProgramValue::pointer(pointer))],
+        &[ProgramExpression::value(
+            crate::kernel::test_terms::int32_pointer(pointer),
+        )],
         &PureFactContext::new(),
         ExecutionContext::apply_verified_rules(&environment(&function)),
         &mut ExecutionBudget::new(),
@@ -2152,8 +2193,8 @@ fn candidate_rejects_unproved_mutable_effect_separation() {
         ProgramType::Int32,
         "candidate_unknown_effect",
         vec![
-            program_parameter("p", ProgramType::Int32Pointer),
-            program_parameter("q", ProgramType::Int32Pointer),
+            program_parameter("p", ProgramType::Int32.ptr()),
+            program_parameter("q", ProgramType::Int32.ptr()),
         ],
         program_return(crate::kernel::program_expression::load(
             crate::kernel::program_expression::variable("p"),
@@ -2175,8 +2216,8 @@ fn candidate_rejects_unproved_mutable_effect_separation() {
         &caller_with_owned_end(&viewed, 2, 8),
         &function,
         &[
-            ProgramExpression::value(ProgramValue::pointer(viewed)),
-            ProgramExpression::value(ProgramValue::pointer(mutated)),
+            ProgramExpression::value(crate::kernel::test_terms::int32_pointer(viewed)),
+            ProgramExpression::value(crate::kernel::test_terms::int32_pointer(mutated)),
         ],
         &PureFactContext::new(),
         ExecutionContext::apply_verified_rules(&environment(&function)),
@@ -2213,8 +2254,8 @@ fn viewer_and_writer(name: &str) -> ProgramFunction {
         ProgramType::Int32,
         name,
         vec![
-            program_parameter("p", ProgramType::Int32Pointer),
-            program_parameter("q", ProgramType::Int32Pointer),
+            program_parameter("p", ProgramType::Int32.ptr()),
+            program_parameter("q", ProgramType::Int32.ptr()),
         ],
         program_return(crate::kernel::program_expression::load(
             crate::kernel::program_expression::variable("p"),
@@ -2270,8 +2311,8 @@ fn candidate_allows_a_mutable_effect_reserved_from_another_owned_occurrence() {
         &caller,
         &function,
         &[
-            ProgramExpression::value(ProgramValue::pointer(viewed.clone())),
-            ProgramExpression::value(ProgramValue::pointer(mutated.clone())),
+            ProgramExpression::value(crate::kernel::test_terms::int32_pointer(viewed.clone())),
+            ProgramExpression::value(crate::kernel::test_terms::int32_pointer(mutated.clone())),
         ],
         &PureFactContext::new(),
         ExecutionContext::apply_verified_rules(&environment(&function)),
@@ -2328,7 +2369,7 @@ fn candidate_rejects_a_mutable_effect_overlapping_a_view_from_its_own_occurrence
     let function = program_function(
         ProgramType::Int32,
         "candidate_same_occurrence_overlap_effect",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         program_return(crate::kernel::program_expression::load(
             crate::kernel::program_expression::variable("p"),
         )),
@@ -2344,7 +2385,9 @@ fn candidate_rejects_a_mutable_effect_overlapping_a_view_from_its_own_occurrence
     let paths = execute_program_function_call_paths(
         &caller_with_owned_end(&pointer, 2, 8),
         &function,
-        &[ProgramExpression::value(ProgramValue::pointer(pointer))],
+        &[ProgramExpression::value(
+            crate::kernel::test_terms::int32_pointer(pointer),
+        )],
         &PureFactContext::new(),
         ExecutionContext::apply_verified_rules(&environment(&function)),
         &mut ExecutionBudget::new(),
@@ -2390,14 +2433,14 @@ fn composite_reader_with_mutable_range(
         ResourceAccessMode::View,
         "cell".into(),
         vec![crate::kernel::program_expression::variable("p")],
-        vec![ProgramType::Int32Pointer],
+        vec![ProgramType::Int32.ptr()],
         ResourceTransferRole::Borrow,
         ResourceStateSource::Entry,
     )
     .unwrap();
     let definition = CompositeResourceDefinition::new(
         "cell",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         None,
         false,
         vec![ResourceSpec::owned_memory(segment)],
@@ -2406,7 +2449,7 @@ fn composite_reader_with_mutable_range(
     program_function(
         ProgramType::Int32,
         name,
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         program_return(crate::kernel::program_expression::load(
             crate::kernel::program_expression::variable("p"),
         )),
@@ -2432,8 +2475,10 @@ fn composite_mutable_effect_paths(
     name: &str,
 ) -> Vec<FunctionPath> {
     let pointer = pointer();
-    let head =
-        ResourceFact::own_composite("cell".into(), vec![ProgramValue::pointer(pointer.clone())]);
+    let head = ResourceFact::own_composite(
+        "cell".into(),
+        vec![crate::kernel::test_terms::int32_pointer(pointer.clone())],
+    );
     let caller = ExecutionState::new()
         .with_population_creation_tracking()
         .with_memory(
@@ -2446,7 +2491,9 @@ fn composite_mutable_effect_paths(
     execute_program_function_call_paths(
         &caller,
         &function,
-        &[ProgramExpression::value(ProgramValue::pointer(pointer))],
+        &[ProgramExpression::value(
+            crate::kernel::test_terms::int32_pointer(pointer),
+        )],
         &PureFactContext::new(),
         ExecutionContext::apply_verified_rules(&environment(&function)),
         &mut ExecutionBudget::new(),
@@ -2500,7 +2547,9 @@ fn candidate_rejects_mutable_effect_overlapping_a_local_view() {
     let paths = execute_program_function_call_paths(
         &caller,
         &function,
-        &[ProgramExpression::value(ProgramValue::pointer(pointer))],
+        &[ProgramExpression::value(
+            crate::kernel::test_terms::int32_pointer(pointer),
+        )],
         &PureFactContext::new(),
         ExecutionContext::apply_verified_rules(&environment(&function)),
         &mut ExecutionBudget::new(),
@@ -2524,7 +2573,7 @@ fn candidate_nested_reader_rejects_stale_outer_binding() {
     let outer_template = bind_program_function_arguments(
         &caller,
         &function,
-        &[ProgramValue::pointer(pointer.clone())],
+        &[crate::kernel::test_terms::int32_pointer(pointer.clone())],
     )
     .expect("outer reader arguments should bind");
     let outer_transfer = prepare_function_resource_transfer(
@@ -2543,7 +2592,7 @@ fn candidate_nested_reader_rejects_stale_outer_binding() {
     let inner_template = bind_program_function_arguments(
         &outer_callee,
         &function,
-        &[ProgramValue::pointer(pointer)],
+        &[crate::kernel::test_terms::int32_pointer(pointer)],
     )
     .expect("inner reader arguments should bind");
     let result = prepare_function_resource_transfer(
@@ -2571,9 +2620,9 @@ fn candidate_early_return_closes_call_scope() {
     let paths = execute_program_function_call_paths(
         &caller(&pointer),
         &function,
-        &[ProgramExpression::value(ProgramValue::pointer(
-            pointer.clone(),
-        ))],
+        &[ProgramExpression::value(
+            crate::kernel::test_terms::int32_pointer(pointer.clone()),
+        )],
         &PureFactContext::new(),
         ExecutionContext::verify_loops(&environment(&function)),
         &mut ExecutionBudget::new(),
@@ -2649,7 +2698,7 @@ fn token_population_reader(name: &str, population: &str) -> ProgramFunction {
         ResourceAccessMode::Own,
         population.into(),
         vec![crate::kernel::program_expression::variable("p")],
-        vec![ProgramType::Int32Pointer],
+        vec![ProgramType::Int32.ptr()],
         ResourceTransferRole::Consume,
         ResourceStateSource::Entry,
     )
@@ -2665,7 +2714,7 @@ fn token_population_reader(name: &str, population: &str) -> ProgramFunction {
         ProgramType::Int32,
         name,
         vec![
-            program_parameter("p", ProgramType::Int32Pointer),
+            program_parameter("p", ProgramType::Int32.ptr()),
             program_parameter("n", ProgramType::Int32),
         ],
         program_return(crate::kernel::program_expression::load(
@@ -2679,7 +2728,7 @@ fn token_population_reader(name: &str, population: &str) -> ProgramFunction {
     .with_composite_resource_definitions(vec![
         CompositeResourceDefinition::new(
             population,
-            vec![program_parameter("p", ProgramType::Int32Pointer)],
+            vec![program_parameter("p", ProgramType::Int32.ptr())],
             None,
             false,
             Vec::new(),
@@ -2708,7 +2757,7 @@ fn nonnegative_quantity(quantity: Variable) -> PureFactContext {
 fn token_population_unit(population: &str, pointer: &Address) -> ResourceFact {
     ResourceFact::own_composite(
         population.into(),
-        vec![ProgramValue::pointer(pointer.clone())],
+        vec![crate::kernel::test_terms::int32_pointer(pointer.clone())],
     )
 }
 
@@ -2726,7 +2775,7 @@ fn candidate_symbolic_token_population_consume_plans_beside_a_lent_view() {
         .clone()
         .with_resource_context(base.resources().clone().unchecked_with_fact(unit.clone()));
     let arguments = vec![
-        ProgramValue::pointer(pointer.clone()),
+        crate::kernel::test_terms::int32_pointer(pointer.clone()),
         crate::kernel::test_terms::int32_variable_value(4242),
     ];
     let assumptions = nonnegative_quantity(Variable(4242));
@@ -2771,9 +2820,9 @@ fn an_abnormal_sequence_exit_keeps_its_borrow_evidence_under_both_judgments() {
     let function = reader("sequence_exit_reader", false);
     let call = program_call(
         "sequence_exit_reader",
-        vec![ProgramExpression::value(ProgramValue::pointer(
-            pointer.clone(),
-        ))],
+        vec![ProgramExpression::value(
+            crate::kernel::test_terms::int32_pointer(pointer.clone()),
+        )],
     );
     let exits = [
         ("break", program_break()),
@@ -2946,7 +2995,7 @@ fn refused_composite_assembly_retains_the_failed_source_clause() {
         source.bindings,
         vec![(
             String::from("p"),
-            StoredProgramValue::from(ProgramValue::pointer(pointer()))
+            StoredProgramValue::from(crate::kernel::test_terms::int32_pointer(pointer()))
         )]
     );
 }

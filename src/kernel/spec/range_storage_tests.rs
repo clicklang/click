@@ -68,7 +68,7 @@ fn mixed_range_bounds_widen_the_selected_producer_at_its_written_signedness() {
     let _session = crate::kernel::VerificationSession::enter();
     let base = Pointer::new(
         Address::symbolic(Variable(10993612)),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     );
     let end = KernelTerm::variable(KernelType::Program(ProgramType::UInt64), Variable(10993613));
     for (source, spelling) in [

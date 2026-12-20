@@ -351,7 +351,7 @@ mod tests {
             point: None,
             pointer: SpecExpression::value(crate::kernel::ProgramValue::typed_pointer(
                 crate::kernel::Address::null(),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )),
             element_type,
         };

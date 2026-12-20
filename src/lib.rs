@@ -28,6 +28,8 @@ pub use click_kernel::{instrumentation, kernel};
 pub use click_program::{languages, project};
 pub use click_verifier::surface;
 
+pub use click_kernel::{NominalId, TypeId};
+
 pub mod cli;
 pub mod docs;
 pub mod nightly_report;

@@ -626,11 +626,7 @@ fn rewrite_item(
     {
         let close = matching(source, open).expect("checked when the traits were found");
         if local.contains(&path_name(&segments)) {
-            output.extend(object_declaration(
-                object,
-                &source[index].1,
-                [Token::Star, ident("const"), ident("i32")],
-            ));
+            output.extend(object_declaration(object, &source[index].1));
         }
         output.extend(source[index..=open].iter().cloned());
         let mut item = open + 1;

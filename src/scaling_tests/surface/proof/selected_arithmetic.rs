@@ -299,7 +299,7 @@ fn rewrite_history_keys_share_call_carriers_and_keep_state_authority() {
                     point: Some(crate::kernel::ProgramPoint::of_memory(&memory)),
                     pointer: ProgramValue::Pointer(Pointer::new(
                         pointer.clone(),
-                        ProgramType::Int32Pointer,
+                        ProgramType::Int32.ptr(),
                     )),
                     element_type: ProgramType::Int32,
                 }],

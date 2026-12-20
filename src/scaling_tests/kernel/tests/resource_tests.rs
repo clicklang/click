@@ -441,7 +441,7 @@ fn stored_child_arguments_require_owned_memory() {
     arm.children[0].arguments = vec![SpecExpression::ProgramExpression(
         ProgramExpression::TypedLoad {
             pointer: Box::new(crate::kernel::program_expression::variable("p")),
-            value_type: ProgramType::Int32Pointer,
+            value_type: ProgramType::Int32.ptr(),
             volatile: false,
             pointee_constant: false,
             access_class: None,
@@ -497,11 +497,13 @@ fn stored_child_arguments_require_owned_memory() {
     assert!(rewrite(&missing, &definition, &assumptions, false).is_err());
     assert!(rewrite(&open, &unreadable, &assumptions, false).is_err());
     let concrete = Address::new("unowned-link".into(), AddressOffset::constant(0));
-    let concrete_state = state.clone().with_memory(
-        SymbolicMemory::new()
-            .with_block("unowned-link", 8)
-            .store(concrete.clone(), ProgramValue::pointer(Address::null())),
-    );
+    let concrete_state =
+        state
+            .clone()
+            .with_memory(SymbolicMemory::new().with_block("unowned-link", 8).store(
+                concrete.clone(),
+                crate::kernel::test_terms::int32_pointer(Address::null()),
+            ));
     let mut concrete_definition = definition.clone();
     concrete_definition.matched.as_mut().unwrap().arms[1].children[0].arguments =
         vec![SpecExpression::ProgramExpression(
@@ -509,7 +511,7 @@ fn stored_child_arguments_require_owned_memory() {
                 pointer: Box::new(crate::kernel::program_expression::pointer_value(
                     concrete.clone(),
                 )),
-                value_type: ProgramType::Int32Pointer,
+                value_type: ProgramType::Int32.ptr(),
                 volatile: false,
                 pointee_constant: false,
                 access_class: None,
@@ -1181,7 +1183,10 @@ fn exact_owned_resource_satisfies_view_without_entailment_scan() {
 fn nonexact_composite_entailment_ignores_unrelated_instances_of_the_shape() {
     let object = |index: u64| Address::symbolic(Variable(783_000 + index));
     let boxed = |pointer: Address| {
-        ResourceFact::own_composite("boxed".into(), vec![ProgramValue::pointer(pointer)])
+        ResourceFact::own_composite(
+            "boxed".into(),
+            vec![crate::kernel::test_terms::int32_pointer(pointer)],
+        )
     };
     let alias = Address::symbolic(Variable(782_999));
     let work = [16u64, 64, 256].map(|size| {
@@ -1189,8 +1194,8 @@ fn nonexact_composite_entailment_ignores_unrelated_instances_of_the_shape() {
             .unchecked_with_facts((0..size).map(|index| boxed(object(index))));
         let assumptions = PureFactContext::new().assume_condition_field(
             StoredConditionTerm::reduced_pointer_equal(
-                &Pointer::new(alias.clone(), ProgramType::Int32Pointer),
-                &Pointer::new(object(size - 1), ProgramType::Int32Pointer),
+                &Pointer::new(alias.clone(), ProgramType::Int32.ptr()),
+                &Pointer::new(object(size - 1), ProgramType::Int32.ptr()),
             ),
             true,
         );
@@ -2116,7 +2121,7 @@ fn symbolic_same_block_ranges_emit_no_pairs_with_near_linear_work() {
 fn composite_exposure_finds_held_cells_by_structure_near_linearly() {
     let definition = CompositeResourceDefinition::new(
         "cell",
-        vec![program_parameter("item", ProgramType::Int32Pointer)],
+        vec![program_parameter("item", ProgramType::Int32.ptr())],
         None,
         false,
         vec![ResourceSpec::owned_memory(MemorySegment {
@@ -2142,7 +2147,7 @@ fn composite_exposure_finds_held_cells_by_structure_near_linearly() {
             let context = ResourceContext::new().unchecked_with_facts((0..size).map(|index| {
                 ResourceFact::own_composite(
                     "cell".to_string(),
-                    vec![ProgramValue::pointer(pointer(index))],
+                    vec![crate::kernel::test_terms::int32_pointer(pointer(index))],
                 )
             }));
             let mut assumptions = PureFactContext::new();
@@ -2493,12 +2498,17 @@ fn dependent_resource_clause_work_scales_with_dependency_nodes() {
     let pointer = |index: usize| {
         Address::new(
             AddressBase::Concrete(format!("dependency-{index}")),
-            AddressOffset::constant((index as i64) * 4),
+            AddressOffset::constant(
+                index as i64 * i64::from(ProgramType::Int32.ptr().byte_width()),
+            ),
         )
     };
     let load = |pointer: Address| ProgramExpression::TypedLoad {
-        pointer: Box::new(crate::kernel::program_expression::pointer_value(pointer)),
-        value_type: ProgramType::Int32Pointer,
+        pointer: Box::new(crate::kernel::program_expression::typed_pointer_value(
+            pointer,
+            ProgramType::Int32.ptr().ptr(),
+        )),
+        value_type: ProgramType::Int32.ptr(),
         volatile: false,
         pointee_constant: false,
         access_class: None,
@@ -2511,7 +2521,10 @@ fn dependent_resource_clause_work_scales_with_dependency_nodes() {
             let memory = pointers
                 .windows(2)
                 .fold(SymbolicMemory::new(), |memory, pair| {
-                    memory.store(pair[0].clone(), ProgramValue::pointer(pair[1].clone()))
+                    memory.store(
+                        pair[0].clone(),
+                        crate::kernel::test_terms::int32_pointer(pair[1].clone()),
+                    )
                 });
             let state = ExecutionState::new().with_memory(memory);
             // Clause 0 is the only initially readable provider.  Put it last
@@ -2523,7 +2536,10 @@ fn dependent_resource_clause_work_scales_with_dependency_nodes() {
                 .chain(std::iter::once(0))
                 .map(|index| {
                     let base = if index == 0 {
-                        crate::kernel::program_expression::pointer_value(pointers[index].clone())
+                        crate::kernel::program_expression::typed_pointer_value(
+                            pointers[index].clone(),
+                            ProgramType::Int32.ptr().ptr(),
+                        )
                     } else {
                         load(pointers[index - 1].clone())
                     };
@@ -2533,7 +2549,7 @@ fn dependent_resource_clause_work_scales_with_dependency_nodes() {
                         base,
                         start: crate::kernel::program_expression::int32_literal(0),
                         end: crate::kernel::program_expression::int32_literal(1),
-                        element_width: 4,
+                        element_width: ProgramType::Int32.ptr().byte_width(),
                         guard: None,
                     })
                 })
@@ -2766,7 +2782,7 @@ fn returned_scalar_and_bytewise_padding_rejoin_over_symbolic_objects() {
 fn frame_queries_ignore_folded_compositions_until_explicitly_opened() {
     let definition = CompositeResourceDefinition::new(
         "cell",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         None,
         false,
         vec![ResourceSpec::owned_memory(MemorySegment {
@@ -2790,7 +2806,7 @@ fn frame_queries_ignore_folded_compositions_until_explicitly_opened() {
             let head = |index| {
                 ResourceFact::own_composite(
                     "cell".into(),
-                    vec![ProgramValue::pointer(pointer(index))],
+                    vec![crate::kernel::test_terms::int32_pointer(pointer(index))],
                 )
             };
             let composition = |left, right| {
@@ -2891,7 +2907,7 @@ fn first_pass_resource_section_does_not_expand_the_frame() {
     };
     let cell = CompositeResourceDefinition::new(
         "cell",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         None,
         false,
         vec![ResourceSpec::owned_memory(MemorySegment {
@@ -2908,7 +2924,7 @@ fn first_pass_resource_section_does_not_expand_the_frame() {
     let produced = ResourceSpec::owned_memory(MemorySegment {
         uninitialized: false,
         value_runs: Default::default(),
-        base: ProgramExpression::value(ProgramValue::pointer(pointer(0))),
+        base: ProgramExpression::value(crate::kernel::test_terms::int32_pointer(pointer(0))),
         start: crate::kernel::program_expression::int32_literal(0),
         end: crate::kernel::program_expression::int32_literal(1),
         element_width: 4,
@@ -2922,7 +2938,7 @@ fn first_pass_resource_section_does_not_expand_the_frame() {
             let frame = ResourceContext::new().unchecked_with_facts((1..=held).map(|index| {
                 ResourceFact::own_composite(
                     "cell".to_string(),
-                    vec![ProgramValue::pointer(pointer(index))],
+                    vec![crate::kernel::test_terms::int32_pointer(pointer(index))],
                 )
             }));
             let state = ExecutionState::new().with_resource_context(frame);
@@ -3372,7 +3388,7 @@ fn checked_child_read_definitions_scale_with_exchanges_not_ambient_facts() {
     arm.children[0].arguments = vec![SpecExpression::ProgramExpression(
         ProgramExpression::TypedLoad {
             pointer: Box::new(crate::kernel::program_expression::variable("p")),
-            value_type: ProgramType::Int32Pointer,
+            value_type: ProgramType::Int32.ptr(),
             volatile: false,
             pointee_constant: false,
             access_class: None,

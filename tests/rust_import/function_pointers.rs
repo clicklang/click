@@ -25,11 +25,7 @@ fn callable_signature_mismatch_displays_both_signatures() {
         "{}",
         error.message()
     );
-    assert!(
-        !error.message().contains("FunctionPointer("),
-        "{}",
-        error.message()
-    );
+    assert!(!error.message().contains("Pointer("), "{}", error.message());
 }
 
 // `apply` calls through `f` under the contract it requires of `f`, `relay`

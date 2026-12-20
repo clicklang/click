@@ -1393,12 +1393,13 @@ mod tests {
                 Address::symbolic(Variable(id + 2)).shared().clone(),
             )
         };
-        let function_type = ProgramType::FunctionPointer(ProgramType::function_pointer_signature(
+        let function_type = ProgramType::Function(ProgramType::function_pointer_signature(
             ProgramType::Void,
             &[],
-        ));
+        ))
+        .ptr();
         let value = root(303_010, function_type);
-        let address = root(303_011, ProgramType::VoidPointer);
+        let address = root(303_011, ProgramType::Void.ptr());
         let trace = TraceLoad {
             target: "callback".into(),
             value: ExecutionValue::Shared(value.clone()).into(),

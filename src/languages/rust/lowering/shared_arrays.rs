@@ -22,19 +22,31 @@ fn remaining(fields: &SliceIteratorFields) -> ProgramExpression {
     )))
 }
 
-pub(super) struct SliceIteratorStorage {
-    pub(super) element: ProgramType,
-    /// The thin type of the slice's data pointer, `&T`.
-    pointer_type: ProgramType,
-    pub(super) fields: SliceIteratorFields,
+impl SliceIteratorFields {
+    fn slice_type(&self) -> ProgramType {
+        self.slice
+            .program_type()
+            .expect("typed slice iterator field")
+    }
+
+    pub(super) fn element(&self) -> ProgramType {
+        self.slice_type()
+            .slice_element()
+            .expect("wide slice iterator field")
+    }
 }
 
 pub(super) struct SliceIteratorOptionStorage {
-    element: ProgramType,
-    /// The thin type of the element's reference, `&T`.
-    pointer_type: ProgramType,
     pub(super) tag: BindingName,
     pub(super) pointer: BindingName,
+}
+
+impl SliceIteratorOptionStorage {
+    fn pointer_type(&self) -> ProgramType {
+        self.pointer
+            .program_type()
+            .expect("typed iterator option field")
+    }
 }
 
 /// Move the iterator on by one element: the slice after its first.
@@ -73,7 +85,7 @@ impl Context<'_> {
     pub(super) fn shared_array_iterator(
         &self,
         name: &MirLocalId,
-    ) -> Result<&SliceIteratorStorage, String> {
+    ) -> Result<&SliceIteratorFields, String> {
         self.shared_array_iterators
             .get(name)
             .ok_or_else(|| "unknown shared iterator".into())
@@ -99,20 +111,12 @@ impl Context<'_> {
         if !element.is_integer() {
             return Err("shared array iterator requires an integer element".into());
         }
-        let element = scalar_type(element)?;
-        let pointer_type = element
-            .pointer_type()
-            .ok_or("an integer with no pointer type")?
-            .to_kernel_type();
-        let element = element.to_kernel_type();
+        let element = scalar_type(element)?.to_kernel_type();
         if !self.locals.insert(name.clone()) {
             return Err("shared iterator state identity collision".into());
         }
         if !option {
-            let slice_type = ProgramType::SlicePointer(
-                crate::kernel::SliceElement::of_thin_pointer_type(pointer_type)
-                    .ok_or("shared array iterator requires a scalar element")?,
-            );
+            let slice_type = element.slice().ptr();
             let slice = BindingName::from(LocalBindingId::slice_iterator_slice(
                 owner.clone(),
                 ordinal,
@@ -120,12 +124,8 @@ impl Context<'_> {
             ));
             self.shared_array_iterators.insert(
                 name.clone(),
-                SliceIteratorStorage {
-                    element,
-                    pointer_type,
-                    fields: SliceIteratorFields {
-                        slice: slice.clone(),
-                    },
+                SliceIteratorFields {
+                    slice: slice.clone(),
                 },
             );
             return Ok(program_declare_with_all_qualifiers(
@@ -133,6 +133,7 @@ impl Context<'_> {
             ));
         }
 
+        let pointer_type = element.ptr();
         let [tag, pointer] = LocalBindingId::iterator_option_fields(owner, ordinal, pointer_type)
             .map(BindingName::from);
         let result = program_seq(
@@ -152,15 +153,8 @@ impl Context<'_> {
                 true,
             ),
         );
-        self.shared_array_options.insert(
-            name.clone(),
-            SliceIteratorOptionStorage {
-                element,
-                pointer_type,
-                tag,
-                pointer,
-            },
-        );
+        self.shared_array_options
+            .insert(name.clone(), SliceIteratorOptionStorage { tag, pointer });
         Ok(result)
     }
 
@@ -170,29 +164,25 @@ impl Context<'_> {
         target: &MirLocalId,
         source: &E,
     ) -> Result<ProgramStatement, String> {
-        let state = self.shared_array_iterator(target)?;
-        let expected = state.element;
-        let thin_type = state.pointer_type;
-        let fields = state.fields.clone();
-        let (pointer, length, element) = self.indexed_parts(source)?;
-        if element != expected {
-            return Err("shared array iterator source element mismatch".into());
-        }
-        let (p_capture, p) = self.capture_operand(
-            pointer,
-            &Type::Reference {
-                mutable: false,
-                pointee: Box::new(
-                    indexed_element_type(element)
-                        .ok_or("shared array iterator requires an integer element")?,
-                ),
-            },
-        )?;
-        let (l_capture, l) = self.capture_operand(length, &Type::Usize)?;
-        Ok(program_seq(
-            program_seq(p_capture, l_capture),
-            program_assign(fields.slice, slice_value(p, thin_type, l, true)),
-        ))
+        let fields = self.shared_array_iterator(target)?.clone();
+        let ty = fields.slice_type();
+        let value = match self.indexed_source(source)? {
+            IndexedSource::Slice(value, actual) if actual == ty => {
+                reference_view(value, ty, false, true)
+            }
+            IndexedSource::Array {
+                pointer,
+                length,
+                element,
+            } if element == fields.element() => slice_value(
+                pointer,
+                element.ptr(),
+                crate::kernel::program_expression::uint64_literal(length),
+                true,
+            ),
+            _ => return Err("shared array iterator source element mismatch".into()),
+        };
+        Ok(program_assign(fields.slice, value))
     }
 
     /// Whether `next` yields: the slice it covers is not empty.
@@ -202,7 +192,7 @@ impl Context<'_> {
     ) -> Result<ProgramExpression, String> {
         Ok(crate::kernel::program_expression::less_than(
             crate::kernel::program_expression::uint64_literal(0),
-            remaining(&self.shared_array_iterator(iterator)?.fields),
+            remaining(self.shared_array_iterator(iterator)?),
         ))
     }
 
@@ -216,11 +206,11 @@ impl Context<'_> {
         let source_fields = self.shared_array_iterators.get(source);
         if let (Some(destination), Some(origin)) = (target_fields, source_fields)
             && target != source
-            && destination.element == origin.element
+            && destination.slice_type() == origin.slice_type()
         {
             return Ok(program_assign(
-                destination.fields.slice.clone(),
-                variable(origin.fields.slice.clone()),
+                destination.slice.clone(),
+                variable(origin.slice.clone()),
             ));
         }
         Err("invalid shared iterator move".into())
@@ -240,9 +230,8 @@ impl Context<'_> {
         match (option, payload) {
             (Some(option), None) => self.shared_array_next_with(iterator, option, program_skip()),
             (None, Some((payload, payload_type))) => {
-                let state = self.shared_array_iterator(iterator)?;
-                let fields = state.fields.clone();
-                let element = state.element;
+                let fields = self.shared_array_iterator(iterator)?.clone();
+                let element = fields.element();
                 if taken == Some(false) {
                     return Ok(program_skip());
                 }
@@ -257,7 +246,7 @@ impl Context<'_> {
             }
             // When nothing reads the result, only a yielding arm moves on.
             (None, None) if taken.is_some() => {
-                let fields = &self.shared_array_iterator(iterator)?.fields;
+                let fields = self.shared_array_iterator(iterator)?;
                 Ok(if taken == Some(true) {
                     advance(fields)
                 } else {
@@ -301,7 +290,7 @@ impl Context<'_> {
         let Some(index) = self.enumerate_fields.get(option) else {
             return Ok((check, reference));
         };
-        let tuple_type = tuples::program_tuple_type(&[ProgramType::UInt64, storage.pointer_type]);
+        let tuple_type = tuples::program_tuple_type(&[ProgramType::UInt64, storage.pointer_type()]);
         Ok((
             check,
             tuples::tuple_value(tuple_type, 2, vec![variable(index), reference]),
@@ -320,16 +309,18 @@ impl Context<'_> {
             .shared_array_iterators
             .get(iterator)
             .zip(self.shared_array_options.get(option))
-            .filter(|(state, destination)| state.element == destination.element)
+            .filter(|(state, destination)| {
+                state.slice_type().slice_data_type() == destination.pointer_type()
+            })
         else {
             return Err("shared iterator Option element mismatch".into());
         };
         use crate::kernel::program_expression::int32_literal;
         let mut some = program_assign(destination.tag.clone(), int32_literal(1));
         for statement in [
-            program_assign(destination.pointer.clone(), cursor(&state.fields)),
+            program_assign(destination.pointer.clone(), cursor(state)),
             yielded,
-            advance(&state.fields),
+            advance(state),
         ] {
             some = program_seq(some, statement);
         }

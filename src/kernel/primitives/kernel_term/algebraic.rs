@@ -457,11 +457,11 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = Pointer::new(
             Address::symbolic(Variable(999620)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let make = |pointer| {
             let mut source = KernelMatch::test_scrutinee(vec![
-                AlgebraicValueType::Program(ProgramType::Int32Pointer),
+                AlgebraicValueType::Program(ProgramType::Int32.ptr()),
                 AlgebraicValueType::Program(ProgramType::Int32),
             ]);
             source.node = AlgebraicTermNode::Constructor {
@@ -482,7 +482,7 @@ mod tests {
                 &[
                     AlgebraicValue::Program(ProgramValue::Pointer(Pointer::new(
                         Address::symbolic(Variable(999623)),
-                        ProgramType::Int32Pointer,
+                        ProgramType::Int32.ptr(),
                     ))),
                     AlgebraicValue::Program(roots::int32_variable_value(999624)),
                 ],
@@ -540,13 +540,13 @@ mod tests {
         let pointer = || {
             Pointer::new(
                 Address::symbolic(Variable(999600)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )
         };
         let values = [pointer(), pointer()].map(|pointer| {
             let mut value = KernelMatch::test_scrutinee(vec![
                 AlgebraicValueType::Integer,
-                AlgebraicValueType::Program(ProgramType::Int32Pointer),
+                AlgebraicValueType::Program(ProgramType::Int32.ptr()),
             ]);
             value.node = AlgebraicTermNode::Constructor {
                 variant: "Arm".into(),
@@ -659,7 +659,7 @@ impl KernelTerm {
                     ty,
                 ));
             }
-            (KernelType::Program(ty), _) if ty.is_pointer() || ty.is_slice_pointer() => {
+            (KernelType::Program(ty), _) if ty.is_pointer() => {
                 if let Some(pointer) = self.pointer_payload() {
                     pointer.node().address.offset().visit_root_while(|node| {
                         if let Some(index) = node.index() {
@@ -735,7 +735,7 @@ mod algebraic_root_walk_tests {
         let mut term = KernelMatch::test_scrutinee(vec![
             AlgebraicValueType::Program(ProgramType::Int32),
             AlgebraicValueType::Program(ProgramType::Bool),
-            AlgebraicValueType::Program(ProgramType::Int32Pointer),
+            AlgebraicValueType::Program(ProgramType::Int32.ptr()),
         ]);
         let pointer = Pointer::new(
             Address::symbolic(Variable(997_602)).offset_by_shared_elements(
@@ -743,7 +743,7 @@ mod algebraic_root_walk_tests {
                     .retain(MachineIntegerType::Int32),
                 4,
             ),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         term.node = AlgebraicTermNode::Constructor {
             variant: "Arm".into(),

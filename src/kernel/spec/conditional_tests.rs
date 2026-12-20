@@ -362,7 +362,7 @@ fn pointer_comparisons_preserve_written_operands_under_either_guard_fact() {
     let _session = VerificationSession::enter();
     let state = ExecutionState::new()
         .with_local("x", crate::kernel::test_terms::int32_variable_value(998130));
-    let pointer = |id| Pointer::new(Address::symbolic(Variable(id)), ProgramType::Int32Pointer);
+    let pointer = |id| Pointer::new(Address::symbolic(Variable(id)), ProgramType::Int32.ptr());
     let expr = |id| SpecExpression::value(ProgramValue::Pointer(pointer(id)));
     let choice = SpecExpression::If {
         condition: Box::new(SpecProposition::Comparison {
@@ -426,7 +426,7 @@ fn pointer_comparisons_preserve_written_operands_under_either_guard_fact() {
                     yes.old_pointer_value(),
                     Some(&ProgramValue::Pointer(Pointer::new(
                         Address::null(),
-                        ProgramType::Int32Pointer
+                        ProgramType::Int32.ptr()
                     )))
                 );
                 assert_eq!(
@@ -441,7 +441,7 @@ fn pointer_comparisons_preserve_written_operands_under_either_guard_fact() {
 #[test]
 fn undecided_pointer_cases_substitute_full_values_but_never_grant_them() {
     let _session = VerificationSession::enter();
-    let ty = ProgramType::Int32Pointer;
+    let ty = ProgramType::Int32.ptr();
     let pointer = |id| Pointer::new(Address::symbolic(Variable(id)), ty);
     let (p, q, r) = (pointer(998140), pointer(998141), pointer(998142));
     let null = Pointer::new(Address::null(), ty);
@@ -485,7 +485,7 @@ fn pointer_conditional_handoffs_keep_selected_roots_metadata_and_refusals() {
     let _session = VerificationSession::enter();
     let pointer = Pointer::new(
         Address::symbolic(Variable(1026100)),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     );
     let native = SpecValue::Native(ProgramValue::Pointer(pointer.clone()));
     let shared = native.clone().retain_pointer_result();
@@ -502,7 +502,7 @@ fn pointer_conditional_handoffs_keep_selected_roots_metadata_and_refusals() {
     );
     let distinct = SpecValue::Native(ProgramValue::Pointer(Pointer::new(
         Address::symbolic(Variable(1026102)),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     )));
     // Logical equality of addresses does not imply identical access metadata.
     for other in [&other_payload, &distinct] {
@@ -511,7 +511,7 @@ fn pointer_conditional_handoffs_keep_selected_roots_metadata_and_refusals() {
         assert_eq!(yes, &shared.common_operand());
         assert_eq!(no, &other.common_operand());
         assert_ne!(yes, no);
-        assert_eq!(choice.program_type(), ProgramType::Int32Pointer);
+        assert_eq!(choice.program_type(), ProgramType::Int32.ptr());
     }
     for left in [native.clone(), shared.clone()] {
         for right in [

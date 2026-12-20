@@ -74,7 +74,7 @@ fn call_argument_paths_retain_shared_prefixes_without_exporting() {
 
         // The declared pointer origin selects only argument 1. Determining a
         // null result must not materialize the unrelated exponential DAG.
-        let null = ProgramValue::Pointer(Pointer::new(Address::null(), ProgramType::Int32Pointer));
+        let null = ProgramValue::Pointer(Pointer::new(Address::null(), ProgramType::Int32.ptr()));
         let arguments = [
             argument,
             SpecPureFunctionArgument::Value(SpecExpression::value(null.clone())),
@@ -91,9 +91,9 @@ fn call_argument_paths_retain_shared_prefixes_without_exporting() {
                     "selected_origin".into(),
                     vec![
                         KernelType::Program(ProgramType::UInt32),
-                        KernelType::Program(ProgramType::Int32Pointer),
+                        KernelType::Program(ProgramType::Int32.ptr()),
                     ],
-                    KernelType::Program(ProgramType::Int32Pointer),
+                    KernelType::Program(ProgramType::Int32.ptr()),
                 )
                 .unwrap()
                 .bind(arguments.to_vec())

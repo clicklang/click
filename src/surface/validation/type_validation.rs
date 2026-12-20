@@ -216,12 +216,14 @@ fn validate_proposition_expression_types_one(
         // `is_a<T>(p)` is about the object a pointer points to.
         SyntaxProposition::IsA { pointer, .. } => {
             match infer_contract_expression_type(pointer, variables, click_functions, context)? {
-                Some(pointer_type) if !pointer_type.is_pointer() => Err(ClickError::new(format!(
-                    "{context}: `is_a<T>(p)` expects a C pointer `p`, got `{}`",
-                    crate::surface::validation::describe_click_type(&ClickType::Program(
-                        pointer_type
-                    ))
-                ))),
+                Some(pointer_type) if !pointer_type.is_thin_pointer() => {
+                    Err(ClickError::new(format!(
+                        "{context}: `is_a<T>(p)` expects a C pointer `p`, got `{}`",
+                        crate::surface::validation::describe_click_type(&ClickType::Program(
+                            pointer_type
+                        ))
+                    )))
+                }
                 _ => Ok(()),
             }
         }
@@ -620,8 +622,7 @@ fn validate_scoped_integer_proposition_one(
             let previous_c = variables.remove(name);
             let previous_integer = integer_bindings.remove(name);
             match click_type {
-                ClickType::Program(interface_type)
-                | ClickType::CObjectPointer { interface_type, .. } => {
+                ClickType::Program(interface_type) => {
                     variables.insert(name.clone(), *interface_type);
                 }
                 ClickType::Integer => {
@@ -1139,17 +1140,10 @@ fn spec_value_matches_click_type(actual: &SpecValueType, expected: &ClickType) -
         (SpecValueType::Function(actual), expected @ ClickType::Function { .. }) => {
             actual == expected
         }
-        (SpecValueType::Scalar(None), ClickType::Program(_) | ClickType::CObjectPointer { .. }) => {
-            true
+        (SpecValueType::Scalar(None), ClickType::Program(_)) => true,
+        (SpecValueType::Scalar(Some(actual)), ClickType::Program(expected)) => {
+            click_types_compatible(*actual, *expected)
         }
-        (
-            SpecValueType::Scalar(Some(actual)),
-            ClickType::Program(expected)
-            | ClickType::CObjectPointer {
-                interface_type: expected,
-                ..
-            },
-        ) => click_types_compatible(*actual, *expected),
         (SpecValueType::Integer, ClickType::Integer) => true,
         (SpecValueType::Algebraic(actual), ClickType::Algebraic(expected)) => actual == expected,
         _ => false,
@@ -1203,7 +1197,7 @@ pub(super) fn narrow_arithmetic_value_type(
                 // An operand of another machine type: a conversion that can
                 // change its value is written.
                 SpecValueType::Scalar(Some(actual))
-                    if !actual.is_pointer()
+                    if !actual.is_thin_pointer()
                         && !matches!(
                             actual,
                             InterfaceType::Float32 | InterfaceType::Float64 | InterfaceType::Bool
@@ -1277,7 +1271,6 @@ pub(super) fn with_function_parameter_types<T>(
                     .iter()
                     .map(|ty| ClickFunctionParameterType {
                         click_type: ty.clone(),
-                        object_pointer_type: None,
                     })
                     .collect(),
             };
@@ -1828,17 +1821,10 @@ impl ScopedSpecTypes<'_> {
                         // parameter, in a pure function exactly as in a resource
                         // argument.
                         ClickType::Program(expected)
-                        | ClickType::CObjectPointer {
-                            interface_type: expected,
-                            ..
-                        } if crate::surface::lowering::argument_is_null_pointer_constant(
-                            argument, *expected,
-                        ) => {}
-                        ClickType::Program(expected)
-                        | ClickType::CObjectPointer {
-                            interface_type: expected,
-                            ..
-                        } => {
+                            if crate::surface::lowering::argument_is_null_pointer_constant(
+                                argument, *expected,
+                            ) => {}
+                        ClickType::Program(expected) => {
                             if matches!(&actual, SpecValueType::Integer) {
                                 return Err(ClickError::new(format!(
                                     "function `{name}` argument {index} expects {}, got Integer in {context}",
@@ -1864,8 +1850,10 @@ impl ScopedSpecTypes<'_> {
                     && matches!(
                         function.return_type,
                         ClickType::Program(
-                            InterfaceType::ParameterPointer(_)
-                                | InterfaceType::Slice(crate::kernel::SliceElement::Parameter(_))
+                            InterfaceType::Pointer(interned!(InterfaceType::Parameter(_)))
+                                | InterfaceType::Pointer(interned!(InterfaceType::Slice(
+                                    interned!(InterfaceType::Parameter(_))
+                                )))
                         )
                     )
                 {
@@ -2078,10 +2066,7 @@ impl ScopedSpecTypes<'_> {
                 ClickType::Integer => {
                     body_integer_bindings.insert(name.clone());
                 }
-                ClickType::Program(ty)
-                | ClickType::CObjectPointer {
-                    interface_type: ty, ..
-                } => {
+                ClickType::Program(ty) => {
                     body_variables.insert(name.clone(), *ty);
                 }
                 _ => unreachable!(),
@@ -2098,14 +2083,9 @@ impl ScopedSpecTypes<'_> {
             (ClickType::Integer, _) => Err(ClickError::new(format!(
                 "range fold body must preserve Integer accumulator in {context}"
             ))),
-            (
-                ClickType::Program(initial)
-                | ClickType::CObjectPointer {
-                    interface_type: initial,
-                    ..
-                },
-                SpecValueType::Scalar(body),
-            ) if body.is_none_or(|body| click_types_compatible(initial, body)) => {
+            (ClickType::Program(initial), SpecValueType::Scalar(body))
+                if body.is_none_or(|body| click_types_compatible(initial, body)) =>
+            {
                 Ok(SpecValueType::Scalar(Some(initial)))
             }
             _ => Err(ClickError::new(format!(
@@ -2274,11 +2254,15 @@ fn validate_comparison_expression_types_without_lambda(
         (SpecValueType::Scalar(left_type), SpecValueType::Scalar(right_type)) => {
             // A string slice is no byte slice: `str::as_bytes` gives its
             // bytes as one (`design/rust-slice-values.md`, "String slices").
-            let string = |ty: Option<InterfaceType>| {
-                ty == Some(InterfaceType::Slice(crate::kernel::SliceElement::Str))
-            };
-            if let (Some(InterfaceType::Slice(_)), Some(InterfaceType::Slice(_))) =
-                (left_type, right_type)
+            let string = |ty: Option<InterfaceType>| ty == Some(InterfaceType::Str.ptr());
+            if let (
+                Some(InterfaceType::Pointer(
+                    interned!(InterfaceType::Slice(_) | InterfaceType::Str),
+                )),
+                Some(InterfaceType::Pointer(
+                    interned!(InterfaceType::Slice(_) | InterfaceType::Str),
+                )),
+            ) = (left_type, right_type)
                 && string(left_type) != string(right_type)
             {
                 return Err(ClickError::new(format!(
@@ -2288,8 +2272,8 @@ fn validate_comparison_expression_types_without_lambda(
                 )));
             }
             if let (Some(left_type), Some(right_type)) = (left_type, right_type)
-                && left_type.to_kernel_type().is_pointer()
-                && right_type.to_kernel_type().is_pointer()
+                && left_type.to_kernel_type().is_thin_pointer()
+                && right_type.to_kernel_type().is_thin_pointer()
                 && !left_type
                     .to_kernel_type()
                     .pointer_types_compatible(right_type.to_kernel_type())
@@ -2605,11 +2589,8 @@ fn return_type_needs_instantiation(click_type: &ClickType) -> bool {
     match click_type {
         ClickType::Proposition => false,
         ClickType::Resource => false,
-        ClickType::Parameter(_)
-        | ClickType::Program(
-            InterfaceType::ParameterPointer(_)
-            | InterfaceType::Slice(crate::kernel::SliceElement::Parameter(_)),
-        ) => true,
+        ClickType::Parameter(_) => true,
+        ClickType::Program(ty) => ty.element_parameter().is_some(),
         ClickType::Function { parameters, result } => {
             parameters.iter().any(return_type_needs_instantiation)
                 || return_type_needs_instantiation(result)
@@ -2618,7 +2599,7 @@ fn return_type_needs_instantiation(click_type: &ClickType) -> bool {
             .arguments
             .iter()
             .any(return_type_needs_instantiation),
-        ClickType::Program(_) | ClickType::CObjectPointer { .. } | ClickType::Integer => false,
+        ClickType::Integer => false,
     }
 }
 
@@ -2631,9 +2612,7 @@ fn function_result_type(ty: &ClickType) -> Result<SpecValueType, ClickError> {
             ));
         }
         ClickType::Integer => SpecValueType::Integer,
-        ClickType::Program(interface_type) | ClickType::CObjectPointer { interface_type, .. } => {
-            SpecValueType::Scalar(Some(*interface_type))
-        }
+        ClickType::Program(interface_type) => SpecValueType::Scalar(Some(*interface_type)),
         ClickType::Algebraic(application) => SpecValueType::Algebraic(application.clone()),
         ClickType::Function { .. } | ClickType::Parameter(_) => SpecValueType::Scalar(None),
     })
@@ -2706,10 +2685,7 @@ fn infer_spec_value_type(
             } {
                 ClickType::Proposition => SpecValueType::Proposition,
                 ClickType::Integer => SpecValueType::Integer,
-                ClickType::Program(ty)
-                | ClickType::CObjectPointer {
-                    interface_type: ty, ..
-                } => SpecValueType::Scalar(Some(ty)),
+                ClickType::Program(ty) => SpecValueType::Scalar(Some(ty)),
                 ClickType::Algebraic(ty) => SpecValueType::Algebraic(ty),
                 ty @ ClickType::Function { .. } => SpecValueType::Function(ty),
                 ClickType::Parameter(_) | ClickType::Resource => SpecValueType::Scalar(None),
@@ -3359,18 +3335,6 @@ pub(in crate::surface) fn describe_click_type(click_type: &ClickType) -> String 
         ),
         ClickType::Parameter(name) => name.clone(),
         ClickType::Program(interface_type) => describe_interface_type(*interface_type),
-        ClickType::CObjectPointer {
-            interface_type,
-            struct_name,
-        } => format!(
-            "struct {struct_name}{}",
-            "*".repeat(
-                describe_interface_type(*interface_type)
-                    .chars()
-                    .filter(|ch| *ch == '*')
-                    .count()
-            )
-        ),
         ClickType::Integer => "Integer".to_string(),
         ClickType::Algebraic(application)
             if crate::surface::tuples::arity(&application.name).is_some() =>
@@ -3432,11 +3396,12 @@ pub(in crate::surface) fn click_argument_types_compatible(
     matches!(
         (actual, expected),
         (
-            InterfaceType::CharPointer(_)
-                | InterfaceType::CharArray(_, _)
-                | InterfaceType::Int8Pointer
-                | InterfaceType::Int8Array(_),
-            InterfaceType::UInt8Pointer | InterfaceType::UInt8Array(_),
+            InterfaceType::Pointer(interned!(InterfaceType::Char(_)))
+                | InterfaceType::Array(interned!(InterfaceType::Char(_)), _)
+                | InterfaceType::Pointer(interned!(InterfaceType::Int8))
+                | InterfaceType::Array(interned!(InterfaceType::Int8), _),
+            InterfaceType::Pointer(interned!(InterfaceType::UInt8))
+                | InterfaceType::Array(interned!(InterfaceType::UInt8), _),
         )
     ) || click_types_compatible(actual, expected)
 }
@@ -3450,12 +3415,12 @@ pub(in crate::surface) fn implicitly_converts(
     actual: InterfaceType,
     expected: InterfaceType,
 ) -> bool {
-    use crate::kernel::{MachineIntegerType, ProgramType};
+    use crate::kernel::ProgramType;
     let (actual, expected) = (actual.to_kernel_type(), expected.to_kernel_type());
     if actual == expected {
         return true;
     }
-    let integer = |ty: ProgramType| MachineIntegerType::from_program_type(ty);
+    let integer = |ty: ProgramType| crate::kernel::MachineIntegerType::from_program_type(ty);
     // A float holds an integer exactly when its significand covers the
     // integer's magnitude bits: 24 for `float`, 53 for `double`.
     let significand = |ty: ProgramType| match ty {
@@ -3496,14 +3461,12 @@ pub(in crate::surface) fn click_types_compatible(
     actual: InterfaceType,
     expected: InterfaceType,
 ) -> bool {
-    if (actual.is_non_pointer_array() && expected.is_pointer())
-        || (expected.is_non_pointer_array() && actual.is_pointer())
-    {
-        return actual.pointee_type().map(InterfaceType::erase_long_rank)
-            == expected.pointee_type().map(InterfaceType::erase_long_rank);
-    }
     match (actual, expected) {
-        (actual, InterfaceType::Bool) if actual.is_pointer() => true,
+        (InterfaceType::Array(element, _), InterfaceType::Pointer(pointee))
+        | (InterfaceType::Pointer(pointee), InterfaceType::Array(element, _)) => {
+            element.get().erase_long_rank() == pointee.get().erase_long_rank()
+        }
+        (actual, InterfaceType::Bool) if actual.is_thin_pointer() => true,
         (
             InterfaceType::Int8
             | InterfaceType::Int16
@@ -3518,7 +3481,11 @@ pub(in crate::surface) fn click_types_compatible(
             if actual.is_object_pointer()
                 && expected.is_object_pointer()
                 && [actual, expected].iter().any(|ty| {
-                    matches!(ty, InterfaceType::VoidPointer | InterfaceType::Pointer)
+                    matches!(
+                        ty,
+                        InterfaceType::Pointer(interned!(InterfaceType::Void))
+                            | InterfaceType::Pointer(interned!(InterfaceType::Opaque))
+                    )
                 }) =>
         {
             true
@@ -3530,10 +3497,16 @@ pub(in crate::surface) fn click_types_compatible(
         // a string slice, and a generic `T*` a pointer to any element; the
         // call's type arguments are inferred, and checked, by unification.
         (
-            InterfaceType::Slice(element),
-            InterfaceType::Slice(crate::kernel::SliceElement::Parameter(_)),
-        ) => element != crate::kernel::SliceElement::Str,
-        (actual, InterfaceType::ParameterPointer(_)) if actual.pointee_type().is_some() => true,
+            InterfaceType::Pointer(interned!(InterfaceType::Slice(_))),
+            InterfaceType::Pointer(
+                interned!(InterfaceType::Slice(interned!(InterfaceType::Parameter(_)))),
+            ),
+        ) => true,
+        (actual, InterfaceType::Pointer(interned!(InterfaceType::Parameter(_))))
+            if actual.subscript_type().is_some() =>
+        {
+            true
+        }
         _ => actual == expected,
     }
 }
@@ -3590,21 +3563,9 @@ fn resource_types_compatible(
     }
     if name == ResourceFact::ALLOCATION_RESOURCE_NAME
         && index == 0
-        && expected == InterfaceType::Int32Pointer
+        && expected == InterfaceType::Opaque.ptr()
     {
-        return type_is_data_pointer(actual)
-            || matches!(
-                actual,
-                InterfaceType::VoidPointer
-                // An abstract value in its own allocation, such as Box<T>.
-                | InterfaceType::ParameterPointer(_)
-                | InterfaceType::Float32Pointer
-                | InterfaceType::Float64Pointer
-                | InterfaceType::Float32PointerPointer
-                | InterfaceType::Float64PointerPointer
-                | InterfaceType::Float32Array(_)
-                | InterfaceType::Float64Array(_)
-            );
+        return actual.is_object_pointer() || actual.array_length().is_some();
     }
     click_argument_types_compatible(actual, expected)
 }
@@ -3711,8 +3672,9 @@ pub(super) fn infer_contract_expression_type(
         SyntaxTerm::SequenceLiteral(_) | SyntaxTerm::SequenceConcat(_, _) => Err(ClickError::new(
             format!("sequence values are only valid as operands of `==` or `!=` in {context}"),
         )),
-        SyntaxTerm::MemoryLoad { value_type, .. } => Ok((*value_type != ProgramType::Void)
-            .then(|| generics::interface_type_from_program_type(*value_type))),
+        SyntaxTerm::MemoryLoad { value_type, .. } => {
+            Ok((*value_type != ProgramType::Void).then(|| InterfaceType::from(*value_type)))
+        }
         // A cast of an operand with no C form, such as a recorded call
         // result, has no C operand to check here. A scalar cast has its
         // target's type; a pointer cast's operand checks need a C operand.
@@ -3722,14 +3684,14 @@ pub(super) fn infer_contract_expression_type(
         } if crate::surface::lowering::contract_expression_as_program_expression(operand)
             .is_none() =>
         {
-            if target_type.is_pointer() {
+            if target_type.is_thin_pointer() {
                 return Err(ClickError::new(format!(
                     "a pointer cast in {context} checks its operand as a C expression, and `{}` has none",
                     crate::surface::diagnostics::describe_contract_expression(operand)
                 ))
                 .with_kind(crate::surface::ClickErrorKind::Type));
             }
-            Ok(interface_type_from_program_type(target_type))
+            Ok(expression_value_type(target_type))
         }
         SyntaxTerm::CUnary { operand, op } => {
             match crate::surface::lowering::contract_expression_as_program_expression(expression) {
@@ -3737,11 +3699,9 @@ pub(super) fn infer_contract_expression_type(
                 // An operand with no C form, such as a pure value: a load has
                 // the type it reads, and `byte_offset` its pointer operand's.
                 None => match op {
-                    CUnaryOp::Cast(shape) => {
-                        Ok(interface_type_from_program_type(&shape.target_type))
-                    }
+                    CUnaryOp::Cast(shape) => Ok(expression_value_type(&shape.target_type)),
                     CUnaryOp::TypedLoad(shape) => Ok((shape.value_type != ProgramType::Void)
-                        .then(|| generics::interface_type_from_program_type(shape.value_type))),
+                        .then(|| InterfaceType::from(shape.value_type))),
                     CUnaryOp::PointerOffsetBytes(_) => {
                         infer_contract_expression_type(operand, variables, click_functions, context)
                     }
@@ -3754,7 +3714,6 @@ pub(super) fn infer_contract_expression_type(
         SyntaxTerm::Field {
             base,
             field,
-            pointee_struct: None,
             field_type: None,
             ..
         } if let Some(base_type) =
@@ -3868,7 +3827,7 @@ pub(super) fn infer_contract_expression_type(
             let _ = infer_contract_expression_type(index, variables, click_functions, context)?;
             let base = infer_contract_expression_type(base, variables, click_functions, context)?;
             refuse_untyped_pointer_operands([base], context)?;
-            Ok(base.and_then(InterfaceType::pointee_type))
+            Ok(base.and_then(InterfaceType::subscript_type))
         }
         SyntaxTerm::If {
             then_branch,
@@ -3989,9 +3948,13 @@ pub(super) fn infer_contract_expression_type(
             // `Slice<T>` is no C type of the call.
             let return_type = function.return_type.interface_type();
             if let Some(
-                InterfaceType::ParameterPointer(parameter)
-                | InterfaceType::Slice(crate::kernel::SliceElement::Parameter(parameter)),
-            ) = return_type
+                InterfaceType::Pointer(interned!(InterfaceType::Parameter(parameter)))
+                | InterfaceType::Pointer(
+                    interned!(InterfaceType::Slice(interned!(InterfaceType::Parameter(
+                        parameter
+                    )))),
+                ),
+            ) = &return_type
                 && function
                     .type_parameters
                     .iter()
@@ -4033,26 +3996,39 @@ fn validate_pointer_cast_operands(
         ProgramExpression::Cast {
             expression: operand,
             target_type,
-            pointee_struct,
+            integer_mode,
             ..
         } => {
-            if target_type.is_pointer() {
-                if !matches!(target_type, ProgramType::FunctionPointer(_))
-                    && matches!(
-                        infer_program_expression_type(operand, variables),
-                        Some(InterfaceType::Int64(_) | InterfaceType::UInt64(_))
-                    )
+            if target_type.is_thin_pointer() {
+                let actual = infer_program_expression_type(operand, variables);
+                // Array data projections retain the bounds. A flat C
+                // subscript can cross multiple array layers, never a pointer.
+                if *integer_mode == crate::kernel::IntegerCastMode::PointerCoercion
+                    && let Some(row) = actual.and_then(InterfaceType::subscript_type)
+                    && let Some(element) = target_type.pointee()
+                    && [row.array_element_type(), row.array_leaf_type()]
+                        .into_iter()
+                        .flatten()
+                        .any(|ty| ty.to_kernel_type() == element)
                 {
                     return validate_pointer_cast_operands(operand, variables, context);
                 }
-                if *target_type == ProgramType::VoidPointer {
+                if !matches!(
+                    target_type,
+                    ProgramType::Pointer(interned!(ProgramType::Function(_)))
+                ) && matches!(
+                    actual,
+                    Some(InterfaceType::Int64(_) | InterfaceType::UInt64(_))
+                ) {
+                    return validate_pointer_cast_operands(operand, variables, context);
+                }
+                if *target_type == ProgramType::Void.ptr() {
                     validate_void_pointer_cast_source(operand, variables, context)?;
                     return validate_pointer_cast_operands(operand, variables, context);
                 }
                 // A cast to Click's untyped `Pointer` keeps an object
                 // pointer's value; it is no C conversion.
-                if *target_type == ProgramType::OpaquePointer {
-                    let actual = infer_program_expression_type(operand, variables);
+                if *target_type == ProgramType::Opaque.ptr() {
                     if actual.is_some_and(|ty| !ty.is_object_pointer())
                         || matches!(**operand, ProgramExpression::FunctionAddress(_))
                     {
@@ -4063,21 +4039,20 @@ fn validate_pointer_cast_operands(
                     }
                     return validate_pointer_cast_operands(operand, variables, context);
                 }
-                if *target_type == ProgramType::UInt8Pointer && pointee_struct.is_none() {
+                if *target_type == ProgramType::UInt8.ptr() {
                     // A `void *` operand converts to the byte view as the C
                     // conversion does (C11 6.3.2.3p7).
-                    let actual = infer_program_expression_type(operand, variables);
                     // A `Pointer` operand keeps its value at the new type.
                     // An array, such as a by-value struct's byte carrier,
                     // converts to a pointer to its first element.
                     if actual.is_some()
-                        && actual != Some(InterfaceType::VoidPointer)
-                        && actual != Some(InterfaceType::Pointer)
+                        && actual != Some(InterfaceType::Void.ptr())
+                        && actual != Some(InterfaceType::Opaque.ptr())
                         && !actual.is_some_and(|ty| ty.array_length().is_some())
                         && !actual.is_some_and(|ty| {
-                            ty.to_kernel_type().pointee_type().is_some_and(|element| {
-                                !element.is_pointer() && element.byte_width() > 0
-                            })
+                            ty.to_kernel_type()
+                                .pointee_type()
+                                .is_some_and(crate::languages::interface::permits_byte_view)
                         })
                     {
                         return Err(ClickError::new(format!(
@@ -4089,16 +4064,27 @@ fn validate_pointer_cast_operands(
                 // A `void *` operand recovers the object; a character
                 // pointer operand recovers it from the byte view that
                 // converting to a character pointer formed (C11 6.3.2.3p7).
-                match infer_program_expression_type(operand, variables) {
-                    None | Some(InterfaceType::VoidPointer) => {}
+                match actual {
+                    None | Some(InterfaceType::Pointer(interned!(InterfaceType::Void))) => {}
                     // Click's untyped `Pointer` states no pointee; a cast
                     // gives it one and keeps the value.
-                    Some(InterfaceType::Pointer) => {}
+                    Some(InterfaceType::Pointer(interned!(InterfaceType::Opaque))) => {}
                     Some(actual) if actual.to_kernel_type() == *target_type => {}
+                    // A spec can state a range in scalar units starting
+                    // at a record address. This explicit conversion changes
+                    // the stride, never the effective type of the object.
+                    Some(actual)
+                        if matches!(
+                            actual.pointee(),
+                            Some(InterfaceType::Struct(_) | InterfaceType::Union(_))
+                        ) && target_type
+                            .pointee()
+                            .is_some_and(ProgramType::is_numeric_scalar) => {}
                     Some(actual)
                         if matches!(
                             actual.to_kernel_type(),
-                            ProgramType::UInt8Pointer | ProgramType::Int8Pointer
+                            ProgramType::Pointer(interned!(ProgramType::UInt8))
+                                | ProgramType::Pointer(interned!(ProgramType::Int8))
                         ) => {}
                     Some(actual) => {
                         return Err(ClickError::new(format!(
@@ -4115,9 +4101,9 @@ fn validate_pointer_cast_operands(
     }
 }
 
-fn interface_type_from_program_type(target_type: &ProgramType) -> Option<InterfaceType> {
-    (*target_type != ProgramType::Void && target_type.array_element_type().is_none())
-        .then(|| generics::interface_type_from_program_type(*target_type))
+fn expression_value_type(target_type: &ProgramType) -> Option<InterfaceType> {
+    (!matches!(target_type, ProgramType::Void | ProgramType::Array(..)))
+        .then(|| InterfaceType::from(*target_type))
 }
 
 pub(in crate::surface) fn infer_program_expression_type(
@@ -4127,8 +4113,8 @@ pub(in crate::surface) fn infer_program_expression_type(
     match expression {
         ProgramExpression::Value(value) => match value.program_type() {
             ProgramType::Void => Some(InterfaceType::Void),
-            ty if ty.is_pointer() => None,
-            ty => interface_type_from_program_type(&ty),
+            ty if ty.is_thin_pointer() => None,
+            ty => expression_value_type(&ty),
         },
         ProgramExpression::Variable(name) => match name {
             crate::kernel::BindingName::ReferenceCarrier(referent) => variables
@@ -4142,13 +4128,13 @@ pub(in crate::surface) fn infer_program_expression_type(
             crate::kernel::BindingName::ContractException => variables.get("exception").copied(),
             crate::kernel::BindingName::Local(_) | crate::kernel::BindingName::Static(_) => name
                 .program_type()
-                .and_then(|ty| interface_type_from_program_type(&ty)),
+                .and_then(|ty| expression_value_type(&ty)),
         },
         ProgramExpression::Cast {
             expression: _,
             target_type,
             ..
-        } => interface_type_from_program_type(target_type),
+        } => expression_value_type(target_type),
         ProgramExpression::Ternary {
             condition,
             then_branch,
@@ -4176,9 +4162,9 @@ pub(in crate::surface) fn infer_program_expression_type(
                 .variant(variant)
                 .and_then(|declared| declared.fields.get(*index))
                 .and_then(|field| match field {
-                    crate::kernel::AlgebraicValueType::Program(interface_type) => Some(
-                        crate::surface::generics::interface_type_from_program_type(*interface_type),
-                    ),
+                    crate::kernel::AlgebraicValueType::Program(interface_type) => {
+                        Some(InterfaceType::from(*interface_type))
+                    }
                     _ => None,
                 }),
             _ => None,
@@ -4192,21 +4178,16 @@ pub(in crate::surface) fn infer_program_expression_type(
         // operations they evaluate as are (`design/rust-slice-values.md`).
         ProgramExpression::SliceLength(slice) => matches!(
             infer_program_expression_type(slice, variables),
-            Some(InterfaceType::Slice(_))
+            Some(InterfaceType::Pointer(interned!(
+                InterfaceType::Slice(_) | InterfaceType::Str
+            )))
         )
         .then_some(InterfaceType::UInt64(LongRank::Long)),
-        ProgramExpression::SliceData(slice) => {
-            match infer_program_expression_type(slice, variables)? {
-                InterfaceType::Slice(element) => {
-                    interface_type_from_program_type(&element.thin_pointer_type())
-                }
-                _ => None,
-            }
-        }
+        ProgramExpression::SliceData(slice) => infer_program_expression_type(slice, variables)?
+            .slice_element()
+            .map(InterfaceType::ptr),
         ProgramExpression::SliceFromRawParts { data, .. } => {
-            let data = infer_program_expression_type(data, variables)?;
-            crate::kernel::SliceElement::of_thin_pointer_type(data.to_kernel_type())
-                .map(InterfaceType::Slice)
+            infer_program_expression_type(data, variables)?.widened()
         }
         ProgramExpression::Negate(expression) => arithmetic_result_type(
             Some(InterfaceType::Int32),
@@ -4222,7 +4203,7 @@ pub(in crate::surface) fn infer_program_expression_type(
         )
         .then_some(InterfaceType::Int32),
         ProgramExpression::AddressOf(_)
-        | ProgramExpression::CheckedObjectAddress(_)
+        | ProgramExpression::CheckedObjectAddress(_, _)
         | ProgramExpression::StringLiteral(_)
         | ProgramExpression::FunctionAddress(_)
         | ProgramExpression::StepResult { .. } => None,
@@ -4273,13 +4254,13 @@ pub(in crate::surface) fn infer_program_expression_type(
                 .filter(|interface_type| interface_type.is_c_integer())
                 .map(|interface_type| scalar_arithmetic_result_type(interface_type, interface_type))
         }
-        ProgramExpression::Load(pointer) => {
-            infer_program_expression_type(pointer, variables).and_then(InterfaceType::pointee_type)
+        ProgramExpression::Load(pointer) => infer_program_expression_type(pointer, variables)
+            .and_then(InterfaceType::subscript_type),
+        ProgramExpression::TypedLoad { value_type, .. } => {
+            (*value_type != ProgramType::Void).then(|| InterfaceType::from(*value_type))
         }
-        ProgramExpression::TypedLoad { value_type, .. } => (*value_type != ProgramType::Void)
-            .then(|| generics::interface_type_from_program_type(*value_type)),
         ProgramExpression::Index(base, _) => {
-            infer_program_expression_type(base, variables).and_then(InterfaceType::pointee_type)
+            infer_program_expression_type(base, variables).and_then(InterfaceType::subscript_type)
         }
     }
 }
@@ -4334,8 +4315,12 @@ pub(in crate::surface) fn pointee_less_pointer_spelling(
     pointer_type: crate::kernel::ProgramType,
 ) -> Option<&'static str> {
     match pointer_type {
-        crate::kernel::ProgramType::OpaquePointer => Some("Pointer"),
-        crate::kernel::ProgramType::VoidPointer => Some("void *"),
+        crate::kernel::ProgramType::Pointer(interned!(crate::kernel::ProgramType::Opaque)) => {
+            Some("Pointer")
+        }
+        crate::kernel::ProgramType::Pointer(interned!(crate::kernel::ProgramType::Void)) => {
+            Some("void *")
+        }
         _ => None,
     }
 }
@@ -4356,11 +4341,15 @@ fn void_pointer_step_type(
     subtract: bool,
 ) -> Option<InterfaceType> {
     match (left?, right?) {
-        (InterfaceType::VoidPointer, offset) if offset.is_c_integer() => {
-            Some(InterfaceType::VoidPointer)
+        (InterfaceType::Pointer(interned!(InterfaceType::Void)), offset)
+            if offset.is_c_integer() =>
+        {
+            Some(InterfaceType::Void.ptr())
         }
-        (offset, InterfaceType::VoidPointer) if !subtract && offset.is_c_integer() => {
-            Some(InterfaceType::VoidPointer)
+        (offset, InterfaceType::Pointer(interned!(InterfaceType::Void)))
+            if !subtract && offset.is_c_integer() =>
+        {
+            Some(InterfaceType::Void.ptr())
         }
         _ => None,
     }
@@ -4568,10 +4557,10 @@ fn scalar_arithmetic_result_type(left: InterfaceType, right: InterfaceType) -> I
 }
 
 fn type_is_data_pointer(interface_type: InterfaceType) -> bool {
-    !matches!(interface_type, InterfaceType::PointerArray(..))
-        && interface_type
-            .pointee_type()
-            .is_some_and(InterfaceType::is_click_pointer_element)
+    interface_type.subscript_type().is_some_and(|t| {
+        t.is_object_pointer()
+            || crate::kernel::MachineIntegerType::from_program_type(t.to_kernel_type()).is_some()
+    })
 }
 
 fn validate_contract_segment_expression_types(
@@ -4592,7 +4581,7 @@ fn validate_contract_segment_expression_types(
         let bound = SyntaxTerm::ProgramExpression(bound.clone());
         if let Some(bound_type) =
             infer_contract_expression_type(&bound, variables, click_functions, context)?
-            && (bound_type.to_kernel_type().is_pointer() || type_is_float(bound_type))
+            && (bound_type.to_kernel_type().is_thin_pointer() || type_is_float(bound_type))
         {
             return Err(ClickError::new(format!(
                 "the range {which} `{}` has type `{}`; a range bound counts elements and must be an integer, in {context}",

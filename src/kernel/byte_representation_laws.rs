@@ -54,7 +54,7 @@ pub fn prove_uint32_from_le_bytes(
         }
     }
     let assumptions = assumptions.assume_proposition(defined);
-    let bytes = SpecExpression::Cast(Box::new(base), ProgramType::UInt8Pointer);
+    let bytes = SpecExpression::Cast(Box::new(base), ProgramType::UInt8.ptr());
     let byte = |index: u32| {
         crate::instrumentation::record_deterministic_work(1);
         SpecExpression::Cast(

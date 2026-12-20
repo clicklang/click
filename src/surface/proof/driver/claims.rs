@@ -2109,7 +2109,6 @@ pub(in crate::surface) fn prove_claims_by_tactics(
                     assumptions: &assumptions_from_propositions(&pure_facts),
                     checked_entry_state: None,
                 }),
-                None,
             )?;
             let state = canonical_claim_caller_state(
                 state,
@@ -2262,9 +2261,6 @@ pub(in crate::surface) fn prove_claims_by_tactics(
     // results without charging its tactic for scanning other statements.
     if source_layout.loop_body_entry(0).is_some() {
         source_layout.loop_region_count(|| count_loop_regions(parsed_function));
-        source_layout.local_pointer_element_types(|| {
-            local_pointer_element_types(source_layout.kernel_source_function(parsed_function))
-        });
         function.prepare_loop_proofs();
     }
     let constants = ExecutionProofConstants {
@@ -5339,7 +5335,6 @@ fn finish_ordered_proof<'a>(
                     assumptions: &assumptions_from_propositions(&*entry_pure_facts),
                     checked_entry_state: proof_context.constants.function_entry_state.as_ref(),
                 }),
-                None,
             )
         })
         .transpose()?;

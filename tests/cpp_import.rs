@@ -23,6 +23,9 @@ use click::surface::{
     project_tactic_source_position, verify_program_prepared_project,
 };
 
+#[cfg(not(feature = "fast-gate"))]
+const EXPECTED_ARTIFACT_SCHEMA: u32 = 62;
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
@@ -2031,7 +2034,7 @@ fn clang_export_is_deterministic_typed_and_loads_without_clang() {
     assert_eq!(fs::read(project.lock()).unwrap(), first_lock);
 
     let prepared = load_import(&project.config()).expect("load the locked artifact");
-    assert_eq!(prepared.export().schema, 61);
+    assert_eq!(prepared.export().schema, EXPECTED_ARTIFACT_SCHEMA);
     assert!(prepared.export().reachable_functions.is_empty());
     assert_eq!(prepared.logical_source(), "increment.cpp");
     assert_eq!(prepared.identity().len(), 64);
@@ -3424,7 +3427,7 @@ fn signed_int64_predicate_retains_alias_and_verifies_offline() {
     fs::remove_file(&project.exporter).expect("make the exporter unavailable after refresh");
 
     let import = load_import(&project.config()).expect("load the predicate artifact offline");
-    assert_eq!(import.export().schema, 61);
+    assert_eq!(import.export().schema, EXPECTED_ARTIFACT_SCHEMA);
     assert!(import.export().profile.exceptions);
     assert!(!import.export().functions[0].declared_noexcept);
     assert!(matches!(
@@ -3474,7 +3477,7 @@ fn signed_int64_predicate_retains_alias_and_verifies_offline() {
     assert_eq!(lowered.kernel_function().return_type(), ProgramType::Bool);
     assert_eq!(
         lowered.kernel_function().parameters()[0].program_type(),
-        ProgramType::Int64Pointer
+        ProgramType::Int64.ptr()
     );
     assert!(lowered.kernel_function().parameters()[0].pointee_is_constant());
 
@@ -3546,7 +3549,7 @@ fn constexpr_coin_retains_alias_chain_and_verifies_offline() {
     fs::remove_file(&project.exporter).expect("make the exporter unavailable after refresh");
 
     let import = load_import(&project.config()).expect("load the constexpr artifact offline");
-    assert_eq!(import.export().schema, 61);
+    assert_eq!(import.export().schema, EXPECTED_ARTIFACT_SCHEMA);
     assert_eq!(import.export().dependencies, ["cstdint"]);
     let CppType::LvalueReference { pointee } =
         &import.export().functions[0].parameters[0].value_type
@@ -3660,7 +3663,7 @@ fn constexpr_max_money_retains_checked_dependency_and_verifies_offline() {
     fs::remove_file(&project.exporter).expect("make the exporter unavailable after refresh");
 
     let import = load_import(&project.config()).expect("load the dependent artifact offline");
-    assert_eq!(import.export().schema, 61);
+    assert_eq!(import.export().schema, EXPECTED_ARTIFACT_SCHEMA);
     let [coin, max_money] = import.export().constants.as_slice() else {
         panic!("COIN and MAX_MONEY were not captured as one ordered dependency")
     };
@@ -3723,7 +3726,7 @@ fn signed_int64_less_equal_verifies_max_money_upper_bound_offline() {
     fs::remove_file(&project.exporter).expect("make the exporter unavailable after refresh");
 
     let import = load_import(&project.config()).expect("load the upper-bound artifact offline");
-    assert_eq!(import.export().schema, 61);
+    assert_eq!(import.export().schema, EXPECTED_ARTIFACT_SCHEMA);
     let [coin, max_money] = import.export().constants.as_slice() else {
         panic!("the upper-bound artifact lost the MAX_MONEY dependency graph")
     };
@@ -3771,7 +3774,7 @@ fn built_in_cpp_logical_and_verifies_inclusive_money_range_offline() {
     fs::remove_file(&project.exporter).expect("make the exporter unavailable after refresh");
 
     let import = load_import(&project.config()).expect("load the range artifact offline");
-    assert_eq!(import.export().schema, 61);
+    assert_eq!(import.export().schema, EXPECTED_ARTIFACT_SCHEMA);
     let [coin, max_money] = import.export().constants.as_slice() else {
         panic!("the range artifact lost the ordered MAX_MONEY dependency graph")
     };
@@ -4131,9 +4134,9 @@ fn const_reference_preserves_qualification_and_may_alias_a_mutable_reference() {
 
     let lowered = lower_import(&import).expect("lower both C++ reference qualifiers directly");
     let parameters = lowered.kernel_function().parameters();
-    assert_eq!(parameters[0].program_type(), ProgramType::Int32Pointer);
+    assert_eq!(parameters[0].program_type(), ProgramType::Int32.ptr());
     assert!(!parameters[0].pointee_is_constant());
-    assert_eq!(parameters[1].program_type(), ProgramType::Int32Pointer);
+    assert_eq!(parameters[1].program_type(), ProgramType::Int32.ptr());
     assert!(parameters[1].pointee_is_constant());
 
     project.adopt();
@@ -4398,14 +4401,14 @@ fn contains_local_aggregate_pipeline(statement: &ProgramStatement, local: &str) 
                 ..
             } => {
                 if matches!(pointer, ProgramExpression::Variable(name) if name.is_named(local))
-                    && *value_type == ProgramType::Int32Pointer
+                    && *value_type == ProgramType::Int32.ptr()
                 {
                     found[1] = true;
                 }
                 if let ProgramExpression::PointerOffsetBytes { pointer, bytes } = pointer
                     && matches!(pointer.as_ref(), ProgramExpression::Variable(name) if name.is_named(local))
                 {
-                    if *bytes == 0.into() && *value_type == ProgramType::Int32Pointer {
+                    if *bytes == 0.into() && *value_type == ProgramType::Int32.ptr() {
                         found[1] = true;
                     }
                     if *bytes == 8.into() && *value_type == ProgramType::Int32 {
@@ -4479,7 +4482,7 @@ fn direct_cpp_call_exports_reachable_definition_and_verifies_modularly_offline()
     fs::remove_file(&project.exporter).expect("make the frontend unavailable after refresh");
 
     let import = load_import(&project.config()).expect("load the call graph artifact offline");
-    assert_eq!(import.export().schema, 61);
+    assert_eq!(import.export().schema, EXPECTED_ARTIFACT_SCHEMA);
     assert_eq!(import.export().functions[0].name, "call_set_seven");
     assert_eq!(import.export().reachable_functions.len(), 1);
     let reachable = &import.export().reachable_functions[0];
@@ -4564,7 +4567,7 @@ fn scalar_local_captures_a_direct_call_result_and_verifies_offline() {
     fs::remove_file(&project.exporter).expect("make the frontend unavailable after refresh");
 
     let import = load_import(&project.config()).expect("load the scalar-local artifact offline");
-    assert_eq!(import.export().schema, 61);
+    assert_eq!(import.export().schema, EXPECTED_ARTIFACT_SCHEMA);
     assert_eq!(import.export().functions[0].name, "relay_value");
     assert_eq!(import.export().reachable_functions.len(), 1);
     let reachable = &import.export().reachable_functions[0];
@@ -4689,7 +4692,7 @@ fn mutable_pointer_dereference_and_reference_address_verify_offline() {
     fs::remove_file(&project.exporter).expect("make the frontend unavailable after refresh");
 
     let import = load_import(&project.config()).expect("load the pointer artifact offline");
-    assert_eq!(import.export().schema, 61);
+    assert_eq!(import.export().schema, EXPECTED_ARTIFACT_SCHEMA);
     let caller = &import.export().functions[0];
     assert_eq!(caller.name, "bump_reference");
     assert!(matches!(
@@ -4771,11 +4774,11 @@ fn mutable_pointer_dereference_and_reference_address_verify_offline() {
         lower_import(&import).expect("lower pointer operations through kernel memory rules");
     assert_eq!(
         lowered.kernel_function().parameters()[0].program_type(),
-        ProgramType::Int32Pointer
+        ProgramType::Int32.ptr()
     );
     assert_eq!(
         lowered.reachable_kernel_functions()[0].parameters()[0].program_type(),
-        ProgramType::Int32Pointer
+        ProgramType::Int32.ptr()
     );
     assert!(!lowered.reachable_kernel_functions()[0].parameters()[0].pointee_is_constant());
 
@@ -4817,7 +4820,7 @@ fn record_reference_member_loads_and_stores_verify_offline() {
     fs::remove_file(&project.exporter).expect("make the frontend unavailable after refresh");
 
     let import = load_import(&project.config()).expect("load the record artifact offline");
-    assert_eq!(import.export().schema, 61);
+    assert_eq!(import.export().schema, EXPECTED_ARTIFACT_SCHEMA);
     let [record] = import.export().records.as_slice() else {
         panic!("the referenced record layout was not captured")
     };
@@ -4870,7 +4873,7 @@ fn record_reference_member_loads_and_stores_verify_offline() {
     let lowered = lower_import(&import).expect("lower member operations through checked offsets");
     assert_eq!(
         lowered.kernel_function().parameters()[0].program_type(),
-        ProgramType::Int32Pointer
+        ProgramType::Int32.ptr()
     );
 
     let click_source = fs::read_to_string(&sidecar).unwrap();
@@ -4909,7 +4912,7 @@ fn brace_initialized_local_aggregate_verifies_offline() {
     fs::remove_file(&project.exporter).expect("make the frontend unavailable after refresh");
 
     let import = load_import(&project.config()).expect("load the aggregate artifact offline");
-    assert_eq!(import.export().schema, 61);
+    assert_eq!(import.export().schema, EXPECTED_ARTIFACT_SCHEMA);
     let [record] = import.export().records.as_slice() else {
         panic!("the local aggregate record layout was not captured")
     };
@@ -4999,7 +5002,7 @@ fn explicit_constructor_local_verifies_as_a_modular_call() {
     fs::remove_file(&project.exporter).expect("make the frontend unavailable after refresh");
 
     let import = load_import(&project.config()).expect("load the constructor artifact offline");
-    assert_eq!(import.export().schema, 61);
+    assert_eq!(import.export().schema, EXPECTED_ARTIFACT_SCHEMA);
     let [record] = import.export().records.as_slice() else {
         panic!("the constructed record layout was not captured")
     };
@@ -5087,11 +5090,11 @@ fn explicit_constructor_local_verifies_as_a_modular_call() {
     );
     assert_eq!(
         lowered.reachable_kernel_functions()[0].parameters()[0].program_type(),
-        ProgramType::Int32Pointer
+        ProgramType::Int32.ptr()
     );
     assert_eq!(
         lowered.reachable_kernel_functions()[0].parameters()[1].program_type(),
-        ProgramType::Int32Pointer
+        ProgramType::Int32.ptr()
     );
     assert_eq!(
         lowered.reachable_kernel_functions()[0].return_type(),
@@ -5135,7 +5138,7 @@ fn terminal_return_captures_value_before_checked_destructor_cleanup() {
     fs::remove_file(&project.exporter).expect("make the frontend unavailable after refresh");
 
     let import = load_import(&project.config()).expect("load the cleanup artifact offline");
-    assert_eq!(import.export().schema, 61);
+    assert_eq!(import.export().schema, EXPECTED_ARTIFACT_SCHEMA);
     let [record] = import.export().records.as_slice() else {
         panic!("the destructible record layout was not captured")
     };
@@ -5353,7 +5356,7 @@ fn every_return_after_construction_runs_the_checked_destructor() {
     fs::remove_file(&project.exporter).expect("make the frontend unavailable after refresh");
 
     let import = load_import(&project.config()).expect("load the cleanup artifact offline");
-    assert_eq!(import.export().schema, 61);
+    assert_eq!(import.export().schema, EXPECTED_ARTIFACT_SCHEMA);
     let destructor = import
         .export()
         .reachable_functions
@@ -5532,7 +5535,7 @@ fn two_constructed_objects_are_destroyed_in_reverse_order_on_every_return() {
     fs::remove_file(&project.exporter).expect("make the frontend unavailable after refresh");
 
     let import = load_import(&project.config()).expect("load the ordered cleanup artifact offline");
-    assert_eq!(import.export().schema, 61);
+    assert_eq!(import.export().schema, EXPECTED_ARTIFACT_SCHEMA);
     let [
         CppStatement::Declare { local: first, .. },
         CppStatement::Declare { local: second, .. },
@@ -5633,7 +5636,7 @@ fn nested_scope_destroys_its_object_on_return_and_fallthrough() {
     fs::remove_file(&project.exporter).expect("make the frontend unavailable after refresh");
 
     let import = load_import(&project.config()).expect("load the nested-scope artifact offline");
-    assert_eq!(import.export().schema, 61);
+    assert_eq!(import.export().schema, EXPECTED_ARTIFACT_SCHEMA);
     let destructor = import
         .export()
         .reachable_functions
@@ -6677,7 +6680,7 @@ fn locked_cpp_artifact_lowers_directly_and_executes_reference_semantics() {
     );
     assert_eq!(
         function.parameters()[0].program_type(),
-        ProgramType::Int32Pointer
+        ProgramType::Int32.ptr()
     );
     assert!(matches!(
         function.body(),
@@ -6722,7 +6725,7 @@ fn locked_cpp_artifact_lowers_directly_and_executes_reference_semantics() {
     let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(range));
     let arguments = vec![click::kernel::program_expression::typed_pointer_value(
         pointer.clone(),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     )];
     let state = ExecutionState::new()
         .with_memory(SymbolicMemory::new().store(pointer.clone(), int32(41)))
@@ -11128,9 +11131,9 @@ int32 initialized_cleanup(int32& value) { owns value; ensures result == 7; ensur
         .unwrap();
     assert_eq!(
         caller
-            .local_struct_values()
+            .local_types()
             .get(&("guard").into())
-            .map(String::as_str),
+            .and_then(|ty| ty.struct_name()),
         Some("Restore")
     );
 }
@@ -12760,7 +12763,7 @@ fn wide_division_symbolic_contracts_verify_expand_and_audit_offline() {
         refresh_import(&project.config()).unwrap();
         fs::remove_file(&project.exporter).unwrap();
         let import = load_import(&project.config()).unwrap();
-        assert_eq!(import.export().schema, 61);
+        assert_eq!(import.export().schema, EXPECTED_ARTIFACT_SCHEMA);
         let source = format!(
             "verifying \"wide.cpp\"; {ty} {name}({ty} a, {ty} b) {{ {domain} ensures to_integer(result) == {helper}(to_integer(a), to_integer(b)); }}"
         );
@@ -12953,7 +12956,7 @@ fn wide_comparisons_symbolic_results_verify_expand_and_audit_offline() {
             refresh_import(&project.config()).unwrap();
             fs::remove_file(&project.exporter).unwrap();
             let import = load_import(&project.config()).unwrap();
-            assert_eq!(import.export().schema, 61);
+            assert_eq!(import.export().schema, EXPECTED_ARTIFACT_SCHEMA);
             let relation = format!("to_integer(a) {op} to_integer(b)");
             let proof = format!(
                 "verifying \"wide.cpp\"; bool {name}({ty} a, {ty} b) {{ ensures result == true implies ({relation}); ensures result == false implies not ({relation}); }}"
@@ -17674,32 +17677,74 @@ int32& run(int32& value) { ensures &result == &value; }
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn cpp_reference_results_bind_live_pointer_referents_without_loading() {
-    let project = Project::with_fixture(
-        "return.cpp",
-        "run",
-        "int& run(int* data) noexcept { return *data; }",
-    );
-    refresh_import(&project.config()).unwrap();
-    fs::remove_file(&project.exporter).unwrap();
-    let import = load_import(&project.config()).unwrap();
-    let aliases = r#"verifying "return.cpp";
-int32& run(int32* data) { views data[0..1]; ensures &result == data; }
-"#;
-    check_first_claim_certificate(&project, &import, aliases);
-    let values = aliases.replace(
-        "ensures &result == data;",
-        "ensures &result == data; ensures result == old(data[0]);",
-    );
-    check_first_claim_certificate(&project, &import, &values);
-    for hostile in [
-        aliases.replace("views data[0..1];", ""),
-        aliases.replace("ensures &result == data;", "ensures &result == data + 1;"),
+    for (cpp, click) in [
+        ("int", "int32"),
+        ("unsigned char", "uint8"),
+        ("unsigned int", "uint32"),
     ] {
-        let path = project.directory.join("bad.click");
-        fs::write(&path, &hostile).unwrap();
-        assert!(
-            verify_program_prepared_project(&read_click_project(&path, &hostile).unwrap(), &import)
+        let project = Project::with_fixture(
+            "return.cpp",
+            "run",
+            &format!("{cpp}& run({cpp}* data) noexcept {{ return *data; }}"),
+        );
+        refresh_import(&project.config()).unwrap();
+        fs::remove_file(&project.exporter).unwrap();
+        let import = load_import(&project.config()).unwrap();
+        let aliases = format!(
+            r#"verifying "return.cpp";
+{click}& run({click}* data) {{ views data[0..1]; ensures &result == data; }}
+"#
+        );
+        check_first_claim_certificate(&project, &import, &aliases);
+        let values = aliases.replace(
+            "ensures &result == data;",
+            "ensures &result == data; ensures result == old(data[0]);",
+        );
+        check_first_claim_certificate(&project, &import, &values);
+        for hostile in [
+            aliases.replace("views data[0..1];", ""),
+            aliases.replace("ensures &result == data;", "ensures &result == data + 1;"),
+        ] {
+            let path = project.directory.join("bad.click");
+            fs::write(&path, &hostile).unwrap();
+            assert!(
+                verify_program_prepared_project(
+                    &read_click_project(&path, &hostile).unwrap(),
+                    &import
+                )
                 .is_err()
+            );
+        }
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: live byte reference stores and offline certificate replay"]
+fn cpp_reference_assignments_use_the_declared_element_type() {
+    for body in ["dst = src;", "unsigned char& alias = dst; alias = src;"] {
+        let project = Project::with_fixture(
+            "assign.cpp",
+            "assign",
+            &format!("void assign(unsigned char& dst, unsigned char src) noexcept {{ {body} }}"),
+        );
+        refresh_import(&project.config()).unwrap();
+        fs::remove_file(&project.exporter).unwrap();
+        let import = load_import(&project.config()).unwrap();
+        let source = r#"verifying "assign.cpp";
+void assign(uint8& dst, uint8 src) { owns dst; ensures dst == src; }
+"#;
+        check_first_claim_certificate(&project, &import, source);
+
+        let read_only = source.replace("owns dst;", "views dst;");
+        let path = project.directory.join("read_only.click");
+        fs::write(&path, &read_only).unwrap();
+        assert!(
+            verify_program_prepared_project(
+                &read_click_project(&path, &read_only).unwrap(),
+                &import
+            )
+            .is_err()
         );
     }
 }
@@ -20513,8 +20558,10 @@ fn forged_cpp_function_pointer_artifacts_are_refused() {
         let apply = artifact["reachable_functions"][apply_index].clone();
         let address = &mut artifact["functions"][0]["body"][0]["arguments"][0]["value"];
         assert_eq!(address["kind"], "function_address");
+        assert_eq!(address["value_type"]["kind"], "pointer");
+        assert_eq!(address["value_type"]["pointee"]["kind"], "function");
         match change {
-            "address_type" => address["value_type"]["parameters"][0]["bits"] = 64.into(),
+            "address_type" => address["value_type"]["pointee"]["parameters"][0]["bits"] = 64.into(),
             "address_function" => {
                 address["function"]["declaration_id"] = apply["declaration_id"].clone();
                 address["function"]["name"] = "apply".into();

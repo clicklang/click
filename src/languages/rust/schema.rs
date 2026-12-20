@@ -2,7 +2,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const SCHEMA: u32 = 8;
+pub const SCHEMA: u32 = 9;
 pub const TARGET: &str = "x86_64-unknown-linux-gnu";
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -58,12 +58,13 @@ pub enum Type {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         inclusive: bool,
     },
-    /// `&[T]` or `&mut [T]` of a scalar `T` other than `u8`, whose slices
-    /// are `ByteSlice`.
-    ScalarSlice {
+    /// The unsized pointee `[T]`. The reference carries mutability, as
+    /// for a sized pointee. Only the reference is a value.
+    Slice {
         element: Box<Type>,
-        mutable: bool,
     },
+    /// The unsized pointee `str`, distinct from `[u8]`.
+    Str,
     I8,
     I16,
     I32,
@@ -74,13 +75,6 @@ pub enum Type {
     U32,
     U64,
     Usize,
-    ByteSlice {
-        mutable: bool,
-    },
-    /// A `&str` parameter: one string slice, the UTF-8 bytes it refers to
-    /// at the type `str` (`design/rust-slice-values.md`, step 3b). Inside a
-    /// body a `&str` value is read as a shared `ByteSlice`.
-    StrSlice,
     Array {
         element: Box<Type>,
         length: u64,
@@ -127,9 +121,13 @@ pub enum Type {
     Parameter {
         name: String,
     },
-    /// A safe Rust-ABI function pointer of scalar parameters and result,
-    /// `fn(i32) -> i32`.
-    FnPointer {
+    /// A non-reference pointer. The Rust profile currently admits function
+    /// signatures as pointees here. References retain their mutability above.
+    Pointer {
+        pointee: Box<Type>,
+    },
+    /// A safe Rust-ABI signature with scalar parameters and a scalar or unit result.
+    Function {
         parameters: Vec<Type>,
         result: Box<Type>,
     },
@@ -142,6 +140,66 @@ pub enum Type {
 }
 
 impl Type {
+    pub(super) fn ptr(self) -> Self {
+        Self::Pointer {
+            pointee: Box::new(self),
+        }
+    }
+
+    pub(super) fn callback(&self) -> Option<(&[Self], &Self)> {
+        let Self::Pointer { pointee } = self else {
+            return None;
+        };
+        let Self::Function { parameters, result } = pointee.as_ref() else {
+            return None;
+        };
+        Some((parameters, result))
+    }
+
+    pub(super) fn is_function_pointer(&self) -> bool {
+        self.callback().is_some()
+    }
+
+    pub fn slice_ref(element: Type, mutable: bool) -> Self {
+        Self::Reference {
+            mutable,
+            pointee: Box::new(Self::Slice {
+                element: Box::new(element),
+            }),
+        }
+    }
+
+    pub fn str_ref() -> Self {
+        Self::Reference {
+            mutable: false,
+            pointee: Box::new(Self::Str),
+        }
+    }
+
+    /// The element type and mutability of `&[T]` or `&mut [T]`. A string
+    /// reference first needs a conversion such as `str::as_bytes`.
+    pub fn as_slice_ref(&self) -> Option<(&Type, bool)> {
+        let Self::Reference { mutable, pointee } = self else {
+            return None;
+        };
+        let Self::Slice { element } = pointee.as_ref() else {
+            return None;
+        };
+        Some((element, *mutable))
+    }
+
+    pub fn is_str_ref(&self) -> bool {
+        matches!(self, Self::Reference { mutable: false, pointee } if **pointee == Self::Str)
+    }
+
+    pub fn is_wide_reference(&self) -> bool {
+        self.is_str_ref() || self.as_slice_ref().is_some()
+    }
+
+    pub(super) fn is_shared_slice(&self) -> bool {
+        matches!(self.as_slice_ref(), Some((_, false)))
+    }
+
     /// The width in bits of a Rust integer type; `isize` and `usize` are the
     /// pinned target's 64 bits.
     pub fn integer_bits(&self) -> Option<u32> {

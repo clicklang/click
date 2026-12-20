@@ -708,9 +708,9 @@ fn complete_pointer_conditions_keep_read_order() {
         LoadKind::Bits64,
     );
     let source = StoredConditionTerm::written_pointer_equal(
-        &Pointer::new(left, ProgramType::Int32Pointer)
+        &Pointer::new(left, ProgramType::Int32.ptr())
             .with_retained_element_count(retained_uint64(count)),
-        &Pointer::new(right, ProgramType::Int32Pointer),
+        &Pointer::new(right, ProgramType::Int32.ptr()),
     );
     let root = source.kernel_operand();
     let mut actual = Vec::new();

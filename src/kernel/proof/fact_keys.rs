@@ -706,38 +706,33 @@ pub struct QuantifiedEquivalenceKey(AlphaPropositionKey);
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct PropositionIdentityKey(AlphaPropositionKey);
 
-/// Candidate selector for pointer congruence. Pointer values are holes, but
-/// their types and positions, other arguments, and memory versions remain in
-/// the selector. It is a shallow fingerprint, never evidence: the consumer checks every
-/// non-pointer argument exactly and every typed pointer through the graph.
+/// Candidate selector for pointer congruence. The predicate fixes parameter
+/// types. Hole positions, non-pointer arguments and memory versions select
+/// candidates. The graph checks complete pointer values, including bounds,
+/// provenance and wide pointer counts, before accepting any candidate.
 pub(in crate::kernel) fn pointer_predicate_selector(proposition: &Proposition) -> Option<u64> {
     let Proposition::Predicate { name, arguments } = proposition else {
         return None;
     };
-    let arguments = arguments
-        .iter()
-        .map(|argument| match argument {
-            term_source_0 @ Term::ProgramValue(_)
-                if let Some(ProgramValue::Pointer(pointer)) =
-                    term_source_0.program_value_native() =>
-            {
-                Term::ProgramValue(
-                    ProgramValue::typed_pointer(
-                        crate::kernel::Address::null(),
-                        pointer.program_type(),
-                    )
-                    .into(),
-                )
-            }
-            other => other.clone(),
-        })
-        .collect();
-    let key = proposition_identity_key(&Proposition::Predicate {
-        name: name.clone(),
-        arguments,
-    })?;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    key.hash(&mut hasher);
+    (name, arguments.len()).hash(&mut hasher);
+    let mut bindings = fold_keys::bindings();
+    let mut next_binder = 0;
+    for argument in arguments {
+        if let Term::ProgramValue(_) = argument
+            && let Some(ProgramValue::Pointer(pointer)) = argument.program_value_native()
+        {
+            // A wide pointer has no thin null value to stand in for it.
+            // Its count is an equality operand and may be symbolic.
+            // Thin pointers compare across compatible casts. Wide values
+            // also distinguish the declared view (e.g. `str` vs `[u8]`).
+            (true, pointer.is_wide().then(|| pointer.program_type())).hash(&mut hasher);
+        } else {
+            let key =
+                alpha_predicate_argument_key::<true>(argument, &mut bindings, &mut next_binder)?;
+            (false, key).hash(&mut hasher);
+        }
+    }
     Some(hasher.finish())
 }
 
@@ -3813,6 +3808,46 @@ fn state_alpha_proposition_key(proposition: &Proposition) -> Option<(AlphaPropos
     Some((key, environment.work_units))
 }
 
+fn alpha_predicate_argument_key<const ALLOW_LOADS: bool>(
+    argument: &Term,
+    bindings: &mut AlphaBindings,
+    next_binder: &mut usize,
+) -> Option<AlphaPredicateArgumentKey> {
+    alpha_work_checkpoint(bindings, 1)?;
+    Some(match argument {
+        Term::ExecutionState(_) if bindings.checked_state_binder.is_some() => {
+            // The memory index does not describe variables in
+            // the state's locals or resources.
+            return None;
+        }
+        Term::ExecutionState(state) => AlphaPredicateArgumentKey::StateMemory(
+            alpha_retained_state_key(&crate::kernel::intern_memory_ref(state.memory()), bindings)?,
+        ),
+        Term::ArrayReadPoint(point) => {
+            AlphaPredicateArgumentKey::Memory(alpha_point_key(point, bindings)?)
+        }
+        Term::ProgramValue(value) => {
+            AlphaPredicateArgumentKey::Value(alpha_retained_program_value_key::<ALLOW_LOADS>(
+                value.retained(),
+                bindings,
+                next_binder,
+            )?)
+        }
+        Term::Integer(value) => {
+            let key = if let Some(root) = value.root() {
+                fold_keys::integer_operand_key(root, bindings, next_binder)?
+            } else {
+                alpha_integer_key_with_bindings(value.old_form(), bindings, next_binder)?
+            };
+            AlphaPredicateArgumentKey::Integer(key)
+        }
+        Term::Algebraic(value) => AlphaPredicateArgumentKey::Algebraic(
+            alpha_stored_algebraic_key::<ALLOW_LOADS>(value, bindings, next_binder)?,
+        ),
+        _ => return None,
+    })
+}
+
 fn alpha_proposition_key_with_bindings<const ALLOW_LOADS: bool>(
     proposition: &Proposition,
     bindings: &mut AlphaBindings,
@@ -3860,62 +3895,15 @@ fn alpha_proposition_key_with_bindings<const ALLOW_LOADS: bool>(
             )?,
             *value,
         ),
-        Proposition::Predicate { name, arguments } => {
-            AlphaPropositionKey::Predicate {
-                name: name.clone(),
-                arguments: arguments
-                    .iter()
-                    .map(|argument| {
-                        alpha_work_checkpoint(bindings, 1)?;
-                        Some(match argument {
-                            Term::ExecutionState(_) if bindings.checked_state_binder.is_some() => {
-                                // The memory index does not describe variables in
-                                // the state's locals or resources.
-                                return None;
-                            }
-                            Term::ExecutionState(state) => {
-                                AlphaPredicateArgumentKey::StateMemory(alpha_retained_state_key(
-                                    &crate::kernel::intern_memory_ref(state.memory()),
-                                    bindings,
-                                )?)
-                            }
-                            Term::ArrayReadPoint(point) => {
-                                AlphaPredicateArgumentKey::Memory(alpha_point_key(point, bindings)?)
-                            }
-                            Term::ProgramValue(value) => AlphaPredicateArgumentKey::Value(
-                                alpha_retained_program_value_key::<ALLOW_LOADS>(
-                                    value.retained(),
-                                    bindings,
-                                    next_binder,
-                                )?,
-                            ),
-                            Term::Integer(value) => {
-                                let key = if let Some(root) = value.root() {
-                                    fold_keys::integer_operand_key(root, bindings, next_binder)?
-                                } else {
-                                    alpha_integer_key_with_bindings(
-                                        value.old_form(),
-                                        bindings,
-                                        next_binder,
-                                    )?
-                                };
-                                AlphaPredicateArgumentKey::Integer(key)
-                            }
-                            Term::Algebraic(value) => {
-                                AlphaPredicateArgumentKey::Algebraic(alpha_stored_algebraic_key::<
-                                    ALLOW_LOADS,
-                                >(
-                                    value,
-                                    bindings,
-                                    next_binder,
-                                )?)
-                            }
-                            _ => return None,
-                        })
-                    })
-                    .collect::<Option<Vec<_>>>()?,
-            }
-        }
+        Proposition::Predicate { name, arguments } => AlphaPropositionKey::Predicate {
+            name: name.clone(),
+            arguments: arguments
+                .iter()
+                .map(|argument| {
+                    alpha_predicate_argument_key::<ALLOW_LOADS>(argument, bindings, next_binder)
+                })
+                .collect::<Option<Vec<_>>>()?,
+        },
         Proposition::MemoryReadDefined {
             memory,
             pointer,
@@ -6104,7 +6092,7 @@ mod complete_pointer_condition_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let a = Pointer::new(
             Address::symbolic(Variable(998620)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let mut keys = Vec::new();
         for value in [

@@ -6,6 +6,10 @@ with C and Rust. Configure the [C++ unit](../cli/capture.md#project-units)
 and its [compiler profile](../cli/capture.md#preliminary-c-semantic-artifact)
 before capturing the source.
 
+Artifact schema 62 records a function pointer as a pointer whose pointee
+holds the return and parameter types. Use the matching C++ exporter and
+run `click capture` again for projects captured with earlier schemas.
+
 ## Source selection
 
 Each selected C++20 translation unit needs one matching compilation database

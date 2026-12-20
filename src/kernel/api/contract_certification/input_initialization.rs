@@ -35,7 +35,7 @@ pub(in crate::kernel) fn initialized_input_range_fact(
     };
     // Aggregate descriptors may include padding or several differently typed
     // fields. They do not denote an array of one complete scalar cell type.
-    let scalar = value_type.is_pointer() || value_type.is_bool_or_numeric();
+    let scalar = value_type.is_thin_pointer() || value_type.is_bool_or_numeric();
     if !scalar
         || value_type.byte_width() != range.element_width()
         || segment
@@ -117,7 +117,7 @@ mod tests {
         );
         let state = ExecutionState::new().with_local(
             "p",
-            ProgramValue::typed_pointer(base.clone(), ProgramType::Int32Pointer),
+            ProgramValue::typed_pointer(base.clone(), ProgramType::Int32.ptr()),
         );
         let segment = MemorySegment::new(
             crate::kernel::program_expression::variable("p"),
@@ -127,7 +127,7 @@ mod tests {
         let function = program_function(
             ProgramType::Int32,
             "input",
-            vec![program_parameter("p", ProgramType::Int32Pointer)],
+            vec![program_parameter("p", ProgramType::Int32.ptr())],
             program_return(crate::kernel::program_expression::int32_literal(0)),
         );
         let range = crate::kernel::test_terms::int32_literal_range(base, 0, 8);

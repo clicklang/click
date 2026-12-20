@@ -1,5 +1,4 @@
 use super::*;
-use crate::kernel::ArrayCell;
 use crate::kernel::{MachineIntegerConstant, MachineIntegerType, StoredProgramValue};
 
 #[track_caller]
@@ -49,14 +48,62 @@ fn struct_pointer_arrays_keep_element_types_layout_and_incomplete_tags() {
         Some("opaque")
     );
     assert_eq!(layout.field("tail").unwrap().offset_bytes(), 56);
-    assert!(matches!(
+    assert_eq!(
         layout.field("values").unwrap().interface_type(),
-        crate::languages::interface::InterfaceType::PointerArray(
-            crate::kernel::PointerArrayElement::Int32,
-            syntax::LongRank::Long,
-            2
-        )
-    ));
+        crate::languages::interface::InterfaceType::Int32
+            .ptr()
+            .array(2)
+    );
+}
+
+#[test]
+fn an_array_of_union_pointers_does_not_embed_the_union_members() {
+    use crate::kernel::effective_type::CAccessClass;
+    use crate::languages::interface::InterfaceType;
+
+    let function = syntax::parse_function(
+        "union number { int value; }; \
+         struct packet { union number *slots[2]; }; \
+         struct embedded { union number n; }; \
+         int get(struct packet *p) { return p->slots[1]->value; }",
+    )
+    .unwrap();
+    let layouts = function.structs();
+    assert_eq!(
+        layouts["packet"].field("slots").unwrap().interface_type(),
+        InterfaceType::union_type("number").ptr().array(2)
+    );
+    let class = |name: &str| CAccessClass::Struct(layouts[name].class.clone().unwrap());
+    let access = InterfaceType::Int32.access_class().unwrap();
+    assert!(access.may_access(&class("embedded")));
+    assert!(!access.may_access(&class("packet")));
+}
+
+#[test]
+fn linked_declarations_include_records_and_arrays_but_exclude_private_storage() {
+    use crate::kernel::ProgramType;
+    use crate::languages::interface::LinkedGlobals;
+
+    let defined = syntax::parse_function(
+        "struct data { char tag; int value; }; \
+         struct data shared; struct data entries[2]; static struct data hidden; \
+         int read(void) { return entries[1].value; }",
+    )
+    .unwrap();
+    let linked = LinkedGlobals::of([&defined]);
+    let external = syntax::parse_function("void check(void) {}")
+        .unwrap()
+        .with_linked_globals(&linked);
+    let declarations = external.global_declarations();
+    let record = ProgramType::struct_type("data");
+    assert_eq!(declarations.record_type(&"shared".into()), Some(record));
+    assert_eq!(
+        declarations.array_element_type(&"entries".into()),
+        Some(record)
+    );
+    assert!(!declarations.declares(&"hidden".into()));
+    let objects: std::collections::BTreeMap<_, _> = declarations.named_aggregates().collect();
+    assert_eq!(objects["entries"].index_type(), Some(record.array(2)));
 }
 
 #[test]
@@ -112,7 +159,7 @@ fn global_and_static_pointer_arrays_preserve_address_initializers() {
 }
 
 #[test]
-fn pointer_arrays_reject_unmodeled_pointer_depth_without_panicking() {
+fn arrays_of_double_pointers_type_check_after_decay() {
     for source in [
         "int **slots[2]; int read(void) { return 0; }",
         "int read(void) { static int **slots[2]; return 0; }",
@@ -125,8 +172,8 @@ fn pointer_arrays_reject_unmodeled_pointer_depth_without_panicking() {
                 "pointer_depth.c",
                 &source::ExpandedLineMap::empty(),
             )
-            .is_err(),
-            "unsupported pointer depth should report a syntax error: {source}"
+            .is_ok(),
+            "array decay creates a pointer to the complete element type: {source}"
         );
     }
 }
@@ -183,19 +230,21 @@ fn modeled_userspace_pthread_declarations_parse_the_frozen_probe() {
     assert_eq!(create.parameters().len(), 4);
     assert_eq!(
         create.parameters()[0].interface_type(),
-        crate::languages::interface::InterfaceType::UInt64Pointer(syntax::LongRank::Long)
+        crate::languages::interface::InterfaceType::UInt64(syntax::LongRank::Long).ptr()
     );
     assert_eq!(
         create.parameters()[1].interface_type(),
-        crate::languages::interface::InterfaceType::Int32Pointer
+        crate::languages::interface::InterfaceType::struct_type("__click_pthread_attr").ptr()
     );
     assert!(matches!(
         create.parameters()[2].interface_type(),
-        crate::languages::interface::InterfaceType::FunctionPointer(_)
+        crate::languages::interface::InterfaceType::Pointer(interned!(
+            crate::languages::interface::InterfaceType::Function(_)
+        ))
     ));
     assert_eq!(
         create.parameters()[3].interface_type(),
-        crate::languages::interface::InterfaceType::VoidPointer
+        crate::languages::interface::InterfaceType::Void.ptr()
     );
     assert_eq!(
         create.parameters()[1].struct_name(),
@@ -207,12 +256,12 @@ fn modeled_userspace_pthread_declarations_parse_the_frozen_probe() {
         .expect("pthread start routine signature");
     assert_eq!(
         callback.return_type(),
-        crate::languages::interface::InterfaceType::VoidPointer
+        crate::languages::interface::InterfaceType::Void.ptr()
     );
     assert_eq!(callback.parameters().len(), 1);
     assert_eq!(
         callback.parameters()[0].interface_type(),
-        crate::languages::interface::InterfaceType::VoidPointer
+        crate::languages::interface::InterfaceType::Void.ptr()
     );
     let join = &unit.function_declarations["pthread_join"];
     assert_eq!(
@@ -226,7 +275,7 @@ fn modeled_userspace_pthread_declarations_parse_the_frozen_probe() {
             .collect::<Vec<_>>(),
         vec![
             crate::languages::interface::InterfaceType::UInt64(syntax::LongRank::Long),
-            crate::languages::interface::InterfaceType::VoidPointerPointer
+            crate::languages::interface::InterfaceType::Void.ptr().ptr()
         ]
     );
     assert_eq!(unit.functions.len(), 2);
@@ -660,10 +709,12 @@ fn c_sequential_pointer_primitives_preserve_struct_pointer_identity() {
     let rendered = format!("{:?}", function.body());
     assert!(rendered.contains("SequentialStore"));
     assert!(rendered.contains("SequentialRead"));
-    assert!(rendered.contains("struct_name: Some(\"node\")"));
+    let nominal = crate::languages::interface::InterfaceType::struct_type("node").ptr();
+    assert!(rendered.contains(&format!("interface_type: {nominal:?}")));
 
     let kernel_rendered = format!("{:?}", function.body_kernel_statement());
-    assert!(kernel_rendered.contains("value_type: Int32Pointer"));
+    let pointer = crate::kernel::ProgramType::struct_type("node").ptr();
+    assert!(kernel_rendered.contains(&format!("value_type: {pointer:?}")));
     assert!(kernel_rendered.contains("volatile: true"));
 }
 
@@ -783,11 +834,13 @@ fn c_plain_char_retains_source_types_and_unsigned_byte_lowering() {
     );
     assert_eq!(
         function.parameters()[2].interface_type(),
-        InterfaceType::CharPointer(crate::languages::c::syntax::PlainChar::Unsigned)
+        InterfaceType::Char(crate::languages::c::syntax::PlainChar::Unsigned).ptr()
     );
     assert_eq!(
         function.parameters()[3].interface_type(),
-        InterfaceType::CharPointerPointer(crate::languages::c::syntax::PlainChar::Unsigned)
+        InterfaceType::Char(crate::languages::c::syntax::PlainChar::Unsigned)
+            .ptr()
+            .ptr()
     );
     assert_eq!(
         function.global_arrays()["global"].element_type(),
@@ -798,13 +851,14 @@ fn c_plain_char_retains_source_types_and_unsigned_byte_lowering() {
         crate::kernel::ProgramType::UInt8
     );
     assert_eq!(
-        InterfaceType::CharArray(crate::languages::c::syntax::PlainChar::Unsigned, 2)
+        InterfaceType::Char(crate::languages::c::syntax::PlainChar::Unsigned)
+            .array(2)
             .to_kernel_type(),
-        crate::kernel::ProgramType::Array(ArrayCell::UInt8, 2)
+        crate::kernel::ProgramType::UInt8.array(2)
     );
     assert_ne!(
-        InterfaceType::CharPointer(crate::languages::c::syntax::PlainChar::Unsigned),
-        InterfaceType::UInt8Pointer
+        InterfaceType::Char(crate::languages::c::syntax::PlainChar::Unsigned).ptr(),
+        InterfaceType::UInt8.ptr()
     );
     assert_eq!(
         functions[2].to_kernel_function().string_literals()[0].bytes(),
@@ -874,25 +928,25 @@ fn c_character_pointer_conversions_lower_as_explicit_casts() {
         (
             "char *f(unsigned char *q) { return q; }",
             CTarget::X86_64LinuxUserspace,
-            InterfaceType::CharPointer(PlainChar::Signed),
+            InterfaceType::Char(PlainChar::Signed).ptr(),
             false,
         ),
         (
             "char *f(unsigned char *q) { return q; }",
             CTarget::X86_64LinuxKernel,
-            InterfaceType::CharPointer(PlainChar::Unsigned),
+            InterfaceType::Char(PlainChar::Unsigned).ptr(),
             false,
         ),
         (
             "uint8 *f() { return \"ok\"; }",
             CTarget::X86_64LinuxUserspace,
-            InterfaceType::UInt8Pointer,
+            InterfaceType::UInt8.ptr(),
             false,
         ),
         (
             "const signed char *f(const unsigned char *q) { return q; }",
             CTarget::X86_64LinuxUserspace,
-            InterfaceType::Int8Pointer,
+            InterfaceType::Int8.ptr(),
             true,
         ),
     ] {
@@ -905,7 +959,6 @@ fn c_character_pointer_conversions_lower_as_explicit_casts() {
                 returned,
                 CExpression::Cast {
                     interface_type: actual,
-                    struct_name: None,
                     pointee_volatile: false,
                     pointee_constant: actual_constant,
                     explicit_qualification: false,
@@ -1228,7 +1281,7 @@ fn c_pointer_object_volatile_accesses_preserve_pointer_provenance() {
     );
     let node = crate::kernel::ProgramValue::typed_pointer(
         node_pointer.clone(),
-        crate::kernel::ProgramType::Int32Pointer,
+        crate::kernel::ProgramType::struct_type("node").ptr(),
     );
     let direct_execution = crate::kernel::prove_symbolic_program_function_execution_paths(
         crate::kernel::ExecutionState::new(),
@@ -1256,7 +1309,10 @@ fn c_pointer_object_volatile_accesses_preserve_pointer_provenance() {
     let indirect_execution = crate::kernel::prove_symbolic_program_function_execution_paths(
         crate::kernel::ExecutionState::new(),
         functions[1].to_kernel_function(),
-        vec![crate::kernel::ProgramExpression::value(node)],
+        vec![crate::kernel::program_expression::typed_pointer_value(
+            node_pointer.clone(),
+            crate::kernel::ProgramType::Int32.ptr(),
+        )],
         crate::kernel::PureFactContext::new(),
     );
     assert_eq!(indirect_execution.paths().len(), 1);
@@ -1299,7 +1355,7 @@ fn c_pointer_object_volatile_accesses_preserve_pointer_provenance() {
     assert_eq!(pointer.address(), &node_pointer);
     assert_eq!(
         pointer.program_type(),
-        crate::kernel::ProgramType::Int32Pointer
+        crate::kernel::ProgramType::Int32.ptr()
     );
 }
 
@@ -1435,7 +1491,7 @@ fn c_lowers_static_address_initializers_with_pointer_provenance() {
     assert_eq!(global_pointer.address(), &expected_pointer);
     assert_eq!(
         global_pointer.program_type(),
-        crate::kernel::ProgramType::Int32Pointer
+        crate::kernel::ProgramType::Int32.ptr()
     );
 
     let private_target = &function.globals()["private_target"];
@@ -1454,7 +1510,7 @@ fn c_lowers_static_address_initializers_with_pointer_provenance() {
     );
     assert_eq!(
         private_pointer.program_type(),
-        crate::kernel::ProgramType::Int32Pointer
+        crate::kernel::ProgramType::Int32.ptr()
     );
 
     let static_local = kernel
@@ -1469,7 +1525,7 @@ fn c_lowers_static_address_initializers_with_pointer_provenance() {
     assert_eq!(static_pointer.address(), &expected_pointer);
     assert_eq!(
         static_pointer.program_type(),
-        crate::kernel::ProgramType::Int32Pointer
+        crate::kernel::ProgramType::Int32.ptr()
     );
 }
 
@@ -1755,7 +1811,7 @@ fn c_collects_multidimensional_file_scope_scalar_arrays() {
     .expect("multidimensional file-scope scalar arrays should parse");
 
     let values = &functions[0].global_arrays()["values"];
-    assert_eq!(values.shape(), Some(&[2, 3][..]));
+    assert_eq!(values.shape().as_deref(), Some(&[2, 3][..]));
     assert_eq!(values.length(), 6);
     assert_eq!(
         values
@@ -2237,7 +2293,7 @@ fn c_collects_aggregate_arrays() {
     assert_eq!(global.length(), 2);
     assert_eq!(
         global.interface_type(),
-        crate::languages::interface::InterfaceType::UInt8Array(16)
+        crate::languages::interface::InterfaceType::struct_type("entry").array(2)
     );
     let global_initializers = global.initializer().expect("global array initializer");
     assert_eq!(global_initializers.len(), 3);
@@ -2259,7 +2315,7 @@ fn c_collects_aggregate_arrays() {
     assert_eq!(local.length(), 2);
     assert_eq!(
         local.interface_type(),
-        crate::languages::interface::InterfaceType::UInt8Array(16)
+        crate::languages::interface::InterfaceType::struct_type("entry").array(2)
     );
     assert_eq!(local.initializer().len(), 3);
 
@@ -2610,11 +2666,13 @@ fn c_accepts_incomplete_outer_dimension_extern_scalar_arrays() {
     let values = &function.global_arrays()["values"];
     assert!(values.is_incomplete());
     assert_eq!(values.shape(), None);
-    assert_eq!(values.incomplete_shape(), Some(&[3][..]));
+    assert_eq!(values.incomplete_shape().as_deref(), Some(&[3][..]));
     assert!(matches!(
         function.body(),
         syntax::CStatement::Return(syntax::CExpression::Index(base, index, _), _)
-            if matches!(base.as_ref(), syntax::CExpression::Variable(name) if name.source_name() == "values")
+            if matches!(base.as_ref(), syntax::CExpression::Cast { expression, interface_type, .. }
+                if *interface_type == syntax::InterfaceType::Int32.ptr() &&
+                    matches!(expression.as_ref(), syntax::CExpression::Variable(name) if name.source_name() == "values"))
                 && matches!(index.as_ref(), syntax::CExpression::Add(left, right)
                     if matches!(left.as_ref(), syntax::CExpression::Multiply(multiplier, stride)
                         if matches!(multiplier.as_ref(), syntax::CExpression::Int32Literal(1))
@@ -2647,7 +2705,7 @@ fn c_accepts_incomplete_outer_dimension_tentative_scalar_arrays() {
     assert!(values.is_tentative());
     assert!(!values.is_defined());
     assert_eq!(values.shape(), None);
-    assert_eq!(values.incomplete_shape(), Some(&[3][..]));
+    assert_eq!(values.incomplete_shape().as_deref(), Some(&[3][..]));
 }
 
 #[test]
@@ -2681,7 +2739,7 @@ fn c_infers_incomplete_outer_dimension_from_multidimensional_initializer() {
     let values = &functions[0].global_arrays()["values"];
     assert!(values.is_defined());
     assert!(!values.is_tentative());
-    assert_eq!(values.shape(), Some(&[2, 3][..]));
+    assert_eq!(values.shape().as_deref(), Some(&[2, 3][..]));
     assert_eq!(values.incomplete_shape(), None);
     assert_eq!(
         functions[0].to_kernel_function().global_arrays()[0]
@@ -2716,7 +2774,7 @@ fn c_infers_incomplete_outer_dimension_for_static_multidimensional_initializer()
     assert!(values.is_file_static());
     assert!(values.is_defined());
     assert!(!values.is_tentative());
-    assert_eq!(values.shape(), Some(&[2, 3][..]));
+    assert_eq!(values.shape().as_deref(), Some(&[2, 3][..]));
     assert_eq!(values.incomplete_shape(), None);
     assert_eq!(
         functions[0].to_kernel_function().global_arrays()[0]
@@ -3423,6 +3481,35 @@ fn own_memory_context(
 }
 
 #[test]
+fn pointer_arrays_adjust_the_slot_qualification_only() {
+    let source = "struct node { int key; }; void f(struct node *const children[2]) { children[1]->key = 42; }";
+    let function = syntax::parse_functions(source).unwrap().remove(0);
+    let parameter = &function.parameters()[0];
+    assert!(parameter.pointee_is_constant());
+    assert_eq!(
+        parameter.interface_type(),
+        crate::languages::interface::InterfaceType::struct_type("node")
+            .ptr()
+            .ptr()
+    );
+
+    let write_slot = source.replace("children[1]->key = 42", "children[1] = children[0]");
+    assert!(
+        syntax::parse_functions(&write_slot)
+            .unwrap_err()
+            .message()
+            .contains("const")
+    );
+    let deeper = source.replace("struct node *const children", "const struct node *children");
+    assert!(
+        syntax::parse_functions(&deeper)
+            .unwrap_err()
+            .message()
+            .contains("const qualification beyond")
+    );
+}
+
+#[test]
 fn c_array_parameter_syntax_lowers_to_pointer_parameter() {
     let function = syntax::parse_function(
         r#"
@@ -3435,11 +3522,11 @@ fn c_array_parameter_syntax_lowers_to_pointer_parameter() {
 
     assert_eq!(
         function.parameters()[0].interface_type(),
-        crate::languages::interface::InterfaceType::Int32Pointer
+        crate::languages::interface::InterfaceType::Int32.ptr()
     );
     assert_eq!(
         function.to_kernel_function().parameters()[0].program_type(),
-        crate::kernel::ProgramType::Int32Pointer
+        crate::kernel::ProgramType::Int32.ptr()
     );
 }
 
@@ -3471,7 +3558,7 @@ fn c_accepts_standard_integer_spellings_and_struct_typedefs() {
     );
     assert_eq!(
         function.parameters()[0].interface_type(),
-        crate::languages::interface::InterfaceType::Int32Pointer
+        crate::languages::interface::InterfaceType::struct_type("record").ptr()
     );
     assert_eq!(function.parameters()[0].struct_name(), Some("record"));
     assert_eq!(
@@ -3785,14 +3872,14 @@ fn c_typeof_preserves_pointer_tags_and_const_qualification() {
     assert_eq!(
         find_declaration(functions[0].body(), "copy"),
         Some((
-            crate::languages::interface::InterfaceType::Int32Pointer,
+            crate::languages::interface::InterfaceType::struct_type("node").ptr(),
             false
         ))
     );
     assert_eq!(
         find_declaration(functions[0].body(), "view"),
         Some((
-            crate::languages::interface::InterfaceType::Int32Pointer,
+            crate::languages::interface::InterfaceType::struct_type("node").ptr(),
             true
         ))
     );
@@ -5016,7 +5103,6 @@ fn c_syntax_parses_object_pointer_casts_with_struct_tags() {
                     value,
                     syntax::CExpression::Cast {
                         interface_type: crate::languages::interface::InterfaceType::UInt64(_),
-                        struct_name: None,
                         ..
                     }
                 )
@@ -5395,7 +5481,6 @@ fn c_syntax_retains_struct_pointee_types_across_chained_fields() {
         syntax::CExpression::Field {
             pointer,
             field_type: crate::languages::interface::InterfaceType::Int32,
-            field_struct_name: None,
             ..
         },
         _,
@@ -5410,10 +5495,9 @@ fn c_syntax_retains_struct_pointee_types_across_chained_fields() {
     assert!(matches!(
         pointer.as_ref(),
         syntax::CExpression::Field {
-            field_type: crate::languages::interface::InterfaceType::Int32Pointer,
-            field_struct_name: Some(name),
+            field_type,
             ..
-        } if name == "leaf"
+        } if *field_type == crate::languages::interface::InterfaceType::struct_type("leaf").ptr()
     ));
 }
 
@@ -5527,7 +5611,10 @@ fn c_embedded_struct_field_access_lowers_to_nested_scalar_offset() {
                 ),
         )
         .with_resource_context(resources);
-    let arguments = vec![crate::kernel::program_expression::pointer_value(packet)];
+    let arguments = vec![crate::kernel::program_expression::typed_pointer_value(
+        packet,
+        crate::kernel::ProgramType::struct_type("outer").ptr(),
+    )];
     let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
@@ -5755,7 +5842,10 @@ fn c_union_pointer_parameters_keep_nominal_declaration_identity() {
         .unwrap();
     assert_eq!(
         function.parameters()[0].interface_type(),
-        crate::languages::interface::InterfaceType::VoidPointer
+        crate::languages::interface::InterfaceType::union_type(
+            function.parameters()[0].union_name().unwrap()
+        )
+        .ptr()
     );
     assert!(function.parameters()[0].union_name().is_some());
     let error = syntax::parse_functions(&format!(
@@ -5912,7 +6002,10 @@ fn c_tagged_union_member_addresses_preserve_member_type_and_offset() {
             ),
         ),
         address_pointer,
-        vec![crate::kernel::program_expression::pointer_value(packet)],
+        vec![crate::kernel::program_expression::typed_pointer_value(
+            packet,
+            crate::kernel::ProgramType::struct_type("packet").ptr(),
+        )],
         Default::default(),
     )
     .expect("pointer-valued union member address should execute");
@@ -5925,7 +6018,7 @@ fn c_tagged_union_member_addresses_preserve_member_type_and_offset() {
     };
     assert_eq!(
         value.program_type(),
-        crate::kernel::ProgramType::Int32PointerPointer
+        crate::kernel::ProgramType::Int32.ptr().ptr()
     );
 }
 
@@ -6108,7 +6201,10 @@ fn c_enum_field_comparison_lowers_named_constant() {
         )
         .with_resource_context(resources.clone());
     let final_state = state.clone();
-    let arguments = vec![crate::kernel::program_expression::pointer_value(packet)];
+    let arguments = vec![crate::kernel::program_expression::typed_pointer_value(
+        packet,
+        crate::kernel::ProgramType::struct_type("packet").ptr(),
+    )];
     let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
@@ -6350,7 +6446,6 @@ fn c_syntax_lowers_calloc_to_zeroed_runtime_allocation() {
             )),
             Box::new(syntax::CExpression::SizeOfType {
                 interface_type: crate::languages::interface::InterfaceType::Int32,
-                struct_name: None,
                 bytes: 4,
             }),
         )
@@ -6547,7 +6642,10 @@ fn c_chained_field_load_executes_through_typed_pointer_memory() {
     let memory = crate::kernel::SymbolicMemory::new()
         .store(
             root.clone(),
-            crate::kernel::ProgramValue::pointer(leaf.clone()),
+            crate::kernel::ProgramValue::typed_pointer(
+                leaf.clone(),
+                crate::kernel::ProgramType::struct_type("leaf").ptr(),
+            ),
         )
         .store(leaf.clone(), crate::kernel::int32(9));
     let resources = crate::kernel::ResourceContext::new()
@@ -6567,7 +6665,10 @@ fn c_chained_field_load_executes_through_typed_pointer_memory() {
                 .find(|parameter| parameter.name() == "root")
                 .unwrap()
                 .binding_name(),
-            crate::kernel::ProgramValue::pointer(root),
+            crate::kernel::ProgramValue::typed_pointer(
+                root,
+                crate::kernel::ProgramType::struct_type("node").ptr(),
+            ),
         )
         .with_memory(memory)
         .with_resource_context(resources);
@@ -6624,10 +6725,9 @@ fn c_syntax_parses_chained_field_store_targets() {
                 } if matches!(
                     pointer.as_ref(),
                     syntax::CExpression::Field {
-                        field_type: crate::languages::interface::InterfaceType::Int32Pointer,
-                        field_struct_name: Some(name),
+                        field_type,
                         ..
-                    } if name == "leaf"
+                    } if *field_type == crate::languages::interface::InterfaceType::struct_type("leaf").ptr()
                 )
             )
     ));
@@ -6881,7 +6981,7 @@ fn c_syntax_targets_kernel_store_and_load() {
 
     assert_eq!(
         function.parameters()[0].interface_type(),
-        crate::languages::interface::InterfaceType::Int32Pointer
+        crate::languages::interface::InterfaceType::Int32.ptr()
     );
 
     let pointer =
@@ -6896,7 +6996,7 @@ fn c_syntax_targets_kernel_store_and_load() {
                 .find(|parameter| parameter.name() == "p")
                 .unwrap()
                 .binding_name(),
-            crate::kernel::ProgramValue::pointer(pointer.clone()),
+            crate::kernel::test_terms::int32_pointer(pointer.clone()),
         )
         .with_resource_context(resources.clone());
     let final_state = crate::kernel::ExecutionState::new()
@@ -6907,7 +7007,7 @@ fn c_syntax_targets_kernel_store_and_load() {
                 .find(|parameter| parameter.name() == "p")
                 .unwrap()
                 .binding_name(),
-            crate::kernel::ProgramValue::pointer(pointer.clone()),
+            crate::kernel::test_terms::int32_pointer(pointer.clone()),
         )
         .with_memory(
             crate::kernel::SymbolicMemory::new().store(pointer.clone(), crate::kernel::int32(9)),
@@ -6950,7 +7050,7 @@ fn c_syntax_targets_kernel_struct_field_load() {
 
     assert_eq!(
         function.parameters()[0].interface_type(),
-        crate::languages::interface::InterfaceType::Int32Pointer
+        crate::languages::interface::InterfaceType::struct_type("json_object").ptr()
     );
     assert_eq!(function.parameters()[0].struct_name(), Some("json_object"));
 
@@ -6968,7 +7068,10 @@ fn c_syntax_targets_kernel_struct_field_load() {
                 .find(|parameter| parameter.name() == "obj")
                 .unwrap()
                 .binding_name(),
-            crate::kernel::ProgramValue::pointer(pointer.clone()),
+            crate::kernel::ProgramValue::typed_pointer(
+                pointer.clone(),
+                crate::kernel::ProgramType::struct_type("json_object").ptr(),
+            ),
         )
         .with_memory(memory)
         .with_resource_context(view_memory_context(pointer, 0, 1));
@@ -7022,7 +7125,10 @@ fn c_syntax_targets_kernel_float64_struct_field_load() {
                 .find(|parameter| parameter.name() == "obj")
                 .unwrap()
                 .binding_name(),
-            crate::kernel::ProgramValue::pointer(pointer.clone()),
+            crate::kernel::ProgramValue::typed_pointer(
+                pointer.clone(),
+                crate::kernel::ProgramType::struct_type("json_object").ptr(),
+            ),
         )
         .with_memory(memory)
         .with_resource_context(view_memory_context(pointer, 0, 2));
@@ -7074,7 +7180,10 @@ fn c_syntax_targets_kernel_struct_field_store() {
         ))
         .with_resource_context(resources.clone());
     let arguments = vec![
-        crate::kernel::program_expression::pointer_value(pointer.clone()),
+        crate::kernel::program_expression::typed_pointer_value(
+            pointer.clone(),
+            crate::kernel::ProgramType::struct_type("json_object").ptr(),
+        ),
         crate::kernel::program_expression::int32_literal(5),
     ];
     let final_state = crate::kernel::ExecutionState::new()
@@ -7149,7 +7258,10 @@ fn c_syntax_targets_kernel_multifield_struct_offset_load() {
     let state = crate::kernel::ExecutionState::new()
         .with_memory(memory)
         .with_resource_context(view_memory_context(base.clone(), 1, 2));
-    let arguments = vec![crate::kernel::program_expression::pointer_value(base)];
+    let arguments = vec![crate::kernel::program_expression::typed_pointer_value(
+        base,
+        crate::kernel::ProgramType::struct_type("pair").ptr(),
+    )];
     let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
@@ -7212,7 +7324,10 @@ fn c_syntax_targets_kernel_struct_pointer_field_roundtrip() {
         )
         .with_resource_context(resources);
     let arguments = vec![
-        crate::kernel::program_expression::pointer_value(owner.clone()),
+        crate::kernel::program_expression::typed_pointer_value(
+            owner.clone(),
+            crate::kernel::ProgramType::struct_type("owner").ptr(),
+        ),
         crate::kernel::program_expression::pointer_value(data.clone()),
     ];
     let theorem = crate::kernel::prove_symbolic_program_function_execution(
@@ -8232,16 +8347,28 @@ fn c_syntax_struct_array_parameter_retains_abi_stride() {
         "#,
     )
     .expect("struct array parameters should parse");
+    let pointer = syntax::parse_function(
+        "struct item { uint8 tag; int32 value; }; \
+         int32 read_item(struct item *items) { return items[1].value; }",
+    )
+    .unwrap();
+    assert_eq!(function.parameters(), pointer.parameters());
+    let imported = function.parameters()[0].to_kernel_parameter();
+    assert_eq!(imported, pointer.parameters()[0].to_kernel_parameter());
+    assert!(matches!(
+        imported.pointee_class(),
+        Some(crate::kernel::effective_type::CAccessClass::Struct(_))
+    ));
 
     let parameter = &function.parameters()[0];
     assert_eq!(
         parameter.interface_type(),
-        crate::languages::interface::InterfaceType::Int32Pointer
+        crate::languages::interface::InterfaceType::struct_type("item").ptr()
     );
     assert_eq!(parameter.array_element_width(), Some(8));
     assert_eq!(
         parameter.to_kernel_parameter().program_type(),
-        crate::kernel::ProgramType::UInt8Pointer
+        crate::kernel::ProgramType::struct_type("item").ptr()
     );
 }
 
@@ -8554,7 +8681,10 @@ fn c_wide_scalar_struct_fields_execute_at_declared_widths() {
                 ),
         )
         .with_resource_context(resources);
-    let arguments = vec![crate::kernel::program_expression::pointer_value(packet)];
+    let arguments = vec![crate::kernel::program_expression::typed_pointer_value(
+        packet,
+        crate::kernel::ProgramType::struct_type("packet").ptr(),
+    )];
     let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
@@ -8606,7 +8736,7 @@ fn c_scalar_struct_values_preserve_named_kernel_layout_metadata() {
 
     assert_eq!(
         function.return_type(),
-        crate::languages::interface::InterfaceType::UInt8Array(8)
+        crate::languages::interface::InterfaceType::struct_type("pair")
     );
     assert_eq!(function.return_struct_name(), Some("pair"));
     let parameter = &function.parameters()[0];
@@ -8617,7 +8747,7 @@ fn c_scalar_struct_values_preserve_named_kernel_layout_metadata() {
     let kernel = function.to_kernel_function();
     assert_eq!(
         kernel.return_type(),
-        crate::kernel::ProgramType::UInt8Pointer
+        crate::kernel::ProgramType::struct_type("pair").ptr()
     );
     let return_layout = kernel
         .return_aggregate_layout()
@@ -8842,11 +8972,11 @@ fn c_struct_values_flatten_embedded_array_layout_for_recursive_copies() {
     let points = outer.field("points").expect("points field");
     assert_eq!(
         points.interface_type(),
-        crate::languages::interface::InterfaceType::UInt8Array(16)
+        crate::languages::interface::InterfaceType::struct_type("inner").array(2)
     );
     assert_eq!(points.struct_name(), Some("inner"));
     assert_eq!(points.array_element_width(), Some(8));
-    assert_eq!(points.array_shape(), Some(&[2][..]));
+    assert_eq!(points.array_shape().as_deref(), Some(&[2][..]));
     assert_eq!(
         points.offset_bytes() as usize,
         std::mem::offset_of!(HostOuter, points)
@@ -8947,11 +9077,13 @@ fn c_struct_values_flatten_multidimensional_embedded_array_layout_for_recursive_
     let points = outer.field("points").expect("points field");
     assert_eq!(
         points.interface_type(),
-        crate::languages::interface::InterfaceType::UInt8Array(32)
+        crate::languages::interface::InterfaceType::struct_type("inner")
+            .array(2)
+            .array(2)
     );
     assert_eq!(points.struct_name(), Some("inner"));
     assert_eq!(points.array_element_width(), Some(8));
-    assert_eq!(points.array_shape(), Some(&[2, 2][..]));
+    assert_eq!(points.array_shape().as_deref(), Some(&[2, 2][..]));
     assert_eq!(
         points.offset_bytes() as usize,
         std::mem::offset_of!(HostOuter, points)
@@ -9031,7 +9163,7 @@ fn c_struct_values_preserve_pointer_field_layout_metadata() {
     assert_eq!(layout.fields()[0].offset_bytes(), 0);
     assert_eq!(
         layout.fields()[0].program_type(),
-        crate::kernel::ProgramType::Int32Pointer
+        crate::kernel::ProgramType::Int32.ptr()
     );
     assert_eq!(layout.fields()[1].name(), "length");
     assert_eq!(layout.fields()[1].offset_bytes(), 8);
@@ -9072,14 +9204,14 @@ fn c_struct_value_pointer_parameter_and_return_copy_pointee_identity() {
                 packet.clone(),
                 crate::kernel::ProgramValue::typed_pointer(
                     data.clone(),
-                    crate::kernel::ProgramType::Int32Pointer,
+                    crate::kernel::ProgramType::Int32.ptr(),
                 ),
             )
             .store(packet.offset_by_bytes(8), crate::kernel::int32(4)),
     );
     let arguments = vec![crate::kernel::program_expression::typed_pointer_value(
         packet.clone(),
-        crate::kernel::ProgramType::UInt8Pointer,
+        crate::kernel::ProgramType::UInt8.ptr(),
     )];
     let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state,
@@ -9111,7 +9243,7 @@ fn c_struct_value_pointer_parameter_and_return_copy_pointee_identity() {
         final_state.memory().load(&return_data),
         crate::kernel::ExpressionOutcome::Value(crate::kernel::ProgramValue::typed_pointer(
             data,
-            crate::kernel::ProgramType::Int32Pointer,
+            crate::kernel::ProgramType::Int32.ptr(),
         ))
     );
     assert_eq!(
@@ -9209,12 +9341,12 @@ fn c_struct_values_preserve_inline_array_layout_metadata() {
     assert_eq!(packet.field("values").unwrap().offset_bytes(), 4);
     assert_eq!(
         packet.field("values").unwrap().interface_type(),
-        crate::languages::interface::InterfaceType::Int32Array(2)
+        crate::languages::interface::InterfaceType::Int32.array(2)
     );
     assert_eq!(packet.field("bytes").unwrap().offset_bytes(), 12);
     assert_eq!(
         packet.field("bytes").unwrap().interface_type(),
-        crate::languages::interface::InterfaceType::UInt8Array(3)
+        crate::languages::interface::InterfaceType::UInt8.array(3)
     );
     assert_eq!(packet.size_bytes(), 16);
 
@@ -9230,7 +9362,7 @@ fn c_struct_values_preserve_inline_array_layout_metadata() {
     assert_eq!(values.offset_bytes(), 4);
     assert_eq!(
         values.program_type(),
-        crate::kernel::ProgramType::Array(ArrayCell::Int32, 2)
+        crate::kernel::ProgramType::Int32.array(2)
     );
     let bytes = layout
         .fields()
@@ -9240,7 +9372,7 @@ fn c_struct_values_preserve_inline_array_layout_metadata() {
     assert_eq!(bytes.offset_bytes(), 12);
     assert_eq!(
         bytes.program_type(),
-        crate::kernel::ProgramType::Array(ArrayCell::UInt8, 3)
+        crate::kernel::ProgramType::UInt8.array(3)
     );
 }
 
@@ -9321,7 +9453,7 @@ fn c_struct_layout_preserves_inline_scalar_array_shape() {
 
     assert_eq!(
         layout.field("buf").unwrap().interface_type(),
-        crate::languages::interface::InterfaceType::UInt8Array(16)
+        crate::languages::interface::InterfaceType::UInt8.array(16)
     );
     assert_eq!(
         layout.field("buf").unwrap().offset_bytes() as usize,
@@ -9329,7 +9461,7 @@ fn c_struct_layout_preserves_inline_scalar_array_shape() {
     );
     assert_eq!(
         layout.field("values").unwrap().interface_type(),
-        crate::languages::interface::InterfaceType::Int32Array(2)
+        crate::languages::interface::InterfaceType::Int32.array(2)
     );
     assert_eq!(
         layout.field("values").unwrap().offset_bytes() as usize,
@@ -9379,9 +9511,11 @@ fn c_struct_layout_preserves_multidimensional_scalar_array_shape() {
     let values = layout.field("values").expect("values field");
     assert_eq!(
         values.interface_type(),
-        crate::languages::interface::InterfaceType::Int32Array(6)
+        crate::languages::interface::InterfaceType::Int32
+            .array(3)
+            .array(2)
     );
-    assert_eq!(values.array_shape(), Some(&[2, 3][..]));
+    assert_eq!(values.array_shape().as_deref(), Some(&[2, 3][..]));
     assert_eq!(values.byte_width(), 24);
     assert_eq!(
         values.offset_bytes() as usize,
@@ -9391,9 +9525,11 @@ fn c_struct_layout_preserves_multidimensional_scalar_array_shape() {
     let bytes = layout.field("bytes").expect("bytes field");
     assert_eq!(
         bytes.interface_type(),
-        crate::languages::interface::InterfaceType::UInt8Array(6)
+        crate::languages::interface::InterfaceType::UInt8
+            .array(2)
+            .array(3)
     );
-    assert_eq!(bytes.array_shape(), Some(&[3, 2][..]));
+    assert_eq!(bytes.array_shape().as_deref(), Some(&[3, 2][..]));
     assert_eq!(bytes.byte_width(), 6);
     assert_eq!(
         bytes.offset_bytes() as usize,
@@ -9456,7 +9592,10 @@ fn c_struct_inline_scalar_array_field_supports_indexed_load_and_store() {
                 ),
         )
         .with_resource_context(resources);
-    let arguments = vec![crate::kernel::program_expression::pointer_value(packet)];
+    let arguments = vec![crate::kernel::program_expression::typed_pointer_value(
+        packet,
+        crate::kernel::ProgramType::struct_type("packet").ptr(),
+    )];
     let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
@@ -9519,7 +9658,10 @@ fn c_struct_multidimensional_scalar_array_field_flattens_row_major() {
                 ),
         )
         .with_resource_context(resources);
-    let arguments = vec![crate::kernel::program_expression::pointer_value(packet)];
+    let arguments = vec![crate::kernel::program_expression::typed_pointer_value(
+        packet,
+        crate::kernel::ProgramType::struct_type("packet").ptr(),
+    )];
     let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
@@ -9561,13 +9703,19 @@ fn c_struct_scalar_array_element_address_preserves_row_major_offset() {
     let syntax::CExpression::Index(base, index, _) = target.as_ref() else {
         panic!("array element address should target an indexed lvalue")
     };
+    let syntax::CExpression::Cast {
+        expression,
+        interface_type,
+        ..
+    } = base.as_ref()
+    else {
+        panic!("the flattened offset must count cells")
+    };
+    assert_eq!(*interface_type, syntax::InterfaceType::Int32.ptr());
     assert!(matches!(
-        base.as_ref(),
-        syntax::CExpression::Field {
-            field_type: crate::languages::interface::InterfaceType::Int32Array(6),
-            array_shape: Some(shape),
-            ..
-        } if shape == &[2, 3]
+        expression.as_ref(),
+        syntax::CExpression::Field { field_type, .. }
+            if *field_type == syntax::InterfaceType::Int32.array(3).array(2)
     ));
     assert!(matches!(
         index.as_ref(),
@@ -9587,12 +9735,19 @@ fn c_struct_scalar_array_element_address_preserves_row_major_offset() {
     let crate::kernel::ProgramExpression::Index(base, index) = target.as_ref() else {
         panic!("array element address should preserve indexed lvalue lowering")
     };
+    let crate::kernel::ProgramExpression::Cast {
+        expression,
+        target_type,
+        ..
+    } = base.as_ref()
+    else {
+        panic!("the kernel must step by cells at a flattened subscript")
+    };
+    assert_eq!(*target_type, crate::kernel::ProgramType::Int32.ptr());
     assert!(matches!(
-        base.as_ref(),
-        crate::kernel::ProgramExpression::TypedLoad {
-            value_type: crate::kernel::ProgramType::Array(ArrayCell::Int32, 6),
-            ..
-        }
+        expression.as_ref(),
+        crate::kernel::ProgramExpression::TypedLoad { value_type, .. }
+            if *value_type == crate::kernel::ProgramType::Int32.array(3).array(2)
     ));
     assert!(matches!(
         index.as_ref(),
@@ -9665,7 +9820,10 @@ fn c_struct_scalar_array_element_address_executes_at_element_width() {
             .clone()
             .without_local_block(&local_value_address_base),
     );
-    let arguments = vec![crate::kernel::program_expression::pointer_value(packet)];
+    let arguments = vec![crate::kernel::program_expression::typed_pointer_value(
+        packet,
+        crate::kernel::ProgramType::struct_type("packet").ptr(),
+    )];
     let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
@@ -9729,7 +9887,7 @@ fn c_struct_byte_array_element_address_executes_at_byte_width() {
                     local_byte_pointer,
                     crate::kernel::ProgramValue::typed_pointer(
                         byte.clone(),
-                        crate::kernel::ProgramType::UInt8Pointer,
+                        crate::kernel::ProgramType::UInt8.ptr(),
                     ),
                 )
                 .store(byte, crate::kernel::uint8(9)),
@@ -9741,7 +9899,10 @@ fn c_struct_byte_array_element_address_executes_at_byte_width() {
             .clone()
             .without_local_block(&local_byte_address_base),
     );
-    let arguments = vec![crate::kernel::program_expression::pointer_value(packet)];
+    let arguments = vec![crate::kernel::program_expression::typed_pointer_value(
+        packet,
+        crate::kernel::ProgramType::struct_type("packet").ptr(),
+    )];
     let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
@@ -9801,7 +9962,7 @@ fn c_embedded_struct_array_field_preserves_stride_and_accesses_leaf() {
         .expect("embedded struct array field");
     assert_eq!(
         points.interface_type(),
-        crate::languages::interface::InterfaceType::UInt8Array(16)
+        crate::languages::interface::InterfaceType::struct_type("inner").array(2)
     );
     assert_eq!(points.struct_name(), Some("inner"));
     assert_eq!(points.array_element_width(), Some(8));
@@ -9847,7 +10008,10 @@ fn c_embedded_struct_array_field_preserves_stride_and_accesses_leaf() {
                 ),
         )
         .with_resource_context(resources);
-    let arguments = vec![crate::kernel::program_expression::pointer_value(packet)];
+    let arguments = vec![crate::kernel::program_expression::typed_pointer_value(
+        packet,
+        crate::kernel::ProgramType::struct_type("packet").ptr(),
+    )];
     let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
@@ -9907,11 +10071,13 @@ fn c_multidimensional_embedded_struct_array_preserves_row_major_stride() {
         .expect("embedded struct array field");
     assert_eq!(
         points.interface_type(),
-        crate::languages::interface::InterfaceType::UInt8Array(32)
+        crate::languages::interface::InterfaceType::struct_type("inner")
+            .array(2)
+            .array(2)
     );
     assert_eq!(points.struct_name(), Some("inner"));
     assert_eq!(points.array_element_width(), Some(8));
-    assert_eq!(points.array_shape(), Some(&[2, 2][..]));
+    assert_eq!(points.array_shape().as_deref(), Some(&[2, 2][..]));
     assert_eq!(points.byte_width(), 32);
     assert_eq!(
         points.offset_bytes() as usize,
@@ -9954,7 +10120,10 @@ fn c_multidimensional_embedded_struct_array_preserves_row_major_stride() {
                 ),
         )
         .with_resource_context(resources);
-    let arguments = vec![crate::kernel::program_expression::pointer_value(packet)];
+    let arguments = vec![crate::kernel::program_expression::typed_pointer_value(
+        packet,
+        crate::kernel::ProgramType::struct_type("packet").ptr(),
+    )];
     let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state.clone(),
         function.clone(),
@@ -10054,7 +10223,8 @@ fn c_struct_field_lowering_uses_explicit_byte_offsets() {
     ));
     let crate::kernel::ProgramStatement::Return(crate::kernel::ProgramExpression::TypedLoad {
         pointer,
-        value_type: crate::kernel::ProgramType::Int32Pointer,
+        value_type:
+            crate::kernel::ProgramType::Pointer(interned!(crate::kernel::ProgramType::Int32)),
         ..
     }) = function.body_kernel_statement()
     else {
@@ -10356,7 +10526,7 @@ fn c_address_of_int16_preserves_pointer_type() {
     };
     assert_eq!(
         value.program_type(),
-        crate::kernel::ProgramType::Int16Pointer
+        crate::kernel::ProgramType::Int16.ptr()
     );
 }
 
@@ -11472,7 +11642,7 @@ fn c_function_pointers_preserve_signature_and_dispatch_callback() {
 
     assert!(matches!(
         apply.parameters()[0].program_type(),
-        crate::kernel::ProgramType::FunctionPointer(_)
+        crate::kernel::ProgramType::Pointer(interned!(crate::kernel::ProgramType::Function(_)))
     ));
 
     let theorem = crate::kernel::prove_symbolic_program_function_execution_with_environment(
@@ -11614,7 +11784,7 @@ fn c_function_pointer_signatures_preserve_struct_pointer_tags() {
     assert_eq!(signature.parameters()[0].struct_name(), Some("node"));
     assert_eq!(
         signature.parameters()[0].interface_type(),
-        crate::languages::interface::InterfaceType::Int32Pointer
+        crate::languages::interface::InterfaceType::struct_type("node").ptr()
     );
     assert!(format!("{:?}", apply.body()).contains("CallResult"));
 }
@@ -11643,7 +11813,9 @@ fn c_struct_function_pointer_fields_preserve_signature_and_lp64_layout() {
     let callback = layout.field("compare").expect("callback field");
     assert!(matches!(
         callback.interface_type(),
-        crate::languages::interface::InterfaceType::FunctionPointer(_)
+        crate::languages::interface::InterfaceType::Pointer(interned!(
+            crate::languages::interface::InterfaceType::Function(_)
+        ))
     ));
     assert_eq!(callback.offset_bytes(), 8);
     assert_eq!(callback.byte_width(), 8);
@@ -11728,7 +11900,7 @@ fn c_struct_function_pointer_fields_load_and_dispatch_known_targets() {
         apply,
         vec![crate::kernel::program_expression::typed_pointer_value(
             table,
-            crate::kernel::ProgramType::Int32Pointer,
+            crate::kernel::ProgramType::struct_type("callback_table").ptr(),
         )],
         Default::default(),
         crate::kernel::ExecutionEnvironment::new()
@@ -11801,7 +11973,7 @@ fn c_struct_function_pointer_fields_support_direct_calls() {
         apply,
         vec![crate::kernel::program_expression::typed_pointer_value(
             table,
-            crate::kernel::ProgramType::Int32Pointer,
+            crate::kernel::ProgramType::struct_type("callback_table").ptr(),
         )],
         Default::default(),
         crate::kernel::ExecutionEnvironment::new().with_function((compare).with_inline_body()),
@@ -11927,53 +12099,64 @@ fn c_void_pointers_are_opaque_object_views() {
     let compare = &functions[0];
     assert_eq!(
         compare.parameters()[0].interface_type(),
-        crate::languages::interface::InterfaceType::VoidPointer
+        crate::languages::interface::InterfaceType::Void.ptr()
     );
     assert!(compare.parameters()[0].pointee_is_constant());
     assert_eq!(
         compare.parameters()[1].interface_type(),
-        crate::languages::interface::InterfaceType::VoidPointer
+        crate::languages::interface::InterfaceType::Void.ptr()
     );
     assert!(compare.parameters()[1].pointee_is_constant());
 
     let erase = &functions[1];
     assert_eq!(
         erase.return_type(),
-        crate::languages::interface::InterfaceType::VoidPointer
+        crate::languages::interface::InterfaceType::Void.ptr()
     );
     assert_eq!(
         erase.parameters()[0].interface_type(),
-        crate::languages::interface::InterfaceType::Int32Pointer
+        crate::languages::interface::InterfaceType::Int32.ptr()
     );
 
     let restore = &functions[2];
     assert_eq!(
         restore.parameters()[0].interface_type(),
-        crate::languages::interface::InterfaceType::VoidPointer
+        crate::languages::interface::InterfaceType::Void.ptr()
     );
     assert_eq!(
         restore.return_type(),
-        crate::languages::interface::InterfaceType::Int32Pointer
+        crate::languages::interface::InterfaceType::Int32.ptr()
     );
 
     assert_eq!(
-        crate::languages::interface::InterfaceType::VoidPointer.pointee_type(),
+        crate::languages::interface::InterfaceType::Void
+            .ptr()
+            .pointee_type(),
         None
     );
     assert_eq!(
-        crate::languages::interface::InterfaceType::VoidPointer.abi_size_bytes(),
+        crate::languages::interface::InterfaceType::Void
+            .ptr()
+            .abi_size_bytes(),
         8
     );
     assert!(
-        crate::kernel::ProgramType::VoidPointer
-            .pointer_types_compatible(crate::kernel::ProgramType::Int32Pointer)
+        crate::kernel::ProgramType::Void
+            .ptr()
+            .pointer_types_compatible(crate::kernel::ProgramType::Int32.ptr())
     );
     assert!(
-        !crate::kernel::ProgramType::VoidPointer.pointer_types_compatible(
-            crate::kernel::ProgramType::FunctionPointer(
-                crate::kernel::CallbackSignature::from_encoded(1)
+        !crate::kernel::ProgramType::Void
+            .ptr()
+            .pointer_types_compatible(
+                crate::kernel::ProgramType::Function(
+                    crate::kernel::ProgramType::function_pointer_signature(
+                        crate::kernel::ProgramType::Void,
+                        &[]
+                    )
+                )
+                .ptr()
             )
-        )
     );
 }
 
@@ -12385,11 +12568,11 @@ fn c_floating_point_storage_initializers_cover_static_local_arrays_and_calloc() 
         .expect("floating-point allocator function");
     assert_eq!(
         allocate.return_type(),
-        crate::languages::interface::InterfaceType::Float32Pointer
+        crate::languages::interface::InterfaceType::Float32.ptr()
     );
     assert_eq!(
         allocate.to_kernel_function().return_type(),
-        crate::kernel::ProgramType::Float32Pointer
+        crate::kernel::ProgramType::Float32.ptr()
     );
 }
 
@@ -12413,6 +12596,7 @@ fn c_struct_pointer_indirection_updates_one_pointer_cell() {
     .expect("struct pointer-to-pointer link walks should parse")
     .to_kernel_function();
 
+    let pointer = crate::kernel::ProgramType::struct_type("node").ptr();
     let root =
         crate::kernel::Address::new("root".into(), crate::kernel::AddressOffset::constant(0));
     let replacement = crate::kernel::Address::new(
@@ -12420,7 +12604,8 @@ fn c_struct_pointer_indirection_updates_one_pointer_cell() {
         crate::kernel::AddressOffset::constant(0),
     );
     let left = root.offset_by_bytes(8);
-    let resources = own_memory_context(root.clone(), 2, 3).unchecked_with_fact(
+    // The pointer field at offset eight occupies two four-byte cells.
+    let resources = own_memory_context(root.clone(), 2, 4).unchecked_with_fact(
         crate::kernel::ResourceFact::own_memory(memory_range(replacement.clone(), 0, 1)),
     );
     let state = crate::kernel::ExecutionState::new()
@@ -12436,7 +12621,7 @@ fn c_struct_pointer_indirection_updates_one_pointer_cell() {
                     left.clone(),
                     crate::kernel::ProgramValue::typed_pointer(
                         crate::kernel::Address::null(),
-                        crate::kernel::ProgramType::Int32Pointer,
+                        pointer,
                     ),
                 )
                 .store(replacement.clone(), crate::kernel::int32(42)),
@@ -12460,15 +12645,12 @@ fn c_struct_pointer_indirection_updates_one_pointer_cell() {
                     ),
                     crate::kernel::ProgramValue::typed_pointer(
                         root.offset_by_bytes(8),
-                        crate::kernel::ProgramType::Int32PointerPointer,
+                        pointer.ptr(),
                     ),
                 )
                 .store(
                     left,
-                    crate::kernel::ProgramValue::typed_pointer(
-                        replacement.clone(),
-                        crate::kernel::ProgramType::Int32Pointer,
-                    ),
+                    crate::kernel::ProgramValue::typed_pointer(replacement.clone(), pointer),
                 )
                 .store(replacement.clone(), crate::kernel::int32(42)),
         )
@@ -12480,8 +12662,8 @@ fn c_struct_pointer_indirection_updates_one_pointer_cell() {
             .without_local_block(&local_link_block),
     );
     let arguments = vec![
-        crate::kernel::program_expression::pointer_value(root),
-        crate::kernel::program_expression::pointer_value(replacement),
+        crate::kernel::program_expression::typed_pointer_value(root, pointer),
+        crate::kernel::program_expression::typed_pointer_value(replacement, pointer),
     ];
     let theorem = crate::kernel::prove_symbolic_program_function_execution(
         state.clone(),
@@ -12541,32 +12723,51 @@ fn c_struct_pointer_indirection_rejects_incompatible_struct_pointers() {
             .contains("cannot use `struct right **` where `struct left **` is required")
     );
 
-    let too_deep = syntax::parse_function(
+    syntax::parse_function(
         r#"
         struct node { int32 value; };
-        int32 invalid(struct node*** link) { return 0; }
+        int32 replace(struct node*** link, struct node* value) {
+            **link = value;
+            return (**link)->value;
+        }
         "#,
     )
-    .expect_err("deeper pointer indirection remains outside the slice");
+    .expect("a dereference removes exactly one pointer constructor");
+
+    let wrong_chain = syntax::parse_function(
+        r#"
+        struct left { int32 value; };
+        struct right { int32 value; };
+        int32 invalid(struct left*** link, struct right*** other) {
+            link = other;
+            return 0;
+        }
+        "#,
+    )
+    .expect_err("a third level of indirection must retain the innermost tag");
     assert!(
-        too_deep
+        wrong_chain
             .message()
-            .contains("pointer depth beyond `**` is not supported")
+            .contains("cannot use `struct right ***` where `struct left ***` is required")
     );
 }
 
 #[test]
-fn array_parameter_adjustment_keeps_its_pointer_restrictions() {
-    for ty in ["float", "double", "void"] {
-        syntax::parse_function(&format!("int f({ty} **p) {{ return 0; }}"))
-            .expect("an explicit double pointer is supported");
-        let error = syntax::parse_function(&format!("int f({ty} *p[]) {{ return 0; }}"))
-            .expect_err("array adjustment excludes this element type");
-        assert!(
-            error
-                .message()
-                .contains("only scalar and pointer array parameters are supported")
-        );
+fn array_parameter_adjustment_preserves_the_pointee() {
+    use crate::languages::interface::InterfaceType;
+    for (ty, element) in [
+        ("float", InterfaceType::Float32),
+        ("double", InterfaceType::Float64),
+        ("void", InterfaceType::Void),
+    ] {
+        for parameter in [format!("{ty} **p"), format!("{ty} *p[]")] {
+            let function = syntax::parse_function(&format!("int f({parameter}) {{ return 0; }}"))
+                .expect("array adjustment adds a pointer to the element");
+            assert_eq!(
+                function.parameters()[0].interface_type(),
+                element.ptr().ptr()
+            );
+        }
     }
 }
 
@@ -12596,7 +12797,7 @@ fn c_struct_pointer_globals_and_returns_retain_struct_identity() {
     let current = &functions[0].globals()["current"];
     assert_eq!(
         current.interface_type(),
-        crate::languages::interface::InterfaceType::Int32Pointer
+        crate::languages::interface::InterfaceType::struct_type("node").ptr()
     );
     assert_eq!(current.struct_name(), Some("node"));
     assert_eq!(
@@ -12606,29 +12807,31 @@ fn c_struct_pointer_globals_and_returns_retain_struct_identity() {
     let current_slot = &functions[0].globals()["current_slot"];
     assert_eq!(
         current_slot.interface_type(),
-        crate::languages::interface::InterfaceType::Int32PointerPointer
+        crate::languages::interface::InterfaceType::struct_type("node")
+            .ptr()
+            .ptr()
     );
     assert_eq!(current_slot.struct_name(), Some("node"));
     assert_eq!(
         functions[0].to_kernel_function().global_variables()[0].program_type(),
-        crate::kernel::ProgramType::Int32Pointer
+        crate::kernel::ProgramType::struct_type("node").ptr()
     );
     assert_eq!(
         functions[0].to_kernel_function().global_variables()[1].program_type(),
-        crate::kernel::ProgramType::Int32PointerPointer
+        crate::kernel::ProgramType::struct_type("node").ptr().ptr()
     );
 
     let get_current = &functions[0];
     assert_eq!(get_current.return_pointer_struct_name(), Some("node"));
     assert_eq!(
         get_current.to_kernel_function().return_type(),
-        crate::kernel::ProgramType::Int32Pointer
+        crate::kernel::ProgramType::struct_type("node").ptr()
     );
     let relay_current = &functions[1];
     assert_eq!(relay_current.return_pointer_struct_name(), Some("node"));
     assert_eq!(
         relay_current.to_kernel_function().return_type(),
-        crate::kernel::ProgramType::Int32Pointer
+        crate::kernel::ProgramType::struct_type("node").ptr()
     );
 }
 
@@ -12883,7 +13086,22 @@ fn c_ternary_call_value_keeps_its_common_type() {
     let temporary_type = declared_temporary_type(lowered.body());
     assert_eq!(
         temporary_type,
-        Some(crate::languages::interface::InterfaceType::Int32Pointer)
+        Some(crate::languages::interface::InterfaceType::Int32.ptr())
+    );
+
+    let record = syntax::parse_functions(
+        r#"
+        struct node { struct node *next; };
+        struct node* identity(struct node* x) { return x; }
+        struct node* pick(int32 flag, struct node* x) {
+            return flag ? identity(x) : 0;
+        }
+        "#,
+    )
+    .expect("a record pointer and a null constant share the nominal pointer type");
+    assert_eq!(
+        declared_temporary_type(record.last().unwrap().body()),
+        Some(crate::languages::interface::InterfaceType::struct_type("node").ptr())
     );
 
     let lowered_functions = syntax::parse_functions(
@@ -13206,12 +13424,14 @@ fn struct_wide_array_layout_and_size_overflow() {
     assert_eq!(layout.field("signed_values").unwrap().offset_bytes(), 8);
     assert_eq!(
         layout.field("signed_values").unwrap().interface_type(),
-        InterfaceType::Int64Array(syntax::LongRank::Long, 2)
+        InterfaceType::Int64(syntax::LongRank::Long).array(2)
     );
     assert_eq!(layout.field("words").unwrap().offset_bytes(), 24);
     assert_eq!(
         layout.field("words").unwrap().interface_type(),
-        InterfaceType::UInt64Array(syntax::LongRank::Long, 6)
+        InterfaceType::UInt64(syntax::LongRank::Long)
+            .array(3)
+            .array(2)
     );
     assert_eq!(layout.field("tail").unwrap().offset_bytes(), 72);
     for declaration in [
@@ -13600,32 +13820,31 @@ fn optimizer_promise_classification_without_a_profile_switch() {
 
 #[test]
 fn c_wide_address_types_preserve_abi_and_exact_kernel_identity_without_source_admission() {
-    use crate::kernel::{PointerArrayElement as Element, ProgramType};
+    use crate::kernel::ProgramType;
     use crate::languages::interface::InterfaceType;
-    for (scalar, pointer, slot, array, element, kernel_scalar) in [
+    for (scalar, pointer, slot, array, kernel_scalar) in [
         (
             InterfaceType::Int128,
-            InterfaceType::Int128Pointer,
-            InterfaceType::Int128PointerPointer,
-            InterfaceType::Int128Array(3),
-            Element::Int128,
+            InterfaceType::Int128.ptr(),
+            InterfaceType::Int128.ptr().ptr(),
+            InterfaceType::Int128.array(3),
             ProgramType::Int128,
         ),
         (
             InterfaceType::UInt128,
-            InterfaceType::UInt128Pointer,
-            InterfaceType::UInt128PointerPointer,
-            InterfaceType::UInt128Array(3),
-            Element::UInt128,
+            InterfaceType::UInt128.ptr(),
+            InterfaceType::UInt128.ptr().ptr(),
+            InterfaceType::UInt128.array(3),
             ProgramType::UInt128,
         ),
     ] {
-        assert_eq!(scalar.pointer_type(), Some(pointer));
-        assert_eq!(pointer.pointer_type(), Some(slot));
-        assert_eq!(slot.pointer_type(), None);
+        assert_eq!(scalar.ptr(), pointer);
+        assert_eq!(pointer.ptr(), slot);
+        assert_eq!(slot.ptr().pointee(), Some(slot));
         assert_eq!(pointer.pointee_type(), Some(scalar));
         assert_eq!(slot.pointee_type(), Some(pointer));
-        assert_eq!(array.pointee_type(), Some(scalar));
+        assert_eq!(array.pointee_type(), None);
+        assert_eq!(array.subscript_type(), Some(scalar));
         assert_eq!(scalar.abi_size_bytes(), 16);
         assert_eq!(pointer.abi_size_bytes(), 8);
         assert_eq!(slot.abi_size_bytes(), 8);
@@ -13637,15 +13856,15 @@ fn c_wide_address_types_preserve_abi_and_exact_kernel_identity_without_source_ad
             Some(pointer.to_kernel_type())
         );
         assert_eq!(array.to_kernel_type().byte_width(), 48);
-        let slots = InterfaceType::PointerArray(element, syntax::LongRank::Long, 3);
-        assert_eq!(slots.pointee_type(), Some(pointer));
+        let slots = pointer.array(3);
+        assert_eq!(slots.subscript_type(), Some(pointer));
         assert_eq!(slots.abi_size_bytes(), 24);
         assert_eq!(
-            slots.to_kernel_type().pointee_type(),
+            slots.to_kernel_type().array_element_type(),
             Some(pointer.to_kernel_type())
         );
         assert_eq!(
-            crate::languages::interface::ImportedParameter::new(pointer, "p".into(), None)
+            crate::languages::interface::ImportedParameter::new(pointer, "p".into())
                 .to_kernel_parameter()
                 .program_type(),
             pointer.to_kernel_type()
@@ -13911,6 +14130,20 @@ fn c_callback_typedefs_keep_return_and_parameter_pointee_qualifiers() {
 }
 
 #[test]
+fn c_callback_results_keep_the_union_tag_through_a_typedef() {
+    let function = syntax::parse_function(
+        "union item { int32 value; }; typedef union item* (*callback_t)(void); int32 run(callback_t read) { return 0; }",
+    ).expect("a callback result may point to a union");
+    let signature = function.parameters()[0]
+        .function_pointer_signature()
+        .unwrap();
+    assert_eq!(
+        signature.return_type(),
+        crate::languages::interface::InterfaceType::union_type("item").ptr()
+    );
+}
+
+#[test]
 fn c_callback_typedefs_reject_signature_erasure_in_unmodeled_positions() {
     for source in [
         "typedef int32 (*callback_t)(int32); callback_t global; int32 run() { return 0; }",
@@ -13924,7 +14157,6 @@ fn c_callback_typedefs_reject_signature_erasure_in_unmodeled_positions() {
         "typedef int32 (*callback_t)(int32); struct holder { callback_t callback[2]; }; int32 run() { return 0; }",
         "typedef int32 (*callback_t)(int32); int32 run(callback_t callback[2]) { return 0; }",
         "typedef int32 (*callback_t)(int32); int32 run() { callback_t callback[2]; return 0; }",
-        "union item { int32 value; }; typedef union item* (*callback_t)(void); int32 run() { return 0; }",
         "enum item { FIRST }; typedef int32 (*callback_t)(enum item); int32 run() { return 0; }",
         "typedef volatile int32* (*callback_t)(void); int32 run() { return 0; }",
         "typedef long double (*callback_t)(void); struct holder { callback_t callback; }; int32 run() { return 0; }",
@@ -14591,7 +14823,7 @@ fn memory_library_arguments_use_implicit_byte_views_only_for_library_declaration
                     matches!(
                         argument,
                         syntax::CExpression::Cast {
-                            interface_type: crate::languages::interface::InterfaceType::UInt8Pointer,
+                            interface_type: crate::languages::interface::InterfaceType::Pointer(interned!(crate::languages::interface::InterfaceType::UInt8)),
                             pointee_constant,
                             explicit_qualification: false,
                             ..

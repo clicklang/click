@@ -4,9 +4,9 @@
 //! bound inside the proposition being elaborated (a quantifier, a `let`, a
 //! match arm) has the type its declaration gives it, recorded in `binders`.
 //! A name bound outside it (a parameter, a theorem argument, a proof local)
-//! is looked up in the lowering context the proposition is elaborated in,
-//! which today knows a name's type only through the value it lowered the name
-//! to; `SpecElaborationContext`'s typing methods read that.
+//! is looked up through the typing methods of `SpecElaborationContext`.
+//! A lexical variable carries its type and a captured expression supplies
+//! its own.
 //!
 //! A binder shadows an outer name of the same spelling, as lowering's own
 //! scoping removes the outer entry when it binds one.
@@ -71,7 +71,7 @@ pub(super) trait TypeScope {
     ) -> Option<ClickType>;
     /// What the pointer a C name is directly bound to steps by: a resolved
     /// local's current pointer, or a pointer value the name is bound to.
-    fn bound_pointer_element(&self, name: &crate::kernel::BindingName) -> Option<PointerElement>;
+    fn bound_pointer_type(&self, name: &crate::kernel::BindingName) -> Option<ProgramType>;
     /// Whether the program object `object`, such as the copy a call
     /// receives for a by-value parameter, lives where this scope reads: not
     /// in a recorded state that does not bind it, nor in a function
@@ -79,10 +79,9 @@ pub(super) trait TypeScope {
     fn object_lives(&self, _object: &crate::kernel::BindingName) -> bool {
         true
     }
-    /// Whether `name` is an aggregate local, such as a struct, of the state
-    /// this scope reads: an object with no scalar value of its own.
-    fn is_aggregate_local(&self, _name: &str) -> bool {
-        false
+    /// Type of the place an aggregate local occupies at this point.
+    fn aggregate_local_type(&self, _name: &str) -> Option<ProgramType> {
+        None
     }
     /// This scope at the function's entry, as `old(..)` reads its operand.
     fn at_entry(&self, inputs: &PointInputs<'_>) -> Result<Box<dyn TypeScope + '_>, String>;
@@ -151,10 +150,14 @@ pub(super) trait TypeScope {
 /// The lowering context answers from the values lowering bound each name to,
 /// with the lookups elaboration used before this boundary existed.
 impl TypeScope for SpecElaborationContext {
-    fn is_aggregate_local(&self, name: &str) -> bool {
-        self.reference_state
-            .as_ref()
-            .is_some_and(|state| state.locals().aggregate_layout(name).is_some())
+    fn aggregate_local_type(&self, name: &str) -> Option<ProgramType> {
+        Some(
+            self.reference_state
+                .as_ref()?
+                .locals()
+                .aggregate_layout(name)?
+                .program_type(),
+        )
     }
     fn object_lives(&self, object: &crate::kernel::BindingName) -> bool {
         match &self.reference_state {
@@ -207,14 +210,18 @@ impl TypeScope for SpecElaborationContext {
     ) -> Option<ClickType> {
         Self::program_binding_click_type(self, name)
     }
-    fn bound_pointer_element(&self, name: &crate::kernel::BindingName) -> Option<PointerElement> {
-        PointerElement::of_name(
+    fn bound_pointer_type(&self, name: &crate::kernel::BindingName) -> Option<ProgramType> {
+        binding_pointer_type(
             name,
             || self.reference_state.as_ref()?.local_object_type(name),
             || match name.named_in(&self.values) {
-                Some(SpecExpression::Value(value)) => {
-                    value.value().pointer().map(PointerElement::of)
+                Some(SpecBinding::Variable(Some(ty))) if ty.is_pointer() => {
+                    Some(ty.to_kernel_type())
                 }
+                Some(SpecBinding::Expression(SpecExpression::Value(value))) => value
+                    .value()
+                    .pointer()
+                    .map(|pointer| pointer.program_type()),
                 _ => None,
             },
         )
@@ -336,7 +343,7 @@ impl TypeScope for NoOuterNames {
     ) -> Option<ClickType> {
         None
     }
-    fn bound_pointer_element(&self, _: &crate::kernel::BindingName) -> Option<PointerElement> {
+    fn bound_pointer_type(&self, _: &crate::kernel::BindingName) -> Option<ProgramType> {
         None
     }
     fn at_entry(&self, _: &PointInputs<'_>) -> Result<Box<dyn TypeScope + '_>, String> {
@@ -605,11 +612,8 @@ impl<'a> TypingEnvironment<'a> {
         self.outer.at_point(selector, inputs)
     }
 
-    /// The call whose result `result` and region results name here.
-    /// Whether `name` is an aggregate local of the state this scope reads
-    /// (`TypeScope::is_aggregate_local`).
-    pub(super) fn is_aggregate_local(&self, name: &str) -> bool {
-        self.outer.is_aggregate_local(name)
+    pub(super) fn aggregate_local_type(&self, name: &str) -> Option<ProgramType> {
+        self.outer.aggregate_local_type(name)
     }
 
     /// Whether `object` lives where this scope reads (`TypeScope::object_lives`).
@@ -622,25 +626,17 @@ impl<'a> TypingEnvironment<'a> {
             .or_else(|| self.outer.call_result_point())
     }
 
-    /// What the pointer a C name is directly bound to steps by. Lowering
-    /// binds a pointer binder to a pointer of its declared type, carrying
-    /// its struct when it declares one (as `ClickType::from_object_pointer_class`
-    /// reads it back), so the declared type answers.
-    pub(super) fn bound_pointer_element(
+    /// A pointer binder steps by its declared referent.
+    pub(super) fn bound_pointer_type(
         &self,
         name: &crate::kernel::BindingName,
-    ) -> Option<PointerElement> {
+    ) -> Option<ProgramType> {
         match self.binders.get(name) {
-            Some(ClickType::CObjectPointer {
-                interface_type: InterfaceType::Int32Pointer,
-                struct_name,
-            }) => Some(PointerElement::Struct(struct_name.clone())),
             Some(click_type) => click_type
                 .interface_type()
                 .map(InterfaceType::to_kernel_type)
-                .filter(|ty| ty.is_pointer())
-                .map(|ty| PointerElement::Pointee(ty.pointee_type())),
-            None => self.outer.bound_pointer_element(name),
+                .filter(|ty| ty.is_thin_pointer()),
+            None => self.outer.bound_pointer_type(name),
         }
     }
 
@@ -763,9 +759,9 @@ pub(super) fn check_declared_binder(
     };
     let pairs: [(&str, String, String); 8] = [
         (
-            "bound_pointer_element",
-            format!("{:?}", by_type.bound_pointer_element(&binding_name)),
-            format!("{:?}", by_value.bound_pointer_element(&binding_name)),
+            "bound_pointer_type",
+            format!("{:?}", by_type.bound_pointer_type(&binding_name)),
+            format!("{:?}", by_value.bound_pointer_type(&binding_name)),
         ),
         (
             "binding_click_type",

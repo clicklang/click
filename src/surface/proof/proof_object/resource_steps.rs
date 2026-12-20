@@ -1018,8 +1018,6 @@ impl<'a> Proof<'a> {
                             &FunctionParameter {
                                 name: field.name().to_owned(),
                                 click_type: field.click_type().clone(),
-                                struct_name: None,
-                                function_pointer_signature: None,
                                 constant: false,
                                 pointee_constant: false,
                                 reference: false,
@@ -1059,8 +1057,6 @@ impl<'a> Proof<'a> {
                                             &FunctionParameter {
                                                 name: name.clone(),
                                                 click_type,
-                                                struct_name: None,
-                                                function_pointer_signature: None,
                                                 constant: false,
                                                 pointee_constant: false,
                                                 reference: false,
@@ -1812,8 +1808,6 @@ impl<'a> Proof<'a> {
     ) -> Result<CheckedFocusedTransition, ClickError> {
         // The parameters the unfolded arguments name, which the lowering
         // declares them as: their widths and the structs they point to.
-        let parameter_pointer_element_widths =
-            crate::surface::lowering::parameter_pointer_element_widths(parameters.parameters);
         // The environment the unfolded equations are lowered in: the
         // values, as the parameters and a theorem's native parameters they
         // bind declare them.
@@ -1938,7 +1932,6 @@ impl<'a> Proof<'a> {
                 algebraic_values: Some(&algebraic_values),
                 integer_values: Some(integer_values),
                 opaque_click_functions: Some(&BTreeSet::from([application.name.clone()])),
-                pointer_element_widths: parameter_pointer_element_widths.clone(),
                 ..Default::default()
             },
         )

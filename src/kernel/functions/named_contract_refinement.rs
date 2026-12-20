@@ -11,17 +11,9 @@ use super::*;
 /// the implementation's C parameter list — so the printed obligation cannot
 /// drift from the one that was refused. A target with no proof parameters
 /// gets the `reveal(Name(&function))` form, which is the route that already exists.
-///
-/// `declared_parameter_spellings` carries, per parameter position, the C
-/// spelling the caller's source declaration uses where this interface cannot
-/// reconstruct it: an aggregate pointer is a layout here, not a struct tag,
-/// so `struct node*` would print as the pointer type it is modeled by. The
-/// caller supplies the tag rather than the kernel storing one; a position
-/// without a supplied spelling keeps this interface's own.
 pub(in crate::kernel) fn named_contract_refinement_theorem_skeleton(
     contract: &FunctionContract,
     function: &ProgramFunction,
-    declared_parameter_spellings: &[Option<String>],
 ) -> String {
     let theorem = format!(
         "{}_is_{}",
@@ -31,13 +23,8 @@ pub(in crate::kernel) fn named_contract_refinement_theorem_skeleton(
     let parameters = function
         .parameters()
         .iter()
-        .enumerate()
-        .map(|(index, parameter)| {
-            let spelling = declared_parameter_spellings
-                .get(index)
-                .and_then(Option::as_deref)
-                .map(str::to_string)
-                .unwrap_or_else(|| program_parameter_type_spelling(parameter));
+        .map(|parameter| {
+            let spelling = program_parameter_type_spelling(parameter);
             format!("{spelling} {}", parameter.name())
         })
         .collect::<Vec<_>>()
@@ -149,10 +136,7 @@ pub(super) fn snake_case_contract_name(name: &str) -> String {
 
 /// The C spelling of a parameter's declared type.
 ///
-/// Struct tags are not part of the kernel interface: an aggregate parameter
-/// keeps its layout, not the tag its source wrote, so a pointer to one is
-/// spelled by its pointer type. The skeleton is source the user edits, and
-/// this is the one slot they may have to correct.
+/// Nominal pointees keep their tags even when the declaration is incomplete.
 pub(super) fn program_parameter_type_spelling(parameter: &ProgramParameter) -> String {
     let base = program_type_spelling(parameter.program_type());
     if parameter.pointee_is_constant() {
@@ -162,11 +146,67 @@ pub(super) fn program_parameter_type_spelling(parameter: &ProgramParameter) -> S
     }
 }
 
-/// The C spelling of a kernel C type, for a diagnostic that has to say what
-/// type a value had. An aggregate pointer is spelled by its pointer type, as
-/// [`program_parameter_type_spelling`] explains.
-pub fn program_type_spelling(program_type: ProgramType) -> &'static str {
-    program_type.spelling()
+/// The declared type, including array bounds. A call site that performs
+/// array decay passes the resulting pointer type explicitly.
+pub fn program_type_spelling(mut program_type: ProgramType) -> &'static str {
+    let mut suffix = crate::types::Declarator::default();
+    let base = loop {
+        break match program_type {
+            ProgramType::Parameter(name) => name.name(),
+            ProgramType::Pointer(target) => match target.get() {
+                ProgramType::Str => "Str",
+                ProgramType::Slice(element) => crate::types::intern_spelling(format!(
+                    "Slice<{}>",
+                    program_type_spelling(element.get())
+                )),
+                ProgramType::Opaque => "Pointer",
+                ProgramType::Function(signature) if signature.parts().is_none() => "void (*)()",
+                target => {
+                    suffix.pointer();
+                    program_type = target;
+                    continue;
+                }
+            },
+            ProgramType::Array(element, length) => {
+                suffix.array(length);
+                program_type = element.get();
+                continue;
+            }
+            ProgramType::Struct(id) => {
+                crate::types::intern_spelling(format!("struct {}", id.name()))
+            }
+            ProgramType::Union(id) => crate::types::intern_spelling(format!("union {}", id.name())),
+            ProgramType::Opaque => "opaque",
+            ProgramType::Function(signature) => {
+                let Some(declaration) = signature.parts() else {
+                    break "function";
+                };
+                let spell = |(ty, constant)| (program_type_spelling(ty), constant);
+                return crate::types::intern_spelling(
+                    suffix.function(
+                        spell(declaration.result),
+                        declaration.parameters.iter().copied().map(spell),
+                        declaration
+                            .exceptional
+                            .payload_type()
+                            .map(program_type_spelling),
+                    ),
+                );
+            }
+            ProgramType::Void => "void",
+            ProgramType::Bool => "bool",
+            ProgramType::Number(n) => n.name(),
+            ProgramType::Str => "str",
+            ProgramType::Slice(element) => {
+                crate::types::intern_spelling(format!("[{}]", program_type_spelling(element.get())))
+            }
+        };
+    };
+    if suffix.is_empty() {
+        base
+    } else {
+        crate::types::intern_spelling(format!("{base}{suffix}"))
+    }
 }
 
 /// Proves behavioral callback refinement. Exact matching remains the fast

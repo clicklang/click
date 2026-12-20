@@ -6,7 +6,7 @@ fn returned_borrows_keep_checked_entry_arguments_when_clauses_are_reordered() {
         let address = Address::new(format!("parent:{name}").into(), AddressOffset::constant(0));
         ProgramExpression::TypedLoad {
             pointer: Box::new(ProgramExpression::value(ProgramValue::pointer(address))),
-            value_type: ProgramType::Int32Pointer,
+            value_type: ProgramType::Int32.ptr(),
             volatile: false,
             pointee_constant: false,
             access_class: None,
@@ -19,7 +19,7 @@ fn returned_borrows_keep_checked_entry_arguments_when_clauses_are_reordered() {
             ResourceAccessMode::Own,
             "child_ref".into(),
             vec![field(name)],
-            vec![ProgramType::Int32Pointer],
+            vec![ProgramType::Int32.ptr()],
             ResourceTransferRole::Borrow,
             ResourceStateSource::Entry,
         )
@@ -85,7 +85,7 @@ fn composite_entry_and_return_publish_definedness_at_their_selected_points() {
         "initialized_cell".into(),
         vec![ProgramValue::typed_pointer(
             pointer.clone(),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         )],
     );
     let memory = SymbolicMemory::new()
@@ -101,7 +101,7 @@ fn composite_entry_and_return_publish_definedness_at_their_selected_points() {
         ResourceAccessMode::Own,
         "initialized_cell".into(),
         vec![variable("p")],
-        vec![ProgramType::Int32Pointer],
+        vec![ProgramType::Int32.ptr()],
         ResourceTransferRole::Borrow,
         ResourceStateSource::Entry,
     )
@@ -109,13 +109,13 @@ fn composite_entry_and_return_publish_definedness_at_their_selected_points() {
     let function = program_function(
         ProgramType::Void,
         "keep_initialized",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         program_skip(),
     )
     .with_resource_summary(vec![borrowed.clone()], vec![borrowed])
     .with_composite_resource_definitions(vec![CompositeResourceDefinition::new(
         "initialized_cell",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         None,
         false,
         vec![ResourceSpec::owned_memory(MemorySegment::new(
@@ -202,7 +202,7 @@ fn mixed_memory_contract(composite: bool, produced_first: bool) -> ProgramFuncti
             ResourceAccessMode::Own,
             "mixed_box".into(),
             vec![variable("q")],
-            vec![ProgramType::Int32Pointer],
+            vec![ProgramType::Int32.ptr()],
             ResourceTransferRole::Produce,
             ResourceStateSource::Post,
         )
@@ -221,15 +221,15 @@ fn mixed_memory_contract(composite: bool, produced_first: bool) -> ProgramFuncti
         ProgramType::Void,
         "mixed_return",
         vec![
-            program_parameter("p", ProgramType::Int32Pointer),
-            program_parameter("q", ProgramType::Int32Pointer),
+            program_parameter("p", ProgramType::Int32.ptr()),
+            program_parameter("q", ProgramType::Int32.ptr()),
         ],
         program_skip(),
     )
     .with_resource_summary(vec![borrowed], outputs)
     .with_composite_resource_definitions(vec![CompositeResourceDefinition::new(
         "mixed_box",
-        vec![program_parameter("q", ProgramType::Int32Pointer)],
+        vec![program_parameter("q", ProgramType::Int32.ptr())],
         None,
         false,
         vec![ResourceSpec::owned_memory(segment("q"))],
@@ -356,7 +356,7 @@ fn return_roles_follow_skipped_guards_and_deferred_output_emission() {
         ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(at(2), 0, 1));
     let target_read = ProgramExpression::TypedLoad {
         pointer: Box::new(pointer_value(field.clone())),
-        value_type: ProgramType::Int32Pointer,
+        value_type: ProgramType::Int32.ptr(),
         volatile: false,
         pointee_constant: false,
         access_class: None,
@@ -441,13 +441,13 @@ fn borrowed_composite_bodies_still_check_post_memory_against_the_retained_frame(
     let field = Address::symbolic(Variable(8_850_000));
     let old_child = Address::symbolic(Variable(8_850_001));
     let retained_child = Address::symbolic(Variable(8_850_002));
-    let field_value = ProgramValue::typed_pointer(field.clone(), ProgramType::Int32PointerPointer);
+    let field_value = ProgramValue::typed_pointer(field.clone(), ProgramType::Int32.ptr().ptr());
     let borrowed = ResourceSpec::declared(
         ResourceFamily::Composite,
         ResourceAccessMode::Own,
         "moving_box".into(),
         vec![ProgramExpression::value(field_value.clone())],
-        vec![ProgramType::Int32PointerPointer],
+        vec![ProgramType::Int32.ptr().ptr()],
         ResourceTransferRole::Borrow,
         ResourceStateSource::Entry,
     )
@@ -455,7 +455,7 @@ fn borrowed_composite_bodies_still_check_post_memory_against_the_retained_frame(
     let segment = |base| MemorySegment::new(base, int32_literal(0), int32_literal(1));
     let child = ProgramExpression::TypedLoad {
         pointer: Box::new(variable("p")),
-        value_type: ProgramType::Int32Pointer,
+        value_type: ProgramType::Int32.ptr(),
         volatile: false,
         pointee_constant: false,
         access_class: None,
@@ -465,7 +465,7 @@ fn borrowed_composite_bodies_still_check_post_memory_against_the_retained_frame(
         .with_resource_summary(vec![borrowed.clone()], vec![borrowed])
         .with_composite_resource_definitions(vec![CompositeResourceDefinition::new(
             "moving_box",
-            vec![program_parameter("p", ProgramType::Int32PointerPointer)],
+            vec![program_parameter("p", ProgramType::Int32.ptr().ptr())],
             None,
             false,
             vec![

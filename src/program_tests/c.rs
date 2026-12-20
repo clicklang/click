@@ -12,9 +12,9 @@ fn c_plain_char_qualified_pointee_casts_preserve_read_only_views() {
         functions[0].body(),
         CStatement::Return(
             CExpression::Cast {
-                interface_type: InterfaceType::CharPointer(
+                interface_type: InterfaceType::Pointer(interned!(InterfaceType::Char(
                     crate::languages::c::syntax::PlainChar::Unsigned
-                ),
+                ))),
                 pointee_constant: true,
                 ..
             },
@@ -63,8 +63,8 @@ fn c_plain_char_explicit_byte_pointer_casts_preserve_source_identity() {
         crate::languages::c::target::CTarget::X86_64LinuxKernel,
     ).expect("explicit casts between one-level byte pointers are valid C");
     for (function, expected) in functions.iter().zip([
-        InterfaceType::CharPointer(crate::languages::c::syntax::PlainChar::Unsigned),
-        InterfaceType::UInt8Pointer,
+        InterfaceType::Char(crate::languages::c::syntax::PlainChar::Unsigned).ptr(),
+        InterfaceType::UInt8.ptr(),
     ]) {
         assert!(
             matches!(function.body(), CStatement::Return(CExpression::Cast { interface_type, .. }, _) if *interface_type == expected)

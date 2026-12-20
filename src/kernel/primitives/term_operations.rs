@@ -1893,9 +1893,7 @@ impl ProgramType {
             | (Self::Float32, ProgramValue::Float32(_))
             | (Self::Float64, ProgramValue::Float64(_))
             | (Self::UInt32, ProgramValue::UInt32(_)) => true,
-            (target, ProgramValue::Pointer(pointer))
-                if target.is_pointer() || target.is_slice_pointer() =>
-            {
+            (target, ProgramValue::Pointer(pointer)) if target.is_pointer() => {
                 target.accepts_pointer(pointer)
             }
             _ => false,
@@ -1911,8 +1909,8 @@ impl ProgramType {
             return self.accepts(&value.native());
         };
         let actual = value.program_type();
-        if actual.is_pointer() || actual.is_slice_pointer() {
-            return (self.is_pointer() || self.is_slice_pointer())
+        if actual.is_pointer() {
+            return self.is_pointer()
                 && value
                     .pointer()
                     .is_some_and(|pointer| self.accepts_pointer(pointer));
@@ -1928,8 +1926,11 @@ impl ProgramType {
         // A wide pointer is a value of its own slice pointer type only:
         // a thin pointer is never one, and a slice pointer never
         // converts implicitly to another type.
-        if let Self::SlicePointer(_) = self {
+        if self.is_slice_pointer() {
             return pointer.is_wide() && pointer.program_type() == self;
+        }
+        if pointer.is_wide() {
+            return false;
         }
         pointer.is_null()
             || (pointer.program_type().pointer_types_compatible(self)
@@ -1942,21 +1943,72 @@ impl ProgramType {
 
     /// The LP64 alignment of an object of this type: scalar and pointer
     /// widths, or the element width of an array.
-    pub(crate) fn abi_alignment(self) -> u32 {
-        let element = self.array_element_type().unwrap_or(self);
-        match element {
+    pub fn abi_alignment(mut self) -> u32 {
+        while let Self::Array(element, _) = self {
+            self = element.get();
+        }
+        match self {
             Self::Int128 | Self::UInt128 => 16,
-            _ => element.byte_width().min(C_POINTER_BYTE_WIDTH),
+            scalar => scalar.byte_width().min(C_POINTER_BYTE_WIDTH),
         }
     }
 
-    pub(crate) fn supports_scalar_array_write(self, copy: bool) -> bool {
-        matches!(self, Self::Int32 | Self::UInt8 | Self::UInt32)
-            || (!copy && matches!(self, Self::Number(_)))
+    /// A declaration-independent width. Zero supplies no arithmetic
+    /// stride, including when an array exceeds the modeled address space.
+    pub fn byte_width(self) -> u32 {
+        self.checked_byte_width().unwrap_or(0)
     }
 
-    fn is_function_pointer(self) -> bool {
-        matches!(self, Self::FunctionPointer(_))
+    /// Keep an empty array distinct from a missing or overflowing layout.
+    pub fn checked_byte_width(mut self) -> Option<u32> {
+        let mut count = 1u32;
+        while let Self::Array(element, length) = self {
+            count = count.checked_mul(length)?;
+            self = element.get();
+        }
+        count.checked_mul(match self {
+            Self::Parameter(_) => ABSTRACT_VALUE_WIDTH,
+            Self::Void | Self::Opaque | Self::Function(_) => return None,
+            Self::Bool => 1,
+            Self::Number(n) => n.byte_width(),
+            Self::Pointer(_) if self.is_slice_pointer() => WIDE_POINTER_BYTE_WIDTH,
+            Self::Pointer(_) => C_POINTER_BYTE_WIDTH,
+            Self::Array(..) => unreachable!("stripped array bounds"),
+            // Record extents come from a declaration's layout. No
+            // nominal tag (in particular an incomplete one) implies a stride.
+            Self::Struct(_) | Self::Union(_) | Self::Str | Self::Slice(_) => return None,
+        })
+    }
+
+    pub fn supports_scalar_array_write(self, copy: bool) -> bool {
+        matches!(self, Self::Int32 | Self::UInt8 | Self::UInt32)
+            || (!copy && self.is_numeric_scalar())
+    }
+
+    /// Row-major strides, in cells. The outer extent is irrelevant, so a
+    /// pointer to a row and a complete array of those rows agree.
+    pub fn index_strides(self) -> Option<Vec<u32>> {
+        let mut row = self.subscript_type()?;
+        let mut strides = Vec::new();
+        while let Some((child, length)) = row.array_parts() {
+            strides.push(length);
+            row = child;
+        }
+        let mut cells = 1u32;
+        for stride in strides.iter_mut().rev() {
+            cells = cells.checked_mul(*stride)?;
+            *stride = cells;
+        }
+        strides.push(1);
+        Some(strides)
+    }
+
+    /// A statically sized pointee. A nominal declaration requires its
+    /// checked layout before it can supply a stride, even for a complete tag.
+    pub fn pointee_width(self) -> Option<u32> {
+        self.pointee_type()?
+            .checked_byte_width()
+            .filter(|width| *width != 0)
     }
 }
 
@@ -1982,7 +2034,7 @@ impl ProgramValue {
         }
         Self::PointerInteger(PointerIntegerValue {
             numeric: Box::new(self),
-            pointer: Box::new(Pointer::new(identity, ProgramType::VoidPointer)),
+            pointer: Box::new(Pointer::new(identity, ProgramType::Void.ptr())),
             kind: PointerIntegerKind::unchanged_word(),
         })
     }
@@ -2021,7 +2073,7 @@ impl ProgramValue {
     }
 
     pub fn pointer(pointer: Address) -> Self {
-        Self::typed_pointer(pointer, ProgramType::Int32Pointer)
+        Self::typed_pointer(pointer, ProgramType::Opaque.ptr())
     }
 
     pub fn typed_pointer(pointer: Address, program_type: ProgramType) -> Self {
@@ -2672,7 +2724,7 @@ impl Address {
         base: &Self,
         byte_width: u32,
     ) -> Option<SharedMachineIntegerTerm> {
-        let width = i64::from(byte_width);
+        let width = i64::from(std::num::NonZeroU32::new(byte_width)?.get());
         let offset = self.offset_from_base(base)?;
         match offset.view() {
             OffsetView::Int64Scaled {
@@ -3772,7 +3824,7 @@ mod integer_equality_citation_tests {
         let addresses = [Variable(709421), Variable(709422)].map(Address::symbolic);
         let offsets = [Variable(709423), Variable(709424)].map(AddressOffset::variable);
         let pointers = [3, 7].map(|count| {
-            Pointer::new(addresses[0].clone(), ProgramType::Int32Pointer)
+            Pointer::new(addresses[0].clone(), ProgramType::Int32.ptr())
                 .with_element_count(crate::kernel::test_terms::uint64_literal(count))
         });
         let roots = |i: usize, j: usize| {
@@ -4243,42 +4295,47 @@ mod untyped_pointer_type_tests {
     /// `void *` meaning of its own.
     #[test]
     fn every_program_type_query_answers_for_the_untyped_pointer() {
-        let pointer = ProgramType::OpaquePointer;
-        assert!(pointer.is_pointer());
+        let pointer = ProgramType::Opaque.ptr();
+        assert!(pointer.is_thin_pointer());
         assert!(pointer.is_object_pointer());
         assert!(!pointer.is_function_pointer());
         assert!(!pointer.is_character_pointer());
         assert_eq!(pointer.pointee_type(), None);
-        assert_eq!(pointer.pointer_to(), None);
+        assert_eq!(pointer.ptr().pointee(), Some(pointer));
         assert_eq!(pointer.array_element_type(), None);
         assert_eq!(pointer.byte_width(), C_POINTER_BYTE_WIDTH);
         assert_eq!(pointer.abi_alignment(), C_POINTER_BYTE_WIDTH);
         assert!(!pointer.supports_scalar_array_write(false));
         assert!(pointer.is_signedness_view_of(pointer));
-        assert!(!pointer.is_signedness_view_of(ProgramType::VoidPointer));
+        assert!(!pointer.is_signedness_view_of(ProgramType::Void.ptr()));
         for object_pointer in [
-            ProgramType::VoidPointer,
-            ProgramType::Int32Pointer,
-            ProgramType::UInt8Pointer,
-            ProgramType::Int8PointerPointer,
-            ProgramType::Float64Pointer,
+            ProgramType::Void.ptr(),
+            ProgramType::Int32.ptr(),
+            ProgramType::UInt8.ptr(),
+            ProgramType::Int8.ptr().ptr(),
+            ProgramType::Float64.ptr(),
         ] {
             assert!(pointer.pointer_types_compatible(object_pointer));
             assert!(object_pointer.pointer_types_compatible(pointer));
         }
-        let function = ProgramType::FunctionPointer(CallbackSignature::from_encoded(1));
+        let function =
+            ProgramType::Function(crate::kernel::ProgramType::function_pointer_signature(
+                crate::kernel::ProgramType::Void,
+                &[],
+            ))
+            .ptr();
         assert!(!pointer.pointer_types_compatible(function));
         assert!(!function.pointer_types_compatible(pointer));
         assert!(!pointer.pointer_types_compatible(ProgramType::UInt64));
         // A callback signature names no `Pointer`.
         assert_eq!(
-            ProgramType::function_pointer_signature(ProgramType::OpaquePointer, &[]),
+            ProgramType::function_pointer_signature(ProgramType::Opaque.ptr(), &[]),
             CallbackSignature::UNSPECIFIED
         );
         assert_eq!(
             ProgramType::function_pointer_signature(
                 ProgramType::Void,
-                &[ProgramType::OpaquePointer]
+                &[ProgramType::Opaque.ptr()]
             ),
             CallbackSignature::UNSPECIFIED
         );
@@ -4296,22 +4353,26 @@ mod untyped_pointer_type_tests {
     #[test]
     fn the_untyped_pointer_accepts_object_pointer_values() {
         let _session = crate::kernel::VerificationSession::enter();
-        let pointer = ProgramType::OpaquePointer;
+        let pointer = ProgramType::Opaque.ptr();
         let typed = ProgramValue::typed_pointer(
             Address::symbolic(Variable(4_321)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         assert!(pointer.accepts(&typed));
         assert_eq!(pointer.read_cell(&typed), Some(typed.clone()));
-        assert!(ProgramType::Int32Pointer.accepts(&typed.clone().retag_pointer(pointer)));
+        assert!(
+            ProgramType::Int32
+                .ptr()
+                .accepts(&typed.clone().retag_pointer(pointer))
+        );
         assert!(pointer.accepts(&ProgramValue::typed_pointer(
             Address::null(),
-            ProgramType::Int32Pointer
+            ProgramType::Int32.ptr()
         )));
         assert!(!pointer.accepts(&ProgramValue::uint64_literal(0)));
         assert!(!pointer.accepts(&ProgramValue::typed_pointer(
             Address::symbolic_function(Variable(4_322)),
-            ProgramType::OpaquePointer
+            ProgramType::Opaque.ptr()
         )));
         assert_eq!(
             crate::kernel::ExecutionValue::Native(typed.clone())
@@ -4626,9 +4687,9 @@ mod retained_value_acceptance_tests {
             ))),
             ProgramValue::typed_pointer(
                 Address::symbolic(Variable(10995403)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             ),
-            ProgramValue::typed_pointer(Address::null(), ProgramType::Int32Pointer),
+            ProgramValue::typed_pointer(Address::null(), ProgramType::Int32.ptr()),
             crate::kernel::float32(crate::kernel::FloatWord::uint32_bits(0x3f800000)),
         ];
         let targets = [
@@ -4637,9 +4698,9 @@ mod retained_value_acceptance_tests {
             ProgramType::UInt64,
             ProgramType::Bool,
             ProgramType::Float32,
-            ProgramType::Int32Pointer,
-            ProgramType::UInt8Pointer,
-            ProgramType::VoidPointer,
+            ProgramType::Int32.ptr(),
+            ProgramType::UInt8.ptr(),
+            ProgramType::Void.ptr(),
         ];
         for value in values {
             let shared = ExecutionValue::Shared(

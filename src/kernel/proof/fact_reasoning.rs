@@ -4338,7 +4338,7 @@ mod integer_reflexivity_tests {
         let quantified = crate::kernel::quantifiers::test_forall(
             Default::default(),
             Variable(96_110),
-            Sort::for_pointer(ProgramType::Int32Pointer, None).unwrap(),
+            Sort::for_pointer(ProgramType::Int32.ptr(), None).unwrap(),
             normalization_pointer_equality(&a, &b),
         );
         assert!(normalize_using_conditions(&quantified, &[], &facts).is_err());

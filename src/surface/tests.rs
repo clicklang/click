@@ -2228,7 +2228,7 @@ fn resource_fields_preserve_checked_types_in_their_lowered_schema() {
     );
     assert_eq!(
         schema.fields()[3].1,
-        crate::kernel::ResourceFieldType::Program(ProgramType::Int32Pointer)
+        crate::kernel::ResourceFieldType::Program(ProgramType::Int32.ptr())
     );
     assert!(file.resource_definitions()[1].is_fieldless());
     let lowered = composite_resource_definitions(
@@ -2870,10 +2870,10 @@ fn fold_read_summaries_are_checked_from_the_lowered_declarations() {
     let environment = ClickFunctionEnvironment::new(file.click_function_definitions());
     let _session = crate::kernel::VerificationSession::enter();
     crate::kernel::clear_fold_read_summaries();
-    register_kernel_fold_read_definitions(
-        SpecDefinitions::new(&PredicateEnvironment::new(&[]), &environment),
-        &BTreeMap::new(),
-    );
+    register_kernel_fold_read_definitions(SpecDefinitions::new(
+        &PredicateEnvironment::new(&[]),
+        &environment,
+    ));
     let summarized = crate::kernel::registered_fold_read_summary;
     assert!(
         summarized("unmarked").is_ok(),

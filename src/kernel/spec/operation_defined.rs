@@ -556,7 +556,7 @@ fn fragment_operands(fragment: &ProgramExpression) -> Vec<Operand<'_>> {
             operands.push(Operand::Fragment(index));
             operands
         }
-        P::AddressOf(place) | P::CheckedObjectAddress(place) => {
+        P::AddressOf(place) | P::CheckedObjectAddress(_, place) => {
             let mut operands = Vec::new();
             place_operands(place, &mut operands);
             operands
@@ -682,8 +682,8 @@ fn replace_fragment(
             P::Index(base, next())
         }
         P::AddressOf(place) => P::AddressOf(Box::new(replace_place(place, replacements))),
-        P::CheckedObjectAddress(place) => {
-            P::CheckedObjectAddress(Box::new(replace_place(place, replacements)))
+        P::CheckedObjectAddress(extent, place) => {
+            P::CheckedObjectAddress(*extent, Box::new(replace_place(place, replacements)))
         }
         fragment => fragment.clone(),
     }

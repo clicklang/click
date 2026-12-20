@@ -2,7 +2,7 @@ use super::*;
 use crate::kernel::test_terms::{int32_literal, retained_int32};
 
 fn opaque(id: u64) -> Pointer {
-    Pointer::new(Address::symbolic(Variable(id)), ProgramType::Int32Pointer)
+    Pointer::new(Address::symbolic(Variable(id)), ProgramType::Int32.ptr())
 }
 
 /// The witness arrives after the entire related class has been built. Each
@@ -126,7 +126,7 @@ fn an_unregistered_pointer_domain_does_not_recover_memory_history() {
         let cell = Address::symbolic(Variable(1_001_000));
         let read = Pointer::from_read(
             Address::loaded_value(&memory, &cell),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
             &memory,
             &cell,
         );

@@ -182,7 +182,7 @@ fn retained_pointer(value: &RetainedProgramValue) -> Option<&Pointer> {
     // field census found 0 such fields among 57,183 field walks); it goes
     // when the export does.
     let ty = value.program_type();
-    if payload.is_none() && !ty.is_pointer() && !ty.is_slice_pointer() {
+    if payload.is_none() && !ty.is_pointer() {
         return None;
     }
     match value.old_form() {
@@ -629,7 +629,7 @@ mod tests {
             AlgebraicValue::Integer(IntegerTerm::Variable(Variable(10993303))),
             AlgebraicValue::Program(ProgramValue::typed_pointer(
                 Address::symbolic(Variable(10993304)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )),
         ];
         for a in &values {
@@ -816,7 +816,7 @@ mod tests {
                 "pointer",
                 AlgebraicValue::Program(ProgramValue::typed_pointer(
                     Address::symbolic(Variable(10993402)),
-                    ProgramType::Int32Pointer,
+                    ProgramType::Int32.ptr(),
                 )),
             ),
             (
@@ -959,10 +959,10 @@ mod pointer_view_tests {
 
     fn pointers() -> Vec<Pointer> {
         let address = |variable| Address::symbolic(Variable(variable));
-        let plain = Pointer::new(address(1_099_400), ProgramType::Int32Pointer);
+        let plain = Pointer::new(address(1_099_400), ProgramType::Int32.ptr());
         vec![
             plain.clone(),
-            plain.clone().with_type(ProgramType::VoidPointer),
+            plain.clone().with_type(ProgramType::Void.ptr()),
             plain.clone().with_test_provenance(address(1_099_401)),
             plain.clone().with_address(Address::new(
                 AddressBase::Symbolic(Variable(1_099_402)),
@@ -1022,9 +1022,9 @@ mod pointer_view_tests {
                     .is_some(),
             );
             for ty in [
-                ProgramType::Int32Pointer,
-                ProgramType::VoidPointer,
-                ProgramType::UInt8Pointer,
+                ProgramType::Int32.ptr(),
+                ProgramType::Void.ptr(),
+                ProgramType::UInt8.ptr(),
             ] {
                 assert_eq!(
                     ty.accepts_pointer(value.pointer().unwrap()),

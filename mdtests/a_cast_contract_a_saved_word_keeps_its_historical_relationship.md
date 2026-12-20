@@ -21,7 +21,7 @@ int32 read_packed(unsigned long* slot, struct node* p) {
     have separate(statement(0).region(0).footprint, memory(*slot)) by {
         deduce();
     }
-    have *(slot as (int32 **)) == at(statement(0).entry, *(slot as (int32 **))) by {
+    have load<Pointer>(slot) == at(statement(0).entry, load<Pointer>(slot)) by {
         close();
     }
     have ((*slot & ~1) as (struct node *)) == p by {

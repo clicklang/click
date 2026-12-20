@@ -32,8 +32,7 @@ pub(super) fn raise_slice(
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
-    let string =
-        slice.program_type() == ProgramType::SlicePointer(crate::kernel::SliceElement::Str);
+    let string = slice.program_type() == ProgramType::Str.ptr();
     if let Some(application) = slice.whole_slice_application()
         && !application.name().starts_with('$')
     {
@@ -51,8 +50,8 @@ pub(super) fn raise_slice(
         ));
     }
     if let Some((parameter, argument)) = slice_parameter_with(slice, parameter_binding) {
-        let named_string = parameter.interface_type()
-            == crate::languages::interface::InterfaceType::Slice(crate::kernel::SliceElement::Str);
+        let named_string =
+            parameter.interface_type() == crate::languages::interface::InterfaceType::Str.ptr();
         return Some(retyped(
             parameter_slice(parameter, argument, state),
             named_string,
@@ -109,22 +108,22 @@ fn retyped(named: SyntaxTerm, named_string: bool, string: bool) -> SyntaxTerm {
 /// type its proof binder or its parameter declares. A slice a Rust call
 /// returns is named by [`call_result_slice`], which gives its element.
 fn slice_variable_is_string(variable: Variable, parameter_binding: ParameterBinding<'_>) -> bool {
-    let element = folds::slice_binder_element(variable).or_else(|| {
+    let element = folds::slice_binder_type(variable).or_else(|| {
         match slice_parameter_of(variable, parameter_binding)?
             .0
             .interface_type()
         {
-            crate::languages::interface::InterfaceType::Slice(element) => Some(element),
+            ty if ty.is_slice_pointer() => Some(ty.to_kernel_type()),
             _ => None,
         }
     });
-    element == Some(crate::kernel::SliceElement::Str)
+    element == Some(crate::kernel::ProgramType::Str.ptr())
 }
 
 /// Whether the pure function `name` returns a string slice.
 fn application_is_string(name: &str) -> bool {
     crate::surface::diagnostics::slice_result_element(name)
-        == Some(crate::kernel::SliceElement::Str)
+        == Some(crate::kernel::ProgramType::Str.ptr())
 }
 
 /// The slice whose undisplaced data pointer is `address` and whose count is
@@ -147,7 +146,7 @@ fn named_slice(
         {
             Some(Named {
                 slice,
-                string: element == crate::kernel::SliceElement::Str,
+                string: element == crate::kernel::ProgramType::Str.ptr(),
             })
         }
         (AddressBase::Symbolic(variable), Some(counted))
@@ -163,7 +162,7 @@ fn named_slice(
         // construction from `str::as_ptr` and `str::len` of the read.
         (AddressBase::SliceData(load), _) if count.names_slice_load(load) => Some(Named {
             slice: slice_read(load, slice_type, parameter_binding, state, bound_variables)?,
-            string: slice_type == ProgramType::SlicePointer(crate::kernel::SliceElement::Str),
+            string: slice_type == ProgramType::Str.ptr(),
         }),
         _ => None,
     }
@@ -216,7 +215,7 @@ fn program_slice_local(
     variable: Variable,
     state: &ExecutionState,
     component: impl Fn(ProgramExpression) -> ProgramExpression,
-) -> Option<(SyntaxTerm, crate::kernel::SliceElement)> {
+) -> Option<(SyntaxTerm, crate::kernel::ProgramType)> {
     if let Some((local, element)) = slice_local_holding(variable, state) {
         return Some((SyntaxTerm::ProgramExpression(component(local)), element));
     }
@@ -271,16 +270,16 @@ fn program_slice_local_count(variable: Variable, state: &ExecutionState) -> Opti
 fn slice_local_holding(
     variable: Variable,
     state: &ExecutionState,
-) -> Option<(ProgramExpression, crate::kernel::SliceElement)> {
+) -> Option<(ProgramExpression, crate::kernel::ProgramType)> {
     let count = variable.element_count();
     state
         .locals()
         .pointer_objects_in_block(&AddressBase::Symbolic(variable))
         .find_map(|(name, held)| {
             crate::instrumentation::record_deterministic_work(1);
-            let ProgramType::SlicePointer(element) = held.program_type() else {
+            if !held.program_type().is_slice_pointer() {
                 return None;
-            };
+            }
             (held
                 .shared()
                 .element_count_root()
@@ -292,10 +291,25 @@ fn slice_local_holding(
             .then(|| {
                 (
                     ProgramExpression::Variable(crate::kernel::program_local_source_name(name)),
-                    element,
+                    held.program_type(),
                 )
             })
         })
+}
+
+/// The current source binding can shadow a parameter even when its
+/// original storage is still live. In particular, two slices can share
+/// their data address but carry different counts.
+fn slice_parameter_is_visible(
+    name: &crate::kernel::BindingName,
+    argument: &ProgramExpression,
+    state: &ExecutionState,
+) -> bool {
+    state
+        .locals()
+        .visible_local_declaration(name.source_name())
+        .is_none_or(|local| local.is_parameter())
+        && parameter_names_its_argument(name, argument, state)
 }
 
 /// The slice parameter `parameter` as Surface: its bare name when it still
@@ -308,7 +322,7 @@ fn parameter_slice(
 ) -> SyntaxTerm {
     let name = crate::surface::surface_parameter_binding(parameter.binding_name());
     let bare = SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name.clone()));
-    if parameter_names_its_argument(&name, argument, state) {
+    if slice_parameter_is_visible(&name, argument, state) {
         bare
     } else {
         SyntaxTerm::Old(Box::new(bare))
@@ -380,13 +394,11 @@ fn slice_parameter_data<'a>(
     )| {
         crate::instrumentation::record_deterministic_work(1);
         let value = argument.pointer_literal()?;
-        let InterfaceType::Slice(element) = parameter.interface_type() else {
-            return None;
-        };
+        let element = parameter.interface_type().to_kernel_type();
         if !value.is_wide() || value.address().base != address.base {
             return None;
         }
-        let width = element.thin_pointer_type().pointee_type()?.byte_width();
+        let width = element.slice_element()?.byte_width();
         Some((
             parameter,
             argument,
@@ -412,22 +424,18 @@ fn slice_parameter_data<'a>(
 fn call_result_slice(
     data: &Address,
     state: &ExecutionState,
-) -> Option<(SyntaxTerm, crate::kernel::SliceElement)> {
+) -> Option<(SyntaxTerm, crate::kernel::ProgramType)> {
     if !matches!(data.base, AddressBase::Symbolic(_))
         || !matches!(data.offset.view(), OffsetView::Constant(0))
     {
         return None;
     }
-    let element = |held: &crate::kernel::Pointer| match held.program_type() {
-        ProgramType::SlicePointer(element) => Some(element),
-        _ => None,
-    };
     if let Some((step, found)) = state.step_results.as_ref().and_then(|results| {
         results
             .keyed_by_address(data)
             .find_map(|(step, value)| match value.pointer() {
                 Some(held) if held.is_wide() && held.address() == data => {
-                    Some((step, element(held)?))
+                    Some((step, held.program_type()))
                 }
                 _ => None,
             })
@@ -438,7 +446,7 @@ fn call_result_slice(
     SYNTHESIS_RECORDED_POINTS.with(|points| {
         let points = points.borrow();
         let (region, held) = points.as_ref()?.call_result_naming_slice(data)?;
-        Some((SyntaxTerm::RegionResult(region), element(&held)?))
+        Some((SyntaxTerm::RegionResult(region), held.program_type()))
     })
 }
 
@@ -483,6 +491,16 @@ fn slice_read(
     )
 }
 
+/// Slice metadata is a `usize` even when a word equality observes the
+/// count at the signed format. Preserve its declared signedness when raising.
+pub(super) fn is_slice_count(value: MachineOperandView<'_>) -> bool {
+    value
+        .variable()
+        .is_some_and(|v| v.counted_slice().is_some())
+        || value.counted_application().is_some()
+        || value.read_kind() == Some(crate::kernel::LoadKind::SliceCount)
+}
+
 /// The count of a slice, `count`, as `s.len()` of the slice that names it:
 /// a variable's slice, a slice-valued application, or a slice cell's read;
 /// `str::len(s)` when that slice is a string slice. `None` for a term that
@@ -498,10 +516,8 @@ pub(super) fn raise_slice_count(
         _ if let Some((parameter, argument)) =
             slice_parameter_counted(count, parameter_binding) =>
         {
-            let string = parameter.interface_type()
-                == crate::languages::interface::InterfaceType::Slice(
-                    crate::kernel::SliceElement::Str,
-                );
+            let string =
+                parameter.interface_type() == crate::languages::interface::InterfaceType::Str.ptr();
             let len = if string {
                 crate::surface::RUST_STR_LEN
             } else {
@@ -514,7 +530,7 @@ pub(super) fn raise_slice_count(
                     name.clone(),
                 ))],
             );
-            return Some(if parameter_names_its_argument(&name, argument, state) {
+            return Some(if slice_parameter_is_visible(&name, argument, state) {
                 bare
             } else {
                 SyntaxTerm::Old(Box::new(bare))
@@ -524,7 +540,7 @@ pub(super) fn raise_slice_count(
             && let Some((slice, element)) =
                 call_result_slice(&Address::symbolic(counted.counted_slice()?), state) =>
         {
-            (slice, element == crate::kernel::SliceElement::Str)
+            (slice, element == crate::kernel::ProgramType::Str.ptr())
         }
         // A slice no binder or parameter names, which a slice local holds:
         // the program's own `local.len()`, as `slice_variable` names the
@@ -560,13 +576,12 @@ pub(super) fn raise_slice_count(
             let read = synthesize_point_read(
                 point,
                 cell,
-                ProgramType::OpaquePointer,
+                ProgramType::Opaque.ptr(),
                 parameter_binding,
                 state,
                 bound_variables,
             )?;
-            let string = spelled_load_type(&read)
-                == Some(ProgramType::SlicePointer(crate::kernel::SliceElement::Str));
+            let string = spelled_load_type(&read) == Some(ProgramType::Str.ptr());
             (read, string)
         }
         _ => return None,
@@ -680,7 +695,7 @@ pub(super) fn slice_data_pointer_with_width(
             ProgramExpression::SliceData(Box::new(slice))
         })
     {
-        let width = element.thin_pointer_type().pointee_type()?.byte_width();
+        let width = element.slice_element()?.byte_width();
         let origin = address.with_offset(crate::kernel::AddressOffset::constant(0));
         let index = synthesis_element_index(address, &origin, width)?;
         return displaced(data, index, width);
@@ -689,15 +704,13 @@ pub(super) fn slice_data_pointer_with_width(
         AddressBase::SliceData(load) => {
             let read = slice_read(
                 load,
-                ProgramType::OpaquePointer,
+                ProgramType::Opaque.ptr(),
                 parameter_binding,
                 state,
                 bound_variables,
             )?;
-            let ProgramType::SlicePointer(element) = spelled_load_type(&read)? else {
-                return None;
-            };
-            (read, element)
+            let ty = spelled_load_type(&read)?;
+            (read, ty)
         }
         // A slice-valued pure call is the slice; its data pointer is based
         // on the application (`design/rust-slice-values.md`, step
@@ -728,7 +741,7 @@ pub(super) fn slice_data_pointer_with_width(
         }
         // A match arm's slice binder.
         AddressBase::Symbolic(variable)
-            if let Some(element) = folds::slice_binder_element(*variable)
+            if let Some(element) = folds::slice_binder_type(*variable)
                 && let Some(name) = folds::binder_name(false, *variable) =>
         {
             (
@@ -738,22 +751,21 @@ pub(super) fn slice_data_pointer_with_width(
         }
         AddressBase::Symbolic(variable) => {
             let (parameter, argument) = slice_parameter_of(*variable, parameter_binding)?;
-            let crate::languages::interface::InterfaceType::Slice(element) =
-                parameter.interface_type()
-            else {
+            let element = parameter.interface_type().to_kernel_type();
+            if !element.is_slice_pointer() {
                 return None;
-            };
+            }
             (parameter_slice(parameter, argument, state), element)
         }
         _ => return None,
     };
     // A string slice's data pointer is `str::as_ptr(s)`, a `u8` pointer.
-    let as_ptr = if element == crate::kernel::SliceElement::Str {
+    let as_ptr = if element == crate::kernel::ProgramType::Str.ptr() {
         crate::surface::RUST_STR_AS_PTR
     } else {
         crate::surface::RUST_SLICE_AS_PTR
     };
-    let element_width = element.thin_pointer_type().pointee_type()?.byte_width();
+    let element_width = element.slice_element()?.byte_width();
     let data = slice_call(as_ptr, vec![slice]);
     let origin = address.with_offset(crate::kernel::AddressOffset::constant(0));
     let index = synthesis_element_index(address, &origin, element_width)?;
@@ -785,7 +797,7 @@ pub(in crate::surface) fn raise_program_slice_operation(
         ProgramExpression::SliceLength(slice)
             if let ProgramExpression::Cast {
                 expression: bytes,
-                target_type: ProgramType::SlicePointer(crate::kernel::SliceElement::Str),
+                target_type: ProgramType::Pointer(interned!(crate::kernel::ProgramType::Str)),
                 ..
             } = slice.as_ref()
                 && let ProgramExpression::SliceFromRawParts { count, .. } = bytes.as_ref() =>

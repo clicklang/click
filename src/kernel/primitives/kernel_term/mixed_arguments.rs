@@ -17,7 +17,7 @@ fn mixed_call_arguments_import_structurally_and_keep_exact_native_forms() {
     };
     let pointer = Pointer::new(
         Address::symbolic(Variable(1008501)),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     );
     let arguments = vec![
         PureFunctionArgument::algebraic(algebraic.clone()),
@@ -178,7 +178,7 @@ fn prepared_call_children_reuse_the_producer_only_in_the_current_session() {
         vec![PureFunctionArgument::from(ProgramValue::Pointer(
             Pointer::new(
                 Address::symbolic(Variable(1008515)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             ),
         ))],
     );
@@ -220,7 +220,7 @@ fn prepared_call_children_do_not_cross_threads_with_equal_session_generations() 
         vec![PureFunctionArgument::from(ProgramValue::Pointer(
             Pointer::new(
                 Address::symbolic(Variable(1008517)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             ),
         ))],
     );
@@ -271,7 +271,7 @@ fn opaque_call_children_borrow_their_producers_exact_argument_slot() {
     let integer = import.integer(&IntegerTerm::PureFunctionApplication(first.clone()).into());
     let pointer = Pointer::new(
         Address::symbolic(Variable(1008520)),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     )
     .into_shared();
     let pointer = import.pointer_call(&first, vec![None], pointer);
@@ -324,7 +324,7 @@ fn a_null_array_argument_is_formed_at_no_state() {
         crate::kernel::ProgramPoint::of_memory(&SymbolicMemory::new().with_block("local:x", 8));
     let pointer = |address: Address| {
         KernelTerm::shared_pointer_value(
-            Pointer::new(address, ProgramType::Int32Pointer).into_shared(),
+            Pointer::new(address, ProgramType::Int32.ptr()).into_shared(),
         )
     };
     let array = |point: &crate::kernel::ProgramPoint, pointer: &KernelTerm| {
@@ -648,7 +648,7 @@ fn exact_call_import_types_pointer_integer_slots_without_materializing_them() {
         numeric: Box::new(ProgramValue::uint64_literal(17)),
         pointer: Box::new(Pointer::new(
             Address::symbolic(Variable(1_008_580)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         )),
         kind: PointerIntegerKind::unchanged_word(),
     }));

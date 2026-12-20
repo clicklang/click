@@ -103,7 +103,7 @@ fn root_parameter(expression: &ProgramExpression) -> Option<&BindingName> {
         ProgramExpression::PointerOffsetBytes { pointer, .. }
         | ProgramExpression::Subobject { pointer, .. }
         | ProgramExpression::AddressOf(pointer)
-        | ProgramExpression::CheckedObjectAddress(pointer)
+        | ProgramExpression::CheckedObjectAddress(_, pointer)
         | ProgramExpression::Add(pointer, _)
         | ProgramExpression::Subtract(pointer, _) => root_parameter(pointer),
         _ => None,

@@ -1063,7 +1063,7 @@ impl Adapter<'_> {
     // A local string inside the body is read as a byte slice.
     fn signature_type(&self, ty: &a::Ty) -> Result<Type, String> {
         if str_methods::shared_str(ty) {
-            Ok(Type::StrSlice)
+            Ok(Type::str_ref())
         } else {
             self.ty(ty)
         }
@@ -1122,14 +1122,7 @@ impl Adapter<'_> {
                     )));
                 }
             },
-            a::TyKind::Ref(_, pointee, kind) if byte_slice(pointee) => Type::ByteSlice {
-                mutable: *kind == a::RefKind::Mut,
-            },
-            // A `&str` is a shared slice of the UTF-8 bytes it refers to,
-            // read as a `&[u8]` is: its pointer and its length in bytes.
-            a::TyKind::Ref(_, pointee, a::RefKind::Shared) if str_type(pointee) => {
-                Type::ByteSlice { mutable: false }
-            }
+            a::TyKind::Ref(_, pointee, a::RefKind::Shared) if str_type(pointee) => Type::str_ref(),
             a::TyKind::Ref(_, pointee, a::RefKind::Mut) if str_type(pointee) => {
                 return Err(unsupported("`&mut str`"));
             }
@@ -1141,10 +1134,7 @@ impl Adapter<'_> {
                 if !element.is_integer() {
                     return Err(unsupported("slice elements other than integers"));
                 }
-                Type::ScalarSlice {
-                    element: Box::new(element),
-                    mutable: *kind == a::RefKind::Mut,
-                }
+                Type::slice_ref(element, *kind == a::RefKind::Mut)
             }
             // An `F: Fn(A) -> R` parameter is a callable value, and so is a
             // shared reference to one, which a call through it borrows.
@@ -1211,10 +1201,11 @@ impl Adapter<'_> {
                 if !parameters.iter().all(scalar) || !(scalar(&result) || result == Type::Unit) {
                     return Err(unsupported("dyn Fn of non-scalar parameters or result"));
                 }
-                Type::FnPointer {
+                Type::Function {
                     parameters,
                     result: Box::new(result),
                 }
+                .ptr()
             }
             a::TyKind::Ref(_, pointee, kind) => Type::Reference {
                 mutable: *kind == a::RefKind::Mut,
@@ -1295,10 +1286,11 @@ impl Adapter<'_> {
                         "function pointer of non-scalar parameters or result",
                     ));
                 }
-                Type::FnPointer {
+                Type::Function {
                     parameters,
                     result: Box::new(result),
                 }
+                .ptr()
             }
             // A `Box` of a crate struct is the address of its allocation, and
             // so is the `*const R` the compiler reads a box through.
@@ -1680,7 +1672,7 @@ impl Adapter<'_> {
     /// import declares the instance.
     fn option_enum(&self, payload: Type) -> Result<Type, String> {
         let argument = match &payload {
-            Type::StrSlice => "&str".to_owned(),
+            ty if ty.is_str_ref() => "&str".to_owned(),
             _ => self.library_argument_spelling(&payload).ok_or_else(|| {
                 unsupported(
                     "Option of a type other than a type parameter, a crate enum, \
@@ -1912,8 +1904,10 @@ impl Adapter<'_> {
 fn boundary_tuple(ty: &Type) -> Result<(), String> {
     let component = |component: &Type| {
         component.is_scalar()
-            || matches!(component, Type::ByteSlice { .. } | Type::StrSlice)
-            || matches!(component, Type::ScalarSlice { element, .. } if element.is_integer())
+            || component
+                .as_slice_ref()
+                .is_some_and(|(element, _)| element.is_integer())
+            || component.is_str_ref()
     };
     match ty {
         Type::Tuple { components } if !components.iter().all(component) => Err(unsupported(
@@ -2039,19 +2033,8 @@ impl BodyAdapter<'_, '_> {
                 || self.adapter.ty(&callee.signature.output)? != Type::Usize
                 || ptr.generics.types.len() != 1
                 || !ptr.generics.const_generics.is_empty()
-                || !match (
-                    self.adapter.ty(&ptr.generics.types[0])?,
-                    self.adapter.ty(argument.ty())?,
-                ) {
-                    (Type::U8, Type::ByteSlice { mutable: false }) => true,
-                    (
-                        element,
-                        Type::ScalarSlice {
-                            element: actual, ..
-                        },
-                    ) => element == *actual,
-                    _ => false,
-                }
+                || self.adapter.ty(argument.ty())?.as_slice_ref()
+                    != Some((&self.adapter.ty(&ptr.generics.types[0])?, false))
                 || self.adapter.ty(&call.dest.ty)? != Type::Usize
             {
                 return Err(unsupported("slice len declaration/type mismatch"));
@@ -2177,20 +2160,15 @@ impl BodyAdapter<'_, '_> {
                 name: self.local(*id)?,
             },
             a::PlaceKind::Projection(base, a::ProjectionElem::PtrMetadata)
-                if matches!(
-                    self.adapter.ty(&base.ty)?,
-                    Type::ByteSlice { .. } | Type::ScalarSlice { .. }
-                ) && self.adapter.ty(&p.ty)? == Type::Usize =>
+                if self.adapter.ty(&base.ty)?.is_wide_reference()
+                    && self.adapter.ty(&p.ty)? == Type::Usize =>
             {
                 E::SliceLength {
                     slice: Box::new(self.place(base)?),
                 }
             }
             a::PlaceKind::Projection(base, a::ProjectionElem::Deref)
-                if matches!(
-                    self.adapter.ty(&base.ty)?,
-                    Type::ByteSlice { .. } | Type::ScalarSlice { .. }
-                ) =>
+                if self.adapter.ty(&base.ty)?.is_wide_reference() =>
             {
                 self.place(base)?
             }
@@ -2346,7 +2324,8 @@ impl BodyAdapter<'_, '_> {
         let a::PlaceKind::Local(local) = place.kind else {
             return Err(unsupported("call through a projected function pointer"));
         };
-        let Type::FnPointer { parameters, result } = self.adapter.ty(&place.ty)? else {
+        let callback = self.adapter.ty(&place.ty)?;
+        let Some((parameters, result)) = callback.callback() else {
             return Err(unsupported("indirect call through a non-function-pointer"));
         };
         let a::PlaceKind::Local(dest) = call.dest.kind else {
@@ -2362,7 +2341,7 @@ impl BodyAdapter<'_, '_> {
         }
         let arguments = args
             .iter()
-            .zip(&parameters)
+            .zip(parameters)
             .map(|(argument, parameter)| {
                 if self.adapter.ty(argument.ty())? != *parameter {
                     return Err(unsupported("function pointer call operand type"));
@@ -2560,28 +2539,11 @@ impl BodyAdapter<'_, '_> {
                 let source = self.adapter.ty(&base.ty)?;
                 let destination = self.adapter.ty(ty)?;
                 let mutable = matches!(kind, a::BorrowKind::Mut | a::BorrowKind::TwoPhaseMut);
-                let compatible = match (&source, &destination) {
-                    (
-                        Type::ByteSlice { mutable: source },
-                        Type::ByteSlice {
-                            mutable: destination,
-                        },
-                    ) => *destination == mutable && (!mutable || *source),
-                    (
-                        Type::ScalarSlice {
-                            element: source,
-                            mutable: source_mutable,
-                        },
-                        Type::ScalarSlice {
-                            element: destination,
-                            mutable: destination_mutable,
-                        },
-                    ) => {
-                        *destination_mutable == mutable
-                            && (!mutable || *source_mutable)
-                            && source == destination
+                let compatible = match (source.as_slice_ref(), destination.as_slice_ref()) {
+                    (Some((src, src_mut)), Some((dst, dst_mut))) => {
+                        dst_mut == mutable && (!mutable || src_mut) && src == dst
                     }
-                    _ => false,
+                    _ => source.is_str_ref() && destination.is_str_ref() && !mutable,
                 };
                 if !matches!(
                     kind,
@@ -2671,22 +2633,17 @@ impl BodyAdapter<'_, '_> {
                 };
                 let mutable = matches!(destination.kind(), a::TyKind::Ref(_, _, a::RefKind::Mut));
                 let mismatch = || unsupported("array unsize pointer/length/type mismatch");
-                if self.adapter.ty(source)? != self.adapter.ty(op.ty())? {
-                    return Err(mismatch());
-                }
-                let destination = self.adapter.ty(destination)?;
-                if destination != self.adapter.ty(ty)? {
-                    return Err(mismatch());
-                }
                 let element = self.adapter.ty(element)?;
                 let size = match element {
                     Type::U8 => 1,
                     Type::I32 | Type::U32 => 4,
                     _ => return Err(mismatch()),
                 };
-                if !(destination == (Type::ByteSlice { mutable })
-                    || (!mutable
-                        && matches!(destination, Type::ScalarSlice { element: ref item, mutable: false } if **item == element)))
+                let destination = self.adapter.ty(destination)?;
+                if self.adapter.ty(source)? != self.adapter.ty(op.ty())?
+                    || destination != self.adapter.ty(ty)?
+                    || destination.as_slice_ref() != Some((&element, mutable))
+                    || (mutable && element != Type::U8)
                     || (mutable && *source_kind != a::RefKind::Mut)
                     || length.as_usize_literal() != Some(array_length)
                     || array_length > i32::MAX as u128 / size
@@ -3025,9 +2982,15 @@ impl BodyAdapter<'_, '_> {
                 place,
                 target,
                 ..
-            } if matches!(self.adapter.ty(&place.ty), Ok(Type::FnPointer { .. })) => T::Goto {
-                target: target.index(),
-            },
+            } if self
+                .adapter
+                .ty(&place.ty)
+                .is_ok_and(|ty| ty.is_function_pointer()) =>
+            {
+                T::Goto {
+                    target: target.index(),
+                }
+            }
             // A field of a type parameter's type, a recursive generic
             // struct's glue dropping `self.value`, and a value of a `Copy`
             // type parameter: the drop does nothing. A recursive struct's
@@ -3348,7 +3311,7 @@ impl BodyAdapter<'_, '_> {
                         callee,
                         method,
                         arguments.len(),
-                        Type::StrSlice,
+                        Type::str_ref(),
                     )?;
                     return Ok(T::Call {
                         function: function.into(),
@@ -3388,12 +3351,12 @@ impl BodyAdapter<'_, '_> {
                             // A shared reference to a shared slice supplies the
                             // slice value to a by-value parameter. Temporary
                             // folding cancels the compiler's matching auto-borrow.
-                            if parameter.value_type == Type::StrSlice
+                            if parameter.value_type.is_str_ref()
                                 && str_methods::shared_str_reference(arg.ty())
                             {
                                 return Ok(E::Deref {
                                     reference: Box::new(value),
-                                    value_type: Type::ByteSlice { mutable: false },
+                                    value_type: Type::str_ref(),
                                 });
                             }
                             Ok(value)
@@ -4400,17 +4363,6 @@ pub(super) fn decode_with_interfaces(
                         refusal_location(&krate, source, local.span, f.item_meta.span)
                     )
                 })?;
-                // A `&str` parameter is a string slice, not the bytes the
-                // body reads it as.
-                let place = match local.ty.kind() {
-                    a::TyKind::Ref(_, pointee, a::RefKind::Shared) if str_type(pointee) => {
-                        out::Place {
-                            value_type: Type::StrSlice,
-                            ..place
-                        }
-                    }
-                    _ => place,
-                };
                 parameters.push(place);
             } else {
                 locals.push(place);
@@ -4691,22 +4643,15 @@ pub(super) fn decode_with_interfaces(
                 .map(|statement| statement.path.clone())
                 .collect(),
             name: name.clone(),
-            // A `&str` result is a string slice, not the bytes the body
-            // reads it as.
-            return_type: match f.signature.output.kind() {
-                a::TyKind::Ref(_, pointee, a::RefKind::Shared) if str_type(pointee) => {
-                    Type::StrSlice
-                }
-                _ => adapter
-                    .ty(&f.signature.output)
-                    .and_then(|ty| boundary_tuple(&ty).map(|()| ty))
-                    .map_err(|error| {
-                        format!(
-                            "{} in {name}: {error}",
-                            refusal_location(&krate, source, f.item_meta.span, f.item_meta.span)
-                        )
-                    })?,
-            },
+            return_type: adapter
+                .ty(&f.signature.output)
+                .and_then(|ty| boundary_tuple(&ty).map(|()| ty))
+                .map_err(|error| {
+                    format!(
+                        "{} in {name}: {error}",
+                        refusal_location(&krate, source, f.item_meta.span, f.item_meta.span)
+                    )
+                })?,
             parameters,
             body: vec![],
             mir: Some(out::MirBody {

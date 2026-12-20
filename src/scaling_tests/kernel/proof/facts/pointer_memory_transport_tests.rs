@@ -16,14 +16,14 @@ fn full_pointer_fact_transport_checks_provenance_and_the_whole_read() {
     let pointer = |point: &crate::kernel::ProgramPoint| {
         Pointer::from_read(
             Address::loaded_value_at(point, &cell),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
             &point.seen_memory(),
             &cell,
         )
     };
     let rhs = Pointer::new(
         Address::symbolic(Variable(991_100)),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     );
     let fact = |pointer| {
         Proposition::condition_is(

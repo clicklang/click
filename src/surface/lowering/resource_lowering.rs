@@ -36,7 +36,7 @@ pub(in crate::surface) fn construction_result_resource(
         // A symbolic struct's result is its `sizeof` bytes, as a value of
         // the struct held whole reaches.
         crate::kernel::LayoutSize::Of(layout) => MemorySegment::new(
-            crate::kernel::program_expression::cast(result, ProgramType::UInt8Pointer),
+            crate::kernel::program_expression::cast(result, ProgramType::UInt8.ptr()),
             crate::kernel::program_expression::uint64_literal(0),
             layout.size_expression(),
         ),
@@ -254,13 +254,20 @@ fn input_arguments(
         };
         let argument = match parameter.interface_type() {
             _ if parameter.is_struct_value() => external(1)?,
-            InterfaceType::VoidPointer
-            | InterfaceType::VoidPointerPointer
-            | InterfaceType::Pointer => external(1)?,
-            InterfaceType::FunctionPointer(_) => pointer_argument(Address::symbolic_function(
-                input_pointer_variable(scope, index)?,
-            )),
-            ty if ty.is_object_pointer() || matches!(ty, InterfaceType::ParameterPointer(_)) => {
+            InterfaceType::Pointer(interned!(InterfaceType::Void))
+            | InterfaceType::Pointer(
+                interned!(InterfaceType::Pointer(interned!(InterfaceType::Void))),
+            )
+            | InterfaceType::Pointer(interned!(InterfaceType::Opaque)) => external(1)?,
+            InterfaceType::Pointer(interned!(InterfaceType::Function(_))) => pointer_argument(
+                Address::symbolic_function(input_pointer_variable(scope, index)?),
+            ),
+            ty if ty.is_object_pointer()
+                || matches!(
+                    ty,
+                    InterfaceType::Pointer(interned!(InterfaceType::Parameter(_)))
+                ) =>
+            {
                 // Struct arrays use byte-pointer identity. Their stride belongs to
                 // indexing and resource clauses.
                 let width = if parameter.array_element_width().is_some() {
@@ -277,8 +284,8 @@ fn input_arguments(
             // step 3b). Its data pointer is the external argument a thin
             // pointer parameter of its element type would receive; its count
             // is named by the same input variable, so one name gives both.
-            InterfaceType::Slice(element) => {
-                let thin = element.thin_pointer_type();
+            ty if ty.is_slice_pointer() => {
+                let thin = ty.to_kernel_type().slice_data_type();
                 let variable = input_pointer_variable(scope, index)?;
                 let width = thin
                     .pointee_type()
@@ -299,12 +306,9 @@ fn input_arguments(
                 ) else {
                     unreachable!("a typed pointer is a pointer")
                 };
-                let slice = data.with_element_count_variable(variable.element_count());
-                let slice = if element == crate::kernel::SliceElement::Str {
-                    slice.with_type(crate::kernel::ProgramType::SlicePointer(element))
-                } else {
-                    slice
-                };
+                let slice = data
+                    .with_element_count_variable(variable.element_count())
+                    .with_type(ty.to_kernel_type());
                 ProgramExpression::value(ProgramValue::Pointer(slice))
             }
             InterfaceType::Void => {
@@ -642,7 +646,7 @@ fn reject_aggregate_parameter_storage_resource(
             ProgramExpression::PointerOffsetBytes { pointer, .. }
             | ProgramExpression::Subobject { pointer, .. }
             | ProgramExpression::AddressOf(pointer)
-            | ProgramExpression::CheckedObjectAddress(pointer) => root(pointer),
+            | ProgramExpression::CheckedObjectAddress(_, pointer) => root(pointer),
             ProgramExpression::Add(pointer, _) | ProgramExpression::Subtract(pointer, _) => {
                 root(pointer)
             }
@@ -650,7 +654,7 @@ fn reject_aggregate_parameter_storage_resource(
                 pointer,
                 value_type,
                 ..
-            } if annotations::inline_array_element_type(*value_type).is_some() => root(pointer),
+            } if value_type.array_element_type().is_some() => root(pointer),
             _ => None,
         }
     }
@@ -762,8 +766,7 @@ pub(in crate::surface) fn memory_with_symbolic_loadable_cells(
 
 /// Visits each cell of one struct object at `element_pointer` with its
 /// type: every scalar leaf at its own offset, the fields of an embedded
-/// struct flattened (an embedded struct's declared field is a placeholder,
-/// not a cell), and each union field whole.
+/// struct flattened to its scalar leaves, and each union field whole.
 pub(in crate::surface) fn visit_struct_object_cells(
     layout: &crate::languages::interface::RecordLayout,
     element_pointer: &Address,
@@ -781,7 +784,7 @@ pub(in crate::surface) fn visit_struct_object_cells(
     for field in layout
         .fields()
         .values()
-        .filter(|field| field.union_name().is_some())
+        .filter(|field| field.interface_type().union_name().is_some())
     {
         memory = visit_typed_cells(
             element_pointer.offset_by_bytes(field.offset_bytes()),
@@ -801,7 +804,7 @@ fn visit_typed_cells(
     mut memory: SymbolicMemory,
     visit: &mut impl FnMut(SymbolicMemory, Address, ProgramType) -> SymbolicMemory,
 ) -> SymbolicMemory {
-    let Some((element_type, length)) = field_type.array_elements() else {
+    let Some((element_type, length)) = field_type.array_parts() else {
         return visit(memory, field_pointer, field_type);
     };
     for index in 0..length {
@@ -823,7 +826,7 @@ fn visit_typed_cells(
 /// value by, and the kernel's symbolic loads do not model one, so the cell
 /// stays unseeded, as static-storage seeding leaves it.
 fn seeds_symbolic_field_cell(element_type: ProgramType) -> bool {
-    element_type != ProgramType::VoidPointer
+    element_type != ProgramType::Void.ptr()
 }
 
 fn materialize_symbolic_access_resource_cells(
@@ -1051,7 +1054,7 @@ fn check_segment_base_loadability(
     // An inline array field is addressed by a typed load of the array
     // itself. That reads no cell: the elements are the struct's own storage,
     // and the segment covers them directly.
-    if value_type.is_non_pointer_array() {
+    if matches!(value_type, ProgramType::Array(..)) {
         return Ok(());
     }
     let Ok(values) = parameter_values(parameter_binding) else {
@@ -2538,7 +2541,7 @@ pub(in crate::surface) fn argument_is_null_pointer_constant(
     argument: &SyntaxTerm,
     parameter_type: InterfaceType,
 ) -> bool {
-    parameter_type.is_pointer()
+    parameter_type.is_thin_pointer()
         && matches!(argument, SyntaxTerm::IntegerLiteral(text) if text == "0")
 }
 
@@ -2776,7 +2779,7 @@ fn lower_resource_segment_with_values(
         .assume_entry_clause_spans();
     let (surface_base, surface_start, surface_end) = match &segment.surface {
         ContractSegmentSurface::Range { base, start, end }
-        | ContractSegmentSurface::StructRange {
+        | ContractSegmentSurface::RecordRange {
             base, start, end, ..
         } => (Some(base), Some(start), Some(end)),
         _ => (None, None, None),
@@ -3164,12 +3167,7 @@ pub(in crate::surface) fn concrete_loadable_block(
                     base: segment.range.base().clone(),
                     bytes,
                     element_width,
-                    element_type: (!contract_expression_is_struct_array(
-                        parameter_binding.parameters,
-                        &segment.source.base,
-                    ))
-                    .then(|| segment_cell_type(&segment.source))
-                    .transpose()?,
+                    element_type: Some(segment_cell_type(&segment.source)?),
                     struct_layout: contract_segment_struct_layout(
                         parameter_binding.parameters,
                         source_segment,
@@ -3243,12 +3241,7 @@ pub(in crate::surface) fn concrete_access_resource_blocks(
                 base: segment.written_start_pointer(),
                 bytes,
                 element_width,
-                element_type: (!contract_expression_is_struct_array(
-                    parameter_binding.parameters,
-                    &segment.source.base,
-                ))
-                .then(|| segment_cell_type(&segment.source))
-                .transpose()?,
+                element_type: Some(segment_cell_type(&segment.source)?),
                 struct_layout: contract_segment_struct_layout(
                     parameter_binding.parameters,
                     source_segment,
@@ -3314,7 +3307,7 @@ pub(in crate::surface) fn contract_segment_value_runs(
         return Some(std::sync::Arc::from([(0, width)]));
     }
     let (layout, count) = match &segment.surface {
-        ContractSegmentSurface::StructRange { layout, .. } => {
+        ContractSegmentSurface::RecordRange { layout, .. } => {
             let start = segment
                 .start
                 .machine_word(crate::kernel::MachineIntegerType::Int32)?
@@ -3403,13 +3396,14 @@ pub(in crate::surface) fn set_resource_record_layout(
     cells: &mut crate::kernel::ResourceCellLayout,
     record: &crate::languages::interface::RecordLayout,
 ) {
+    // An embedded record has no scalar decoding. Observe its declared
+    // leaves at their offsets, as for an object with a symbolic layout.
     let mut fields: Vec<_> = record
-        .fields()
-        .values()
-        .map(|field| {
-            let ty = field.interface_type().to_kernel_type();
-            let (ty, count) = ty.array_elements().unwrap_or((ty, 1));
-            (field.offset_bytes(), ty, count)
+        .typed_leaf_fields()
+        .map(|(_, offset, ty)| {
+            let ty = ty.to_kernel_type();
+            let (ty, count) = ty.array_parts().unwrap_or((ty, 1));
+            (offset, ty, count)
         })
         .collect();
     fields.sort_by_key(|&(offset, _, _)| offset);
@@ -3463,30 +3457,11 @@ pub(in crate::surface) fn declared_segment_observation_count(
 ) -> Option<u32> {
     segment.field_element_type()?;
     match &segment.base {
-        ProgramExpression::TypedLoad { value_type, .. } => {
-            Some(value_type.array_elements().map_or(1, |(_, count)| count))
-        }
+        ProgramExpression::TypedLoad {
+            value_type: ty @ ProgramType::Array(..),
+            ..
+        } => ty.flat_array_parts().map(|(_, count)| count),
         _ => Some(1),
-    }
-}
-
-fn contract_expression_is_struct_array(
-    parameters: &[crate::languages::interface::ImportedParameter],
-    expression: &ProgramExpression,
-) -> bool {
-    match expression {
-        ProgramExpression::Variable(name) => parameters
-            .iter()
-            .find(|parameter| parameter.matches_binding(name))
-            .is_some_and(|parameter| parameter.array_element_width().is_some()),
-        ProgramExpression::Add(left, right) => {
-            contract_expression_is_struct_array(parameters, left)
-                || contract_expression_is_struct_array(parameters, right)
-        }
-        ProgramExpression::Subtract(left, _) => {
-            contract_expression_is_struct_array(parameters, left)
-        }
-        _ => false,
     }
 }
 
@@ -3498,11 +3473,7 @@ fn contract_expression_struct_layout<'a>(
         ProgramExpression::Variable(name) => parameters
             .iter()
             .find(|parameter| parameter.matches_binding(name))
-            .and_then(|parameter| {
-                (parameter.array_element_width().is_some() || parameter.is_struct_value())
-                    .then(|| parameter.struct_layout())
-                    .flatten()
-            }),
+            .and_then(crate::languages::interface::ImportedParameter::struct_layout),
         ProgramExpression::Add(left, right) => contract_expression_struct_layout(parameters, left)
             .or_else(|| contract_expression_struct_layout(parameters, right)),
         ProgramExpression::Subtract(left, _) => contract_expression_struct_layout(parameters, left),
@@ -3514,7 +3485,7 @@ fn contract_segment_struct_layout<'a>(
     parameters: &'a [crate::languages::interface::ImportedParameter],
     segment: &'a ContractSegment,
 ) -> Option<&'a crate::languages::interface::RecordLayout> {
-    if let ContractSegmentSurface::StructRange { layout, .. } = &segment.surface {
+    if let ContractSegmentSurface::RecordRange { layout, .. } = &segment.surface {
         return Some(&layout.layout);
     }
     // A field segment already carries the leaf's physical type and width.
@@ -3759,7 +3730,10 @@ pub(in crate::surface) fn array_refs_for_values(
         .iter()
         .filter_map(|(name, value)| {
             let parameter = &parameter_binding.parameters[index.position(name)?];
-            let element_type = click_array_element_type(parameter.interface_type())?;
+            let element_type = parameter
+                .interface_type()
+                .to_kernel_type()
+                .subscript_type()?;
             let ProgramValue::Pointer(pointer) = value else {
                 return None;
             };
@@ -3832,7 +3806,10 @@ pub(in crate::surface) fn array_refs_for_parameters(
     parameters
         .iter()
         .filter_map(|parameter| {
-            let element_type = click_array_element_type(parameter.interface_type())?;
+            let element_type = parameter
+                .interface_type()
+                .to_kernel_type()
+                .subscript_type()?;
             let Some(ProgramValue::Pointer(pointer)) = values.get(parameter.name()) else {
                 return None;
             };

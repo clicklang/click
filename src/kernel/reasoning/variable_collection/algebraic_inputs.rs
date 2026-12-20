@@ -180,7 +180,7 @@ impl Inputs<'_> {
                 }
                 return Ok(Step::Descend);
             }
-            (KernelType::Program(ty), head) if ty.is_pointer() || ty.is_slice_pointer() => {
+            (KernelType::Program(ty), head) if ty.is_pointer() => {
                 if matches!(head, Head::If) {
                     return Ok(Step::Descend);
                 }
@@ -335,7 +335,7 @@ mod tests {
         let pointer = |offset| {
             let address = Address::symbolic(Variable(5301))
                 .with_offset(scaled_int32_root(int32_variable(offset), 4));
-            let ptr = Pointer::new(address, ProgramType::Int32Pointer);
+            let ptr = Pointer::new(address, ProgramType::Int32.ptr());
             KernelTerm::shared_pointer_value(ptr.shared().clone())
         };
         let choice =

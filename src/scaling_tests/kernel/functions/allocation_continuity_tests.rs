@@ -19,7 +19,7 @@ fn allocating_call_does_not_expand_the_callers_kept_objects() {
     )
     .with_composite_resource_definitions(vec![CompositeResourceDefinition::new(
         "boxed",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         None,
         false,
         vec![ResourceSpec::owned_memory(MemorySegment::new(
@@ -47,7 +47,7 @@ fn allocating_call_does_not_expand_the_callers_kept_objects() {
                     .expect("a fresh live object");
                 kept = kept.unchecked_with_fact(ResourceFact::own_composite(
                     "boxed".into(),
-                    vec![ProgramValue::pointer(object)],
+                    vec![crate::kernel::test_terms::int32_pointer(object)],
                 ));
             }
             let created = heap(932_000);
@@ -100,7 +100,7 @@ fn consuming_call_does_not_expand_unrelated_folded_allocations() {
     )
     .with_composite_resource_definitions(vec![CompositeResourceDefinition::new(
         "boxed_allocation",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         None,
         false,
         vec![
@@ -113,7 +113,7 @@ fn consuming_call_does_not_expand_unrelated_folded_allocations() {
                 ResourceAccessMode::Own,
                 ResourceFact::ALLOCATION_RESOURCE_NAME.into(),
                 vec![variable("p"), int32_literal(4)],
-                vec![ProgramType::Int32Pointer, ProgramType::Int32],
+                vec![ProgramType::Int32.ptr(), ProgramType::Int32],
             ),
         ],
         vec![],
@@ -131,7 +131,7 @@ fn consuming_call_does_not_expand_unrelated_folded_allocations() {
     let allocation = |pointer| {
         ResourceFact::own_composite(
             "boxed_allocation".into(),
-            vec![ProgramValue::pointer(pointer)],
+            vec![crate::kernel::test_terms::int32_pointer(pointer)],
         )
     };
     let mut samples = Vec::new();

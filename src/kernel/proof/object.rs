@@ -3742,7 +3742,7 @@ mod tests {
             name: "witness_body".into(),
             arguments: vec![Term::Bitvector32(crate::kernel::StoredMachineTerm::from(0))],
         };
-        let sort = Sort::for_pointer(crate::kernel::ProgramType::Int32Pointer, None).unwrap();
+        let sort = Sort::for_pointer(crate::kernel::ProgramType::Int32.ptr(), None).unwrap();
         let reserving = crate::kernel::quantifiers::test_forall(
             Default::default(),
             bound,
@@ -3935,7 +3935,7 @@ mod tests {
             pointer: Box::new(SpecExpression::value(ProgramValue::Pointer(
                 crate::kernel::Pointer::new(
                     Address::new("unallocated".into(), AddressOffset::constant(0)),
-                    ProgramType::Int32Pointer,
+                    ProgramType::Int32.ptr(),
                 ),
             ))),
             value_type: ProgramType::Int32,

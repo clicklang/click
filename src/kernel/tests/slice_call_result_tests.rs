@@ -8,7 +8,7 @@ use crate::kernel::VerificationSession;
 use crate::kernel::test_terms::*;
 
 fn bytes() -> ProgramType {
-    ProgramType::SlicePointer(SliceElement::UInt8)
+    ProgramType::UInt8.slice().ptr()
 }
 
 /// The slice `symbolic_call_result` names by `variable`, as a pointer.
@@ -64,7 +64,7 @@ fn a_slice_named_by_a_variable_names_its_count() {
     assert_eq!(slice.program_type(), bytes());
     let thin = slice.as_ptr();
     assert_eq!(thin.address(), &Address::symbolic(variable));
-    assert_eq!(thin.program_type(), ProgramType::UInt8Pointer);
+    assert_eq!(thin.program_type(), ProgramType::UInt8.ptr());
     assert_eq!(
         slice
             .shared()
@@ -75,7 +75,7 @@ fn a_slice_named_by_a_variable_names_its_count() {
         Some(&variable.element_count())
     );
 
-    let text = ProgramType::SlicePointer(SliceElement::Str);
+    let text = ProgramType::Str.ptr();
     let string = named_slice(text, Variable(964_011));
     assert_eq!(string.program_type(), text);
     assert_eq!(
@@ -106,7 +106,7 @@ fn slice_returning_calls_name_their_counts() {
         program_return(ProgramExpression::value(ProgramValue::Pointer(
             Pointer::new(
                 Address::symbolic(Variable(964_020)),
-                ProgramType::UInt8Pointer,
+                ProgramType::UInt8.ptr(),
             )
             .with_element_count(uint64_var(Variable(964_021))),
         ))),
@@ -115,7 +115,7 @@ fn slice_returning_calls_name_their_counts() {
     let environment = crate::kernel::tests::verified_helper_environment(helper);
     let initial = |id: u64| {
         ProgramValue::Pointer(
-            Pointer::new(Address::symbolic(Variable(id)), ProgramType::UInt8Pointer)
+            Pointer::new(Address::symbolic(Variable(id)), ProgramType::UInt8.ptr())
                 .with_element_count(uint64_var(Variable(id + 1))),
         )
     };

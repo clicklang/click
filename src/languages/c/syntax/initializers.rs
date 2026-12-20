@@ -4,64 +4,34 @@ use super::*;
 
 // Explicit initializers and implicit zero stores use the same field layout.
 // Only explicit initializers require a matching brace group.
-enum FieldShape<'a> {
-    StructArray(&'a str, &'a [u32], u32),
-    Struct(&'a str),
-    ScalarArray(InterfaceType, &'a [u32]),
+enum FieldShape {
+    StructArray(&'static str, Vec<u32>, u32),
+    Struct(&'static str),
+    ScalarArray(InterfaceType, Vec<u32>),
     Scalar,
 }
 
-fn field_shape(field: &RecordField) -> FieldShape<'_> {
-    if let Some(width) = field.array_element_width {
-        return FieldShape::StructArray(
-            field
-                .struct_name
-                .as_deref()
-                .expect("embedded struct array has a struct name"),
-            field
-                .array_shape
-                .as_deref()
-                .expect("embedded struct array has a shape"),
-            width,
-        );
-    }
-    if let Some(name) = field.struct_name.as_deref() {
-        if field.interface_type == InterfaceType::Int32 {
-            return FieldShape::Struct(name);
+fn field_shape(field: &RecordField) -> FieldShape {
+    let ty = field.interface_type;
+    if let Some(shape) = ty.array_shape() {
+        let element = ty.without_array_bounds();
+        if let Some(name) = element.struct_name() {
+            return FieldShape::StructArray(
+                name,
+                shape,
+                field
+                    .array_element_width()
+                    .expect("validated struct array width"),
+            );
         }
-        if !matches!(field.interface_type, InterfaceType::PointerArray(..)) {
-            return FieldShape::Scalar;
-        }
+        return FieldShape::ScalarArray(element, shape);
     }
-    let length = match &field.interface_type {
-        InterfaceType::Int32Array(n)
-        | InterfaceType::UInt32Array(n)
-        | InterfaceType::Int64Array(_, n)
-        | InterfaceType::Int128Array(n)
-        | InterfaceType::UInt64Array(_, n)
-        | InterfaceType::UInt128Array(n)
-        | InterfaceType::CharArray(_, n)
-        | InterfaceType::UInt8Array(n)
-        | InterfaceType::PointerArray(_, _, n) => n,
-        _ => return FieldShape::Scalar,
-    };
-    FieldShape::ScalarArray(
-        field
-            .interface_type
-            .pointee_type()
-            .expect("array element type"),
-        field
-            .array_shape
-            .as_deref()
-            .unwrap_or(std::slice::from_ref(length)),
-    )
+    ty.struct_name()
+        .map_or(FieldShape::Scalar, FieldShape::Struct)
 }
 
 impl Parser {
-    fn initializer_shape<'a>(
-        &self,
-        field: &'a RecordField,
-    ) -> Result<FieldShape<'a>, CSyntaxError> {
+    fn initializer_shape(&self, field: &RecordField) -> Result<FieldShape, CSyntaxError> {
         let shape = field_shape(field);
         if self.peek() != Some(&Token::LBrace) {
             let message = match shape {
@@ -91,22 +61,16 @@ impl Parser {
         &mut self,
         name: &BindingName,
         interface_type: InterfaceType,
-        array_shape: Option<&[u32]>,
         compact: bool,
         constant: bool,
     ) -> Result<(Option<CZeroFill>, CStatement), CSyntaxError> {
-        let length = interface_type
-            .array_length()
-            .expect("array initializer called for a scalar type");
-        let element_type = interface_type
-            .pointee_type()
-            .expect("array has an element type");
-        let dimensions = array_shape.unwrap_or(std::slice::from_ref(&length));
+        let (element_type, length) = interface_type.flat_array_parts().expect("validated array");
+        let dimensions = interface_type.array_shape().expect("validated array");
         let mut written = Vec::new();
         let mut next = 0u32;
         self.parse_sparse_array_initializer_level(
             name.source_name(),
-            dimensions,
+            &dimensions,
             &mut written,
             &mut next,
         )?;
@@ -173,9 +137,10 @@ impl Parser {
         }
         // Each element of a volatile array object is a volatile lvalue.
         let volatile = self.variable_object_is_volatile(name);
+        let base = self.linearized_array_base(CExpression::Variable(name.clone()));
         let store = |index: u32, value: CExpression| CStatement::Store {
             pointer: CExpression::Add(
-                Box::new(CExpression::Variable(name.clone())),
+                Box::new(base.clone()),
                 Box::new(CExpression::Int32Literal(index)),
             ),
             value,
@@ -598,7 +563,7 @@ impl Parser {
                 return self.parse_embedded_struct_array_aggregate_initializer_level(
                     object_name,
                     struct_name,
-                    dimensions,
+                    &dimensions,
                     0,
                     0,
                     field_offset,
@@ -614,7 +579,7 @@ impl Parser {
             }
             FieldShape::ScalarArray(element_type, dimensions) => {
                 let values =
-                    self.parse_scalar_array_field("aggregate field", dimensions, element_type)?;
+                    self.parse_scalar_array_field("aggregate field", &dimensions, element_type)?;
                 return values
                     .map(|(offset, value)| {
                         validate_aggregate_initializer(self, element_type, &value)?;
@@ -631,11 +596,7 @@ impl Parser {
         // A callback field takes a function address or the null pointer. The
         // field's own signature is the expected one, so the check is the same
         // one an assignment through a pointer already performs.
-        if matches!(field.interface_type, InterfaceType::FunctionPointer(_)) {
-            let expected = field
-                .function_pointer_signature
-                .as_ref()
-                .expect("a function-pointer field carries its signature");
+        if let Some(expected) = field.interface_type.callback() {
             self.validate_function_pointer_value(expected, &value)?;
             if !matches!(
                 value,
@@ -862,17 +823,19 @@ impl Parser {
                 );
             }
             if self.peek() == Some(&Token::Dot) {
-                if field.array_element_width.is_some()
-                    || field.interface_type != InterfaceType::Int32
-                    || field.struct_name.is_none()
+                if field.array_element_width().is_some()
+                    || !matches!(field.interface_type, InterfaceType::Struct(_))
+                    || field.interface_type.base_type().struct_name().is_none()
                 {
                     return Err(self
                         .error_here("nested field designators require an embedded struct field"));
                 }
                 parent_pointer = offset_field_pointer(parent_pointer, field.offset_bytes());
                 current_struct_name = field
-                    .struct_name
-                    .expect("embedded struct designator has a struct name");
+                    .interface_type
+                    .struct_name()
+                    .expect("embedded struct designator has a struct name")
+                    .to_owned();
                 continue;
             }
 
@@ -893,7 +856,7 @@ impl Parser {
                 return self.parse_embedded_struct_array_initializer_level(
                     field_pointer,
                     struct_name,
-                    dimensions,
+                    &dimensions,
                     0,
                     0,
                     element_width,
@@ -905,7 +868,7 @@ impl Parser {
             }
             FieldShape::ScalarArray(element_type, dimensions) => {
                 let values =
-                    self.parse_scalar_array_field("struct field", dimensions, element_type)?;
+                    self.parse_scalar_array_field("struct field", &dimensions, element_type)?;
                 return Ok(values
                     .map(|(offset, value)| {
                         field_store(
@@ -1075,7 +1038,7 @@ impl Parser {
                 self.zero_embedded_struct_array_initializer_level(
                     &field_pointer,
                     struct_name,
-                    dimensions,
+                    &dimensions,
                     0,
                     element_width,
                     &BTreeSet::new(),

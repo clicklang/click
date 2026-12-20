@@ -33,7 +33,8 @@
     "shared-byte-split-at-pair-v1",
     "borrowed-iterator-forwarding-v1",
     "stable-extraction-output-metadata-v1",
-    "rustc-checked-local-references-v1"
+    "rustc-checked-local-references-v1",
+    "compositional-pointee-types-v1"
   ],
   "extractor_version": "0.1.279"
 }

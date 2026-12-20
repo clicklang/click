@@ -69,12 +69,10 @@ fn call_outcome_split_does_not_copy_the_proofs_facts() {
             crate::languages::interface::ImportedParameter::new(
                 InterfaceType::Bool,
                 "construct".into(),
-                None,
             ),
             crate::languages::interface::ImportedParameter::new(
                 InterfaceType::Bool,
                 "should_throw".into(),
-                None,
             ),
         ],
     )

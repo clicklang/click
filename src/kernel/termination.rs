@@ -95,7 +95,6 @@ fn substitute_program_expression_variables(
             expression: body,
             target_type,
             integer_mode,
-            pointee_struct,
             pointee_struct_size,
             pointee_volatile,
             pointee_constant,
@@ -104,7 +103,6 @@ fn substitute_program_expression_variables(
             expression: unary(body),
             target_type: *target_type,
             integer_mode: *integer_mode,
-            pointee_struct: pointee_struct.clone(),
             pointee_struct_size: *pointee_struct_size,
             pointee_volatile: *pointee_volatile,
             pointee_constant: *pointee_constant,
@@ -164,7 +162,7 @@ fn substitute_program_expression_variables(
             .cloned()
             .unwrap_or_else(|| expression.clone()),
         AddressOf(body) => AddressOf(unary(body)),
-        CheckedObjectAddress(body) => CheckedObjectAddress(unary(body)),
+        CheckedObjectAddress(extent, body) => CheckedObjectAddress(*extent, unary(body)),
         PointerOffsetBytes { pointer, bytes } => PointerOffsetBytes {
             pointer: unary(pointer),
             bytes: *bytes,
@@ -791,7 +789,7 @@ fn call_passes_witness_child(
     let mut parameter_state = ExecutionState::new();
     for (index, parameter) in function.parameters().iter().enumerate() {
         let variable = Variable::produced(Producer::TerminationParameter, index as u64);
-        let value = if parameter.program_type().is_pointer() {
+        let value = if parameter.program_type().is_thin_pointer() {
             ProgramValue::typed_pointer(
                 Address::new(
                     AddressBase::ExternalArgument,
@@ -1263,7 +1261,7 @@ fn expression_address_taken_locals(
     names: &mut BTreeSet<BindingName>,
 ) {
     use ProgramExpression::*;
-    if let AddressOf(body) | CheckedObjectAddress(body) = expression
+    if let AddressOf(body) | CheckedObjectAddress(_, body) = expression
         && let Variable(target) = body.as_ref()
     {
         names.insert(target.clone());
@@ -1284,7 +1282,7 @@ pub(in crate::kernel) use crate::kernel::program_expression::collect_variables a
 /// about.
 pub(super) fn address_taken_locals(statement: &ProgramStatement) -> BTreeSet<BindingName> {
     let mut names = BTreeSet::new();
-    visit_statement_expressions(statement, &mut |expression| {
+    visit_statement_expressions(statement, IndirectCallees::Include, &mut |expression| {
         expression_address_taken_locals(expression, &mut names)
     });
     names
@@ -1292,15 +1290,18 @@ pub(super) fn address_taken_locals(statement: &ProgramStatement) -> BTreeSet<Bin
 
 fn visit_statement_expressions(
     statement: &ProgramStatement,
+    callees: IndirectCallees,
     visit: &mut impl FnMut(&ProgramExpression),
 ) {
     charge_termination_work(1);
     match statement {
         ProgramStatement::Seq(items) => charge_seq_spine(items),
         ProgramStatement::HeapAllocate { bytes, .. } => visit(bytes),
-        _ => visit_direct_expressions(statement, IndirectCallees::Skip, visit),
+        _ => visit_direct_expressions(statement, callees, visit),
     }
-    for_each_statement_child(statement, |child| visit_statement_expressions(child, visit));
+    for_each_statement_child(statement, |child| {
+        visit_statement_expressions(child, callees, visit)
+    });
 }
 
 /// The ranking checkers below are syntactic over assignments by name, so a
@@ -2182,7 +2183,7 @@ fn termination_measure_display(measure: &ProgramExpression) -> String {
         BitwiseNot(operand) => unary(operand, "~"),
         Not(operand) => unary(operand, "!"),
         AddressOf(operand) => unary(operand, "&"),
-        CheckedObjectAddress(operand) => format!(
+        CheckedObjectAddress(_, operand) => format!(
             "checked object address of {}",
             termination_measure_display(operand)
         ),
@@ -2851,7 +2852,7 @@ fn ranking_measure_term_unfolded(
         | StringLiteral(_)
         | FunctionAddress(_)
         | AddressOf(_)
-        | CheckedObjectAddress(_)
+        | CheckedObjectAddress(_, _)
         | PointerOffsetBytes { .. }
         | Subobject { .. } => Err(
             "termination measures may only use scalar int32 or unsigned integer expressions".into(),
@@ -4017,9 +4018,11 @@ fn expression_function_addresses(expression: &ProgramExpression, taken: &mut BTr
 /// callback table names its entries. These are all the ways a function in
 /// the verified set becomes the target of a function pointer.
 fn function_address_taken(function: &ProgramFunction, taken: &mut BTreeSet<String>) {
-    visit_statement_expressions(&function.source_body, &mut |expression| {
-        expression_function_addresses(expression, taken)
-    });
+    visit_statement_expressions(
+        &function.source_body,
+        IndirectCallees::Skip,
+        &mut |expression| expression_function_addresses(expression, taken),
+    );
     let scalars = function
         .global_variables()
         .iter()
@@ -4528,7 +4531,7 @@ mod address_escape_tests {
                 }),
                 width: 8,
             }),
-            value_type: ProgramType::Int32Pointer,
+            value_type: ProgramType::Int32.ptr(),
             volatile: false,
             pointee_constant: false,
             access_class: None,
@@ -4548,6 +4551,15 @@ mod address_escape_tests {
 
     fn address_of(name: &str) -> ProgramExpression {
         ProgramExpression::AddressOf(Box::new(variable(name)))
+    }
+
+    #[test]
+    fn addressing_an_element_does_not_take_the_address_of_the_pointer_slot() {
+        let element = ProgramExpression::Index(Box::new(variable("p")), Box::new(variable("i")));
+        let body = ProgramStatement::Return(ProgramExpression::AddressOf(Box::new(element)));
+        assert!(address_taken_locals(&body).is_empty());
+        let body = ProgramStatement::Return(address_of("p"));
+        assert_eq!(address_taken_locals(&body), BTreeSet::from(["p".into()]));
     }
 
     #[test]
@@ -4901,7 +4913,7 @@ mod ranking_member_tests {
             point: SpecPoint::Current,
             pointer: Box::new(SpecExpression::value(ProgramValue::Pointer(Pointer::new(
                 cell.clone(),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )))),
             value_type: ProgramType::Int32,
             exact: false,
@@ -5808,7 +5820,7 @@ mod local_descent_tests {
                 );
                 vec![crate::kernel::program_parameter(
                     object,
-                    ProgramType::FunctionPointer(CallbackSignature::UNSPECIFIED),
+                    ProgramType::Function(CallbackSignature::UNSPECIFIED).ptr(),
                 )]
             }
             None => Vec::new(),

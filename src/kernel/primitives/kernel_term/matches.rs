@@ -754,7 +754,7 @@ mod tests {
         use crate::kernel::effective_type::{CAccessClass, CScalarClass};
         let _session = crate::kernel::VerificationSession::enter();
         let class = CAccessClass::Scalar(CScalarClass::Int);
-        let ty = ProgramType::Int32Pointer;
+        let ty = ProgramType::Int32.ptr();
         let wrapper = AlgebraicType::single(
             "Ref".into(),
             vec![],

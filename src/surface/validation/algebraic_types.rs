@@ -2,10 +2,8 @@ use super::*;
 use crate::surface::parser::algebraic_field_c_type_supported;
 use crate::surface::scoped_names::Scope;
 
-/// Scalar validation reads C carriers; generic inference additionally needs
-/// the declared struct identity of bindings. Keep that metadata in the same
-/// lexical scope so a scalar lookup cannot erase a generic argument's type.
-/// Every binding is logged in both tables, so their scopes end together.
+/// C values carry their nominal types directly. Keep separate bindings
+/// only for generated or specification-only values outside that map.
 #[derive(Default)]
 struct AlgebraicVariables {
     interface_types: ScopedBinders<InterfaceType>,
@@ -31,7 +29,7 @@ impl AlgebraicVariables {
     fn parameters(parameters: &[FunctionParameter]) -> Self {
         let mut variables = Self::default();
         for parameter in parameters {
-            variables.bind(parameter.name(), parameter.click_type_with_object_class());
+            variables.bind(parameter.name(), parameter.click_type().clone());
         }
         variables
     }
@@ -54,10 +52,7 @@ impl AlgebraicVariables {
             None => self.interface_types.hide(&name),
         }
         if matches!(name, SurfaceBinder::Generated(_))
-            || matches!(
-                click_type,
-                ClickType::CObjectPointer { .. } | ClickType::Function { .. } | ClickType::Integer
-            )
+            || matches!(click_type, ClickType::Function { .. } | ClickType::Integer)
         {
             self.nominal_types.bind(name, click_type);
         } else {
@@ -99,15 +94,12 @@ impl AlgebraicVariables {
             } => return Ok(Some(lambdas::signature(parameters, result))),
 
             SyntaxTerm::Field {
-                pointee_struct: Some(struct_name),
+                field_type: Some(InterfaceType::Pointer(interned!(InterfaceType::Struct(_)))),
                 lowered,
                 ..
             } => {
                 if let Some(interface_type) = infer_program_expression_type(lowered, self) {
-                    return Ok(Some(ClickType::CObjectPointer {
-                        interface_type,
-                        struct_name: struct_name.clone(),
-                    }));
+                    return Ok(Some(ClickType::Program(interface_type)));
                 }
             }
             SyntaxTerm::AlgebraicVariable { algebraic_type, .. }
@@ -134,7 +126,7 @@ impl AlgebraicVariables {
                             function
                                 .parameters
                                 .iter()
-                                .map(ClickFunctionParameterType::click_type_with_object_class),
+                                .map(|parameter| parameter.click_type().clone()),
                             actual_types,
                         )
                         .map_err(ClickError::new)?;
@@ -274,17 +266,13 @@ pub(in crate::surface) fn resource_match_arm_scopes<'a, 'b>(
                 ClickType::Resource => {
                     return Err(ClickError::new("Resource is not an algebraic field type"));
                 }
-                ClickType::Program(_) | ClickType::CObjectPointer { .. } => {
-                    parameters.push(FunctionParameter {
-                        name: name.clone(),
-                        click_type: ty.clone(),
-                        struct_name: None,
-                        function_pointer_signature: None,
-                        constant: false,
-                        pointee_constant: false,
-                        reference: false,
-                    })
-                }
+                ClickType::Program(_) => parameters.push(FunctionParameter {
+                    name: name.clone(),
+                    click_type: ty.clone(),
+                    constant: false,
+                    pointee_constant: false,
+                    reference: false,
+                }),
                 ClickType::Algebraic(application) => {
                     substitution.insert(
                         name.clone(),
@@ -909,12 +897,7 @@ pub(super) fn validate_algebraic_type_uses(
             let click_variables: BinderMap<ClickType> = definition
                 .parameters()
                 .iter()
-                .map(|parameter| {
-                    (
-                        parameter.name().to_string(),
-                        parameter.click_type_with_object_class(),
-                    )
-                })
+                .map(|parameter| (parameter.name().to_string(), parameter.click_type().clone()))
                 .collect();
             GenericValidator {
                 click_functions,
@@ -948,19 +931,13 @@ pub(super) fn validate_algebraic_type_uses(
                 .expression(body, &mut variables)?;
                 if matches!(
                     definition.return_type(),
-                    ClickType::Program(_)
-                        | ClickType::CObjectPointer { .. }
-                        | ClickType::Integer
-                        | ClickType::Proposition
+                    ClickType::Program(_) | ClickType::Integer | ClickType::Proposition
                 ) {
                     let click_variables: BinderMap<ClickType> = definition
                         .parameters()
                         .iter()
                         .map(|parameter| {
-                            (
-                                parameter.name().to_string(),
-                                parameter.click_type_with_object_class(),
-                            )
+                            (parameter.name().to_string(), parameter.click_type().clone())
                         })
                         .collect();
                     // An ambient C name has no type in the pure parameter scope.
@@ -1043,14 +1020,14 @@ pub(super) fn validate_algebraic_type_uses(
                             describe_click_type(&ClickType::Algebraic(expected.clone()))
                         )));
                     }
-                    (ClickType::Program(_) | ClickType::CObjectPointer { .. }, Some(actual)) => {
+                    (ClickType::Program(_), Some(actual)) => {
                         return Err(ClickError::new(format!(
                             "function `{}` returns a C value, but its body has algebraic type {}",
                             definition.name(),
                             describe_click_type(&ClickType::Algebraic(actual))
                         )));
                     }
-                    (ClickType::Program(_) | ClickType::CObjectPointer { .. }, None) => {}
+                    (ClickType::Program(_), None) => {}
                     (ClickType::Integer, None) => {}
                     (ClickType::Integer, Some(actual)) => {
                         return Err(ClickError::new(format!(
@@ -1065,10 +1042,7 @@ pub(super) fn validate_algebraic_type_uses(
                         .parameters()
                         .iter()
                         .map(|parameter| {
-                            (
-                                parameter.name().to_string(),
-                                parameter.click_type_with_object_class(),
-                            )
+                            (parameter.name().to_string(), parameter.click_type().clone())
                         })
                         .collect();
                     let actual = GenericValidator {
@@ -1113,7 +1087,7 @@ pub(super) fn validate_algebraic_type_uses(
                         .map(|parameter| {
                             (
                                 parameter.name().to_string(),
-                                match (index.as_ref(), parameter.click_type_with_object_class()) {
+                                match (index.as_ref(), parameter.click_type().clone()) {
                                     (Some((name, format)), ClickType::Parameter(parameter))
                                         if parameter == *name =>
                                     {
@@ -1339,14 +1313,7 @@ impl AlgebraicValidator<'_> {
                     describe_click_type(&ClickType::Algebraic(expected.clone()))
                 )));
             }
-            (
-                ClickType::Program(expected)
-                | ClickType::CObjectPointer {
-                    interface_type: expected,
-                    ..
-                },
-                actual,
-            ) => {
+            (ClickType::Program(expected), actual) => {
                 if function
                     && crate::surface::lowering::argument_is_null_pointer_constant(
                         argument, *expected,
@@ -1502,7 +1469,7 @@ impl AlgebraicValidator<'_> {
                     ClickType::Resource => {
                         return Err(ClickError::new("Resource quantifiers are not supported"));
                     }
-                    ClickType::Program(_) | ClickType::CObjectPointer { .. } => {
+                    ClickType::Program(_) => {
                         variables.bind(name, interface_type.clone());
                     }
                     ClickType::Integer => variables.hide(name),
@@ -1685,7 +1652,7 @@ impl AlgebraicValidator<'_> {
                                     "Resource is not an algebraic field type",
                                 ));
                             }
-                            ClickType::Program(_) | ClickType::CObjectPointer { .. } => {}
+                            ClickType::Program(_) => {}
                             ClickType::Algebraic(algebraic_type) => {
                                 algebraic_bindings.insert(
                                     binding.clone(),
@@ -1915,24 +1882,11 @@ impl AlgebraicValidator<'_> {
                                 describe_click_type(&ClickType::Algebraic(actual))
                             )));
                         }
-                        (
-                            ClickType::Program(expected)
-                            | ClickType::CObjectPointer {
-                                interface_type: expected,
-                                ..
-                            },
-                            None,
-                        ) if crate::surface::lowering::argument_is_null_pointer_constant(
-                            argument, *expected,
-                        ) => {}
-                        (
-                            ClickType::Program(expected)
-                            | ClickType::CObjectPointer {
-                                interface_type: expected,
-                                ..
-                            },
-                            Some(actual),
-                        ) => {
+                        (ClickType::Program(expected), None)
+                            if crate::surface::lowering::argument_is_null_pointer_constant(
+                                argument, *expected,
+                            ) => {}
+                        (ClickType::Program(expected), Some(actual)) => {
                             return Err(ClickError::new(format!(
                                 "constructor `{}::{variant}` argument {index} expects {}, got {} in {context}",
                                 definition.name(),
@@ -1940,14 +1894,7 @@ impl AlgebraicValidator<'_> {
                                 describe_click_type(&ClickType::Algebraic(actual))
                             )));
                         }
-                        (
-                            ClickType::Program(expected)
-                            | ClickType::CObjectPointer {
-                                interface_type: expected,
-                                ..
-                            },
-                            None,
-                        ) => {
+                        (ClickType::Program(expected), None) => {
                             // A C field takes a C value, not a mathematical
                             // Integer.
                             if !is_integer_literal(argument)
@@ -1966,25 +1913,6 @@ impl AlgebraicValidator<'_> {
                             // An object pointer field takes a pointer to its own
                             // struct: the C types alone do not tell `struct node*`
                             // from another struct's pointer of the same layout.
-                            if let ClickType::CObjectPointer { struct_name, .. } = field_type
-                                && let Some(actual) = variables.argument_type(
-                                    argument,
-                                    self.click_functions,
-                                    context,
-                                )?
-                                && actual.interface_type().is_some()
-                                && !matches!(&actual, ClickType::CObjectPointer { struct_name: actual_name, .. } if actual_name == struct_name)
-                            {
-                                return Err(ClickError::new(format!(
-                                    "constructor `{}::{variant}` argument {index} expects {}, got {} in {context}",
-                                    definition.name(),
-                                    describe_click_type(field_type),
-                                    describe_click_type(&actual)
-                                )));
-                            }
-                            // A scalar field takes an argument that converts to
-                            // it exactly; a literal is checked against the field's
-                            // range where it is lowered.
                             if let Some(actual) = infer_contract_expression_type(
                                 argument,
                                 variables,
@@ -2087,8 +2015,7 @@ impl AlgebraicValidator<'_> {
                                 ));
                             }
                             ClickType::Parameter(_) => {}
-                            field_type @ (ClickType::Program(_)
-                            | ClickType::CObjectPointer { .. }) => {
+                            field_type @ ClickType::Program(_) => {
                                 variables.bind(binding, field_type);
                             }
                             ClickType::Algebraic(algebraic_type) => {
@@ -2136,14 +2063,9 @@ impl AlgebraicValidator<'_> {
                     variables.end(scope);
                     if let (Some(expected), Some(actual)) = (&result_type, &arm_type) {
                         let compatible = match (expected, actual) {
-                            (
-                                ClickType::Program(expected)
-                                | ClickType::CObjectPointer {
-                                    interface_type: expected,
-                                    ..
-                                },
-                                ClickType::Program(actual),
-                            ) => click_types_compatible(*actual, *expected),
+                            (ClickType::Program(expected), ClickType::Program(actual)) => {
+                                click_types_compatible(*actual, *expected)
+                            }
                             _ => expected == actual,
                         };
                         if !compatible {
@@ -2464,7 +2386,7 @@ impl AlgebraicValidator<'_> {
                     | ClickType::Function { .. }
                     | ClickType::Parameter(_) => None,
                     ClickType::Algebraic(application) => Some(application),
-                    ClickType::Program(_) | ClickType::CObjectPointer { .. } => None,
+                    ClickType::Program(_) => None,
                     ClickType::Integer => None,
                 }))
             }
@@ -2479,12 +2401,12 @@ impl AlgebraicValidator<'_> {
             // So does `*r` for a reference `r` to one.
             SyntaxTerm::ProgramExpression(ProgramExpression::Load(pointer))
                 if matches!(pointer.as_ref(), ProgramExpression::Variable(name)
-                if matches!(name.named().and_then(|name| variables.get(name)), Some(InterfaceType::ParameterPointer(_)))) =>
+                if matches!(name.named().and_then(|name| variables.get(name)), Some(InterfaceType::Pointer(interned!(InterfaceType::Parameter(_)))))) =>
             {
                 let ProgramExpression::Variable(name) = pointer.as_ref() else {
                     unreachable!()
                 };
-                let Some(InterfaceType::ParameterPointer(enum_type)) =
+                let Some(InterfaceType::Pointer(interned!(InterfaceType::Parameter(enum_type)))) =
                     name.named().and_then(|name| variables.get(name))
                 else {
                     unreachable!()
@@ -2514,18 +2436,9 @@ fn integer_with_program_integer(left: &ClickType, right: &ClickType) -> bool {
 
 fn generic_click_types_compatible(actual: &ClickType, expected: &ClickType) -> bool {
     match (actual, expected) {
-        (
-            ClickType::Program(actual)
-            | ClickType::CObjectPointer {
-                interface_type: actual,
-                ..
-            },
-            ClickType::Program(expected)
-            | ClickType::CObjectPointer {
-                interface_type: expected,
-                ..
-            },
-        ) => click_types_compatible(*actual, *expected),
+        (ClickType::Program(actual), ClickType::Program(expected)) => {
+            click_types_compatible(*actual, *expected)
+        }
         _ => actual == expected,
     }
 }
@@ -3460,15 +3373,24 @@ pub(in crate::surface) fn instantiate_field_type(
 ) -> Result<ClickType, ClickError> {
     match field {
         AlgebraicFieldType::Integer => Ok(ClickType::Integer),
-        AlgebraicFieldType::C {
-            interface_type,
-            struct_name: Some(struct_name),
-            ..
-        } => Ok(ClickType::CObjectPointer {
-            interface_type: *interface_type,
-            struct_name: struct_name.clone(),
-        }),
-        AlgebraicFieldType::C { interface_type, .. } => Ok(ClickType::Program(*interface_type)),
+        AlgebraicFieldType::C { interface_type, .. } => {
+            let Some(name) = definition.field_parameter(*interface_type) else {
+                return Ok(ClickType::Program(*interface_type));
+            };
+            let element = definition
+                .type_parameters()
+                .iter()
+                .position(|p| p == name)
+                .and_then(|index| application.arguments.get(index))
+                .ok_or_else(|| ClickError::new(format!("unresolved type parameter `{name}`")))?;
+            let ty = crate::surface::generics::program_element_type(element).ok_or_else(|| {
+                ClickError::new(format!(
+                    "`{name}*` needs `{name}` to be a C scalar type; `{}` is not",
+                    crate::surface::validation::describe_click_type(element)
+                ))
+            })?;
+            Ok(ClickType::Program(interface_type.map_leaf(|_| ty)))
+        }
         AlgebraicFieldType::Parameter(name) => definition
             .type_parameters()
             .iter()
@@ -3476,31 +3398,6 @@ pub(in crate::surface) fn instantiate_field_type(
             .and_then(|index| application.arguments.get(index))
             .cloned()
             .ok_or_else(|| ClickError::new(format!("unresolved type parameter `{name}`"))),
-        AlgebraicFieldType::ParameterPointer(name) => {
-            let element = definition
-                .type_parameters()
-                .iter()
-                .position(|parameter| parameter == name)
-                .and_then(|index| application.arguments.get(index))
-                .ok_or_else(|| ClickError::new(format!("unresolved type parameter `{name}`")))?;
-            // In a generic declaration the parameter is still rigid: the field
-            // is the generic pointer a `T*` parameter has.
-            if let ClickType::Parameter(parameter) = element {
-                return Ok(ClickType::Program(InterfaceType::ParameterPointer(
-                    crate::kernel::TypeParameterName::intern(parameter),
-                )));
-            }
-            element
-                .interface_type()
-                .and_then(|ty| ty.pointer_type())
-                .map(ClickType::Program)
-                .ok_or_else(|| {
-                    ClickError::new(format!(
-                        "`{name}*` needs `{name}` to be a C scalar type; `{}` is not",
-                        crate::surface::validation::describe_click_type(element)
-                    ))
-                })
-        }
         AlgebraicFieldType::Algebraic { name, arguments } => {
             let arguments = arguments
                 .iter()
@@ -3546,11 +3443,9 @@ pub(super) fn validate_type_application(
             }
             ClickType::Parameter(_) => {}
             ClickType::Program(interface_type)
-            | ClickType::CObjectPointer { interface_type, .. }
                 if algebraic_field_c_type_supported(*interface_type) => {}
             ClickType::Integer => {}
-            ClickType::Program(interface_type)
-            | ClickType::CObjectPointer { interface_type, .. } => {
+            ClickType::Program(interface_type) => {
                 return Err(ClickError::new(format!(
                     "{} is not a valid algebraic datatype argument in {context}",
                     describe_interface_type(*interface_type)

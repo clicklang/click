@@ -212,7 +212,7 @@ struct node* rotate_left(
     // whose offsets are not affine, so the ownership boundary of the
     // callback's view is stated explicitly: its two links against the frame.
     have separate(
-        memory((pivot as (int32 *))[0..4]),
+        memory({pivot->left, pivot->right}),
         memory(node->augmented) * memory(pivot->augmented)
             * memory((&pivot as (uint8*))[0..8]) * memory((&middle as (uint8*))[0..8])
     ) by close();

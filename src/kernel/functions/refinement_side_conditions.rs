@@ -640,7 +640,7 @@ pub(in crate::kernel) fn program_expression_is_state_independent(
 ) -> bool {
     match expression {
         ProgramExpression::AddressOf(_)
-        | ProgramExpression::CheckedObjectAddress(_)
+        | ProgramExpression::CheckedObjectAddress(_, _)
         | ProgramExpression::Load(_)
         | ProgramExpression::TypedLoad { .. }
         | ProgramExpression::Index(_, _) => false,
@@ -702,7 +702,7 @@ pub(super) fn program_expression_takes_address_of_variable(
 ) -> bool {
     match expression {
         ProgramExpression::AddressOf(expression)
-        | ProgramExpression::CheckedObjectAddress(expression) => {
+        | ProgramExpression::CheckedObjectAddress(_, expression) => {
             program_expression_mentions_variable(expression, name)
         }
         _ => crate::kernel::program_expression::any_child(expression, |child| {
@@ -821,14 +821,12 @@ pub(super) fn program_expression_uses_object_address(
         // containing object. Inline arrays still denote embedded storage.
         ProgramExpression::TypedLoad {
             pointer,
-            value_type:
-                ProgramType::Array(crate::kernel::ArrayCell::Int32, _)
-                | ProgramType::Array(crate::kernel::ArrayCell::UInt8, _),
+            value_type: ProgramType::Array(..),
             ..
         } => program_expression_uses_object_address(pointer, name),
         ProgramExpression::Load(_) | ProgramExpression::TypedLoad { .. } => false,
         ProgramExpression::AddressOf(expression)
-        | ProgramExpression::CheckedObjectAddress(expression) => match expression.as_ref() {
+        | ProgramExpression::CheckedObjectAddress(_, expression) => match expression.as_ref() {
             ProgramExpression::Load(pointer) | ProgramExpression::TypedLoad { pointer, .. } => {
                 program_expression_uses_object_address(pointer, name)
             }

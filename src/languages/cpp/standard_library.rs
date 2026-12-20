@@ -466,19 +466,11 @@ mod tests {
     use crate::languages::c::syntax::LongRank;
     use crate::languages::interface::InterfaceType;
 
-    fn record(fields: &[(&str, InterfaceType, Option<&str>, u32, u32)]) -> RecordLayout {
+    fn record(fields: &[(&str, InterfaceType, u32, u32)]) -> RecordLayout {
         RecordLayout::from_explicit_fields_with_structs(
             fields
                 .iter()
-                .map(|(name, kind, nested, offset, width)| {
-                    (
-                        name.to_string(),
-                        *kind,
-                        nested.map(str::to_string),
-                        *offset,
-                        *width,
-                    )
-                })
+                .map(|(name, kind, offset, width)| (name.to_string(), *kind, *offset, *width))
                 .collect(),
             16,
             8,
@@ -522,11 +514,10 @@ mod tests {
     #[test]
     fn libstdcxx_and_libcxx_span_layouts_bind_the_same_accessors() {
         let libstdcxx = accessors(record(&[
-            ("_M_ptr", InterfaceType::UInt8Pointer, None, 0, 8),
+            ("_M_ptr", InterfaceType::UInt8.ptr(), 0, 8),
             (
                 "_M_extent",
-                InterfaceType::Int32,
-                Some("__extent_storage"),
+                InterfaceType::struct_type("__extent_storage"),
                 8,
                 8,
             ),
@@ -537,8 +528,8 @@ mod tests {
             &["_M_extent", "_M_extent_value"]
         );
         let libcxx = accessors(record(&[
-            ("__data_", InterfaceType::UInt8Pointer, None, 0, 8),
-            ("__size_", InterfaceType::UInt64(LongRank::Long), None, 8, 8),
+            ("__data_", InterfaceType::UInt8.ptr(), 0, 8),
+            ("__size_", InterfaceType::UInt64(LongRank::Long), 8, 8),
         ]));
         assert_eq!(libcxx["std_span_data"], &["__data_"]);
         assert_eq!(libcxx["std_span_size"], &["__size_"]);
@@ -547,13 +538,13 @@ mod tests {
     #[test]
     fn an_unknown_or_ambiguous_span_layout_binds_no_accessor() {
         let unknown = accessors(record(&[
-            ("pointer", InterfaceType::UInt8Pointer, None, 0, 8),
-            ("length", InterfaceType::UInt64(LongRank::Long), None, 8, 8),
+            ("pointer", InterfaceType::UInt8.ptr(), 0, 8),
+            ("length", InterfaceType::UInt64(LongRank::Long), 8, 8),
         ]));
         assert!(unknown.is_empty(), "{unknown:?}");
         let ambiguous = accessors(record(&[
-            ("_M_ptr", InterfaceType::UInt8Pointer, None, 0, 8),
-            ("__data_", InterfaceType::UInt8Pointer, None, 8, 8),
+            ("_M_ptr", InterfaceType::UInt8.ptr(), 0, 8),
+            ("__data_", InterfaceType::UInt8.ptr(), 8, 8),
         ]));
         assert!(!ambiguous.contains_key("std_span_data"), "{ambiguous:?}");
     }

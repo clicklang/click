@@ -68,14 +68,9 @@ impl Parser {
             ));
         }
         let parsed_type = self.parse_type()?;
-        if parsed_type.function_pointer_signature.is_some() {
+        if parsed_type.interface_type.is_function_pointer() {
             return Err(self.error_here("global function-pointer objects are not supported"));
         }
-        let struct_pointer_name = parsed_type
-            .struct_name
-            .as_ref()
-            .filter(|_| parsed_type.interface_type.is_pointer())
-            .cloned();
         let aggregate_struct = if is_plain_struct_type(&parsed_type) {
             if parsed_type.is_volatile {
                 return Err(self.error_here(
@@ -83,21 +78,17 @@ impl Parser {
                 ));
             }
             let struct_name = parsed_type
-                .struct_name
-                .clone()
+                .interface_type
+                .struct_name()
                 .expect("plain struct global carries a struct name");
-            let layout = self.scalar_struct_value_layout(&struct_name)?.clone();
-            Some((struct_name, layout))
+            Some(self.scalar_struct_value_layout(struct_name)?.clone())
         } else {
             self.validate_volatile_type(&parsed_type)?;
-            if (parsed_type.struct_name.is_some() && struct_pointer_name.is_none())
-                || parsed_type.enum_name.is_some()
-                || parsed_type.union_name.is_some()
-                || (struct_pointer_name.is_none()
-                    && !parsed_type.interface_type.is_supported_static_scalar())
+            if parsed_type.enum_name.is_some()
+                || !parsed_type.interface_type.is_supported_static_scalar()
             {
                 return Err(self.error_here(
-                    "file-scope declarations currently support only scalar integer, floating-point, struct-pointer, or supported struct globals",
+                    "file-scope declarations currently support arithmetic types, object pointers and supported structs",
                 ));
             }
             None
@@ -117,14 +108,14 @@ impl Parser {
                     .is_some_and(|origin| origin.filename.as_ref() == "<stdio.h>")
                 && is_extern
                 && parsed_type.is_constant
-                && parsed_type.interface_type == InterfaceType::Int32Pointer
-                && struct_pointer_name.as_deref() == Some(STDIO_FILE_TAG);
+                && parsed_type.interface_type == InterfaceType::struct_type(STDIO_FILE_TAG).ptr();
             let kernel_name = if is_file_static {
                 self.file_static_kernel_name(&name)
             } else {
                 name.clone().into()
             };
-            if let Some((struct_name, layout)) = &aggregate_struct {
+            if let Some(layout) = &aggregate_struct {
+                let struct_name = declared_struct_tag(layout);
                 if self.peek() == Some(&Token::LBracket) {
                     let mut array_length = self
                         .parse_global_array_length(&name)?
@@ -181,7 +172,6 @@ impl Parser {
                                     CGlobalAggregateArray::definition(
                                         name.clone(),
                                         kernel_name.clone(),
-                                        struct_name.clone(),
                                         layout.clone(),
                                         length,
                                         initializer,
@@ -192,7 +182,6 @@ impl Parser {
                                     CGlobalAggregateArray::declaration(
                                         name.clone(),
                                         kernel_name.clone(),
-                                        struct_name.clone(),
                                         layout.clone(),
                                         Some(length),
                                         is_file_static,
@@ -220,7 +209,6 @@ impl Parser {
                             CGlobalAggregateArray::declaration(
                                 name.clone(),
                                 kernel_name.clone(),
-                                struct_name.clone(),
                                 layout.clone(),
                                 None,
                                 is_file_static,
@@ -234,22 +222,14 @@ impl Parser {
                         .get(&name)
                         .and_then(CGlobalAggregateArray::array_length)
                     {
-                        let bytes = length
-                            .checked_mul(layout.size_bytes())
-                            .expect("validated aggregate global array size");
                         self.variable_types
-                            .insert(kernel_name.clone(), InterfaceType::UInt8Array(bytes));
-                        self.variable_array_shapes
-                            .insert(kernel_name.clone(), vec![length]);
+                            .insert(kernel_name.clone(), record_value_type(layout).array(length));
                         self.incomplete_array_names.remove(&kernel_name.clone());
                     } else {
                         self.variable_types
-                            .insert(kernel_name.clone(), InterfaceType::UInt8Pointer);
-                        self.variable_array_shapes.remove(&kernel_name.clone());
+                            .insert(kernel_name.clone(), record_value_type(layout).ptr());
                         self.incomplete_array_names.insert(kernel_name.clone());
                     }
-                    self.variable_structs
-                        .insert(kernel_name.clone(), struct_name.clone());
                     if parsed_type.is_constant {
                         self.variable_constants.insert(kernel_name.clone());
                     }
@@ -278,7 +258,6 @@ impl Parser {
                     CGlobalAggregate::definition(
                         name.clone(),
                         kernel_name.clone(),
-                        struct_name.clone(),
                         layout.clone(),
                         initializer,
                         is_file_static,
@@ -287,7 +266,6 @@ impl Parser {
                     CGlobalAggregate::declaration(
                         name.clone(),
                         kernel_name.clone(),
-                        struct_name.clone(),
                         layout.clone(),
                         is_file_static,
                     )
@@ -295,20 +273,14 @@ impl Parser {
                 .with_constant(parsed_type.is_constant);
                 let declaration = declaration.with_tentative(tentative);
                 self.register_global_aggregate_declaration(name.clone(), declaration)?;
-                self.variable_struct_values
-                    .insert(kernel_name.clone(), struct_name.clone());
                 self.variable_types
                     .insert((name.clone()).into(), record_value_type(layout));
-                self.variable_structs
-                    .insert((name.clone()).into(), struct_name.clone());
                 if parsed_type.is_constant {
                     self.variable_constants.insert((name.clone()).into());
                 }
                 if kernel_name.named() != Some(name.as_str()) {
                     self.variable_types
                         .insert(kernel_name.clone(), record_value_type(layout));
-                    self.variable_structs
-                        .insert(kernel_name, struct_name.clone());
                 }
                 if self.peek() == Some(&Token::Comma) {
                     self.position += 1;
@@ -371,10 +343,6 @@ impl Parser {
                 ));
             }
             if let Some(array_length) = array_length {
-                if let Some(struct_name) = &struct_pointer_name {
-                    self.variable_structs
-                        .insert(kernel_name.clone(), struct_name.clone());
-                }
                 match array_length {
                     GlobalArrayLength::Complete(shape) => {
                         // The block's byte size, not only its element count,
@@ -438,8 +406,7 @@ impl Parser {
                                         name.clone(),
                                         kernel_name.clone(),
                                         parsed_type.interface_type,
-                                        Some(shape.clone()),
-                                        None,
+                                        GlobalArrayLength::Complete(shape.clone()),
                                         is_file_static,
                                     )
                                     .with_constant(parsed_type.is_constant)
@@ -447,11 +414,8 @@ impl Parser {
                         )?;
                         self.variable_types.insert(
                             kernel_name.clone(),
-                            array_type_for_element(parsed_type.interface_type, length)
-                                .expect("validated global array element type"),
+                            parsed_type.interface_type.array_with_shape(&shape),
                         );
-                        self.variable_array_shapes
-                            .insert(kernel_name.clone(), shape);
                         self.incomplete_array_names.remove(&kernel_name.clone());
                     }
                     GlobalArrayLength::Incomplete(incomplete_shape) => {
@@ -467,37 +431,25 @@ impl Parser {
                                 name.clone(),
                                 kernel_name.clone(),
                                 parsed_type.interface_type,
-                                None,
-                                Some(incomplete_shape),
+                                GlobalArrayLength::Incomplete(incomplete_shape),
                                 is_file_static,
                             )
                             .with_constant(parsed_type.is_constant)
                             .with_tentative(incomplete_tentative),
                         )?;
-                        if let Some(shape) = self
+                        let array = self
                             .global_arrays
                             .get(&name)
-                            .and_then(CGlobalArray::index_shape)
+                            .expect("registered global array");
+                        let ty = array
+                            .complete_c_type()
+                            .unwrap_or_else(|| array.row_type().ptr());
+                        self.variable_types.insert(kernel_name.clone(), ty);
+                        if ty.array_length().is_some() || array.row_type().array_length().is_some()
                         {
-                            let length = array_shape_element_count(&shape)
-                                .expect("validated global array shape");
-                            self.variable_types.insert(
-                                kernel_name.clone(),
-                                array_type_for_element(parsed_type.interface_type, length)
-                                    .expect("validated global array element type"),
-                            );
-                            self.variable_array_shapes
-                                .insert(kernel_name.clone(), shape);
-                            self.incomplete_array_names.remove(&kernel_name.clone());
+                            self.incomplete_array_names.remove(&kernel_name);
                         } else {
-                            let element_pointer = parsed_type
-                                .interface_type
-                                .pointer_type()
-                                .expect("validated incomplete external array element type");
-                            self.variable_types
-                                .insert(kernel_name.clone(), element_pointer);
-                            self.variable_array_shapes.remove(&kernel_name.clone());
-                            self.incomplete_array_names.insert(kernel_name.clone());
+                            self.incomplete_array_names.insert(kernel_name);
                         }
                     }
                 }
@@ -535,7 +487,6 @@ impl Parser {
                                     name.clone(),
                                     kernel_name.clone(),
                                     parsed_type.interface_type,
-                                    struct_pointer_name.clone(),
                                     initializer,
                                 )
                                 .with_volatile(parsed_type.object_is_volatile())
@@ -547,7 +498,6 @@ impl Parser {
                                 CGlobal::definition(
                                     name.clone(),
                                     parsed_type.interface_type,
-                                    struct_pointer_name.clone(),
                                     initializer,
                                 )
                                 .with_volatile(parsed_type.object_is_volatile())
@@ -558,15 +508,12 @@ impl Parser {
                             }
                         })
                         .unwrap_or_else(|| {
-                            let mut global = CGlobal::declaration(
-                                name.clone(),
-                                parsed_type.interface_type,
-                                struct_pointer_name.clone(),
-                            )
-                            .with_volatile(parsed_type.object_is_volatile())
-                            .with_pointee_volatile(parsed_type.pointee_is_volatile())
-                            .with_constant(parsed_type.is_constant)
-                            .with_pointee_constant(parsed_type.pointee_constant);
+                            let mut global =
+                                CGlobal::declaration(name.clone(), parsed_type.interface_type)
+                                    .with_volatile(parsed_type.object_is_volatile())
+                                    .with_pointee_volatile(parsed_type.pointee_is_volatile())
+                                    .with_constant(parsed_type.is_constant)
+                                    .with_pointee_constant(parsed_type.pointee_constant);
                             if hosted_stdout {
                                 global.hosted_stdout = true;
                             }
@@ -575,10 +522,6 @@ impl Parser {
                 )?;
                 self.variable_types
                     .insert(kernel_name.clone(), parsed_type.interface_type);
-                if let Some(struct_name) = &struct_pointer_name {
-                    self.variable_structs
-                        .insert(kernel_name, struct_name.clone());
-                }
             }
             if self.peek() != Some(&Token::Comma) {
                 break;
@@ -914,9 +857,7 @@ impl Parser {
             )));
         }
         if let Some(previous) = self.globals.get(&name) {
-            if previous.interface_type != interface_type
-                || previous.struct_name != declaration.struct_name
-            {
+            if previous.interface_type != interface_type {
                 return Err(
                     self.error_here(format!("conflicting declarations for global `{name}`"))
                 );
@@ -959,7 +900,7 @@ impl Parser {
         }
         let previous = self.global_arrays.get(&name);
         if let Some(previous) = previous {
-            if previous.element_type != element_type
+            if previous.element_type() != element_type
                 || !array_shapes_compatible(previous, &declaration)
             {
                 return Err(self.error_here(format!(
@@ -988,9 +929,7 @@ impl Parser {
             )));
         }
         if let Some(previous) = self.global_aggregates.get(&name) {
-            if previous.struct_name() != declaration.struct_name()
-                || previous.layout() != declaration.layout()
-            {
+            if previous.layout() != declaration.layout() {
                 return Err(self.error_here(format!(
                     "conflicting declarations for aggregate global `{name}`"
                 )));
@@ -1019,8 +958,7 @@ impl Parser {
             )));
         }
         if let Some(previous) = self.global_aggregate_arrays.get(&name) {
-            if previous.struct_name() != declaration.struct_name()
-                || previous.layout() != declaration.layout()
+            if previous.layout() != declaration.layout()
                 || !array_lengths_compatible(previous.array_length(), declaration.array_length())
             {
                 return Err(self.error_here(format!(

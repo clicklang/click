@@ -8,7 +8,7 @@ use crate::kernel::test_terms::*;
 use crate::kernel::{KernelTermExport, MachineBinaryOp, VerificationSession};
 
 fn bytes() -> ProgramType {
-    ProgramType::SlicePointer(SliceElement::UInt8)
+    ProgramType::UInt8.slice().ptr()
 }
 
 fn slice_sort() -> Sort {
@@ -94,7 +94,7 @@ fn renaming_a_slice_binder_renames_its_count() {
     let renamed = rename_quantified_variable(&body, from, to, &slice_sort()).expect("renames");
     assert_eq!(renamed, body_over(&named(to), other));
 
-    let thin = Sort::for_pointer(ProgramType::UInt8Pointer, None).unwrap();
+    let thin = Sort::for_pointer(ProgramType::UInt8.ptr(), None).unwrap();
     let count_only = Proposition::condition_is(
         root_condition::uint64_equal(count_of(from), uint64_literal(7)),
         true,
@@ -116,7 +116,7 @@ fn instantiating_a_slice_binder_takes_the_value_count() {
     let (var, body) = quantifier_parts(&closed);
     let value = Pointer::new(
         Address::symbolic(Variable(966_022)),
-        ProgramType::UInt8Pointer,
+        ProgramType::UInt8.ptr(),
     )
     .with_element_count(uint64_var(Variable(966_023)));
     let instantiated =

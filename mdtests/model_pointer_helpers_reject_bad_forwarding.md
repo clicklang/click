@@ -14,5 +14,5 @@ function wrong(p: struct other_node*) -> NodeRef { wrapped(p) }
 ```
 
 ```expect
-fail: call `wrapped` parameter `p` requires original object class `struct model_node` or null
+fail: function `wrapped` argument 0 expects struct model_node*, got struct other_node* in function `wrong`
 ```

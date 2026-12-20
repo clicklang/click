@@ -326,7 +326,7 @@ fn scalar_array_checks_pointer_operands_without_exporting_match_arms() {
     );
     let target = ProgramExpression::value(ProgramValue::typed_pointer(
         base.clone(),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     ));
     let state = ExecutionState::new()
         .with_memory(SymbolicMemory::new().with_block(base.base.clone(), 8u32));

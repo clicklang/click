@@ -4,7 +4,7 @@ fn known_domains_do_not_readmit_unrelated_path_facts() {
         let _session = crate::kernel::VerificationSession::enter();
         let opaque = Pointer::new(
             Address::symbolic(Variable(1013300)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let root = opaque.clone().with_root_bounds();
         let cached = PureFactContext::new().assume_condition_field(
@@ -61,7 +61,7 @@ fn known_domains_do_not_readmit_unrelated_path_facts() {
         // checked separately, using the context the caller already prepared.
         let unknown = Pointer::new(
             Address::symbolic(Variable(1013700)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let context = PureFactContext::new();
         let facts: ExecutionFacts = (0..count)

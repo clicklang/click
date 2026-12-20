@@ -312,7 +312,7 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
         && !name
             .static_id()
             .and_then(|id| id.metadata())
-            .is_some_and(|metadata| metadata.aggregate || metadata.array_shape.is_some())
+            .is_some_and(|metadata| metadata.program_type.is_aggregate())
         && !matches!(
             state.locals.object_type(name),
             Some(ProgramType::Int128 | ProgramType::UInt128)
@@ -540,7 +540,7 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
                             ProgramExpression::Variable(_)
                                 | ProgramExpression::FunctionAddress(_)
                                 | ProgramExpression::AddressOf(_)
-                                | ProgramExpression::CheckedObjectAddress(_)
+                                | ProgramExpression::CheckedObjectAddress(_, _)
                                 | ProgramExpression::Subobject { .. }
                                 | ProgramExpression::Cast { .. }
                         )
@@ -574,12 +574,11 @@ pub(super) fn inline_array_address_paths(
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<ExecutionValuePath>> {
-    let pointer_type = ProgramType::pointer_to(element_type)
-        .expect("supported array field has an element pointer type");
+    let pointer_type = element_type.ptr();
     let mut paths = evaluate_expression_value_paths(state, pointer, assumptions, budget)?;
     for path in &mut paths {
         if let ExpressionOutcome::Value(value) = &mut path.outcome
-            && value.program_type().is_pointer()
+            && value.program_type().is_thin_pointer()
         {
             *value = if let Some(KernelTermNode::PointerRead {
                 value: pointer,
@@ -2186,7 +2185,7 @@ fn scalar_arithmetic_operand(
     let pure_operand =
         |operand: &ProgramExpression| scalar_arithmetic_operand(state, operand, allow_pointer);
     let scalar = |ty: ProgramType| {
-        if allow_pointer && ty.is_pointer() {
+        if allow_pointer && ty.is_thin_pointer() {
             return true;
         }
         matches!(
@@ -2744,7 +2743,7 @@ fn slice_from_raw_parts(
             operation: "`slice::from_raw_parts`",
         });
     }
-    if SliceElement::of_thin_pointer_type(pointer.node().program_type).is_none()
+    if ProgramType::widened(pointer.node().program_type).is_none()
         || count.program_type() != ProgramType::UInt64
     {
         return ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch);
@@ -3007,7 +3006,7 @@ mod tests {
         let point = state.program_point().for_exact_read();
         let cell = Address::symbolic(Variable(1_012_611));
         let address = Address::symbolic(Variable(1_012_612));
-        let pointer = Pointer::new(address, ProgramType::UInt8Pointer)
+        let pointer = Pointer::new(address, ProgramType::UInt8.ptr())
             .with_declared_object_class(Some(CAccessClass::Scalar(CScalarClass::Int)));
         let root = KernelTerm::shared_pointer_read(
             pointer.shared().clone(),
@@ -3018,7 +3017,7 @@ mod tests {
             pointer: Box::new(ProgramExpression::value(ExecutionValue::Shared(
                 root.clone(),
             ))),
-            value_type: ProgramType::Array(crate::kernel::ArrayCell::Int32, 4),
+            value_type: ProgramType::Int32.array(4),
             volatile: false,
             pointee_constant: false,
             access_class: None,
@@ -3041,7 +3040,7 @@ mod tests {
             panic!("expected one array address");
         };
         let output = value.shared().expect("retained array address");
-        assert_eq!(value.program_type(), ProgramType::Int32Pointer);
+        assert_eq!(value.program_type(), ProgramType::Int32.ptr());
         let read = value.pointer_read_cell().expect("original pointer read");
         let (read_point, read_cell) = read.parts();
         assert!(read_point.is_exact_read());
@@ -3051,7 +3050,7 @@ mod tests {
         assert!(!output.has_cached_native_argument());
         assert_eq!(
             value.native().as_ref(),
-            &ProgramValue::Pointer(pointer.with_type(ProgramType::Int32Pointer)),
+            &ProgramValue::Pointer(pointer.with_type(ProgramType::Int32.ptr())),
         );
     }
 
@@ -3070,7 +3069,7 @@ mod tests {
         let memory = memory.store_retained(address.clone(), root.clone().into());
         let state = ExecutionState::new().with_memory(memory);
         let pointer = Box::new(ProgramExpression::value(ProgramValue::Pointer(
-            Pointer::new(address, ProgramType::UInt16Pointer).with_root_bounds(),
+            Pointer::new(address, ProgramType::UInt16.ptr()).with_root_bounds(),
         )));
         let exports = KernelTermExport::machine_export_count();
         for expression in [
@@ -3168,7 +3167,7 @@ mod tests {
             let state = ExecutionState::new().with_memory(memory);
             let operand = ProgramExpression::value(ProgramValue::typed_pointer(
                 address.clone(),
-                ProgramType::pointer_to(value_type).unwrap(),
+                value_type.ptr(),
             ));
             let expression = ProgramExpression::TypedLoad {
                 pointer: Box::new(operand),
@@ -3674,13 +3673,12 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = ProgramExpression::value(ProgramValue::Pointer(Pointer::new(
             Address::symbolic(Variable(1024100)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         )));
         let cast = |expression: ProgramExpression, target_type| ProgramExpression::Cast {
             expression: Box::new(expression),
             target_type,
             integer_mode: IntegerCastMode::Standard,
-            pointee_struct: None,
             pointee_struct_size: None,
             pointee_volatile: false,
             pointee_constant: false,
@@ -3693,14 +3691,14 @@ mod tests {
             expressions.push(cast(
                 ProgramExpression::value(ProgramValue::typed_pointer(
                     Address::null(),
-                    ProgramType::Int32Pointer,
+                    ProgramType::Int32.ptr(),
                 )),
                 ty,
             ));
         }
         expressions.push(cast(
             cast(pointer.clone(), ProgramType::UInt64),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         ));
         expressions.push(ProgramExpression::Subtract(
             Box::new(pointer.clone()),
@@ -3710,7 +3708,7 @@ mod tests {
             Box::new(pointer),
             Box::new(ProgramExpression::value(ProgramValue::typed_pointer(
                 Address::symbolic(Variable(1024101)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             ))),
         ));
         for expression in expressions {
@@ -3749,7 +3747,7 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = ProgramExpression::value(ProgramValue::Pointer(Pointer::new(
             Address::symbolic(Variable(1023000)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         )));
         let index = ProgramExpression::Add(
             Box::new(ProgramExpression::value(
@@ -3780,7 +3778,7 @@ mod tests {
             ProgramExpression::Add(
                 Box::new(ProgramExpression::value(ProgramValue::typed_pointer(
                     Address::null(),
-                    ProgramType::Int32Pointer,
+                    ProgramType::Int32.ptr(),
                 ))),
                 Box::new(ProgramExpression::value(
                     crate::kernel::test_terms::int32_literal_value(1),
@@ -3861,7 +3859,7 @@ mod tests {
         .unwrap()
         .into_term();
         let base = SymbolicMemory::local_pointer("retained_index_base");
-        let pointer = Pointer::new(base.clone(), ProgramType::Int32Pointer).with_root_bounds();
+        let pointer = Pointer::new(base.clone(), ProgramType::Int32.ptr()).with_root_bounds();
         let expression = ProgramExpression::Index(
             Box::new(ProgramExpression::value(ProgramValue::Pointer(pointer))),
             Box::new(ProgramExpression::value(ExecutionValue::Shared(
@@ -3911,21 +3909,22 @@ mod tests {
         state.set_memory(SymbolicMemory::new().with_block(array.base.clone(), 16));
         let pointer = Pointer::new(
             Address::symbolic(Variable(1022000)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let source = ProgramExpression::value(ProgramValue::Pointer(pointer));
         let mut expressions = vec![
             ProgramExpression::value(ProgramValue::typed_pointer(
                 Address::null(),
-                ProgramType::VoidPointer,
+                ProgramType::Void.ptr(),
             )),
             source.clone(),
             ProgramExpression::Variable("array".into()),
             ProgramExpression::FunctionAddress("callback".into()),
             ProgramExpression::AddressOf(Box::new(ProgramExpression::Variable("x".into()))),
-            ProgramExpression::CheckedObjectAddress(Box::new(ProgramExpression::Variable(
-                "x".into(),
-            ))),
+            ProgramExpression::CheckedObjectAddress(
+                crate::kernel::ObjectExtent::FromType,
+                Box::new(ProgramExpression::Variable("x".into())),
+            ),
             ProgramExpression::Subobject {
                 pointer: Box::new(source.clone()),
                 width: 4,
@@ -3938,9 +3937,8 @@ mod tests {
         for explicit_qualification in [false, true] {
             expressions.push(ProgramExpression::Cast {
                 expression: Box::new(source.clone()),
-                target_type: ProgramType::UInt8Pointer,
+                target_type: ProgramType::UInt8.ptr(),
                 integer_mode: IntegerCastMode::Standard,
-                pointee_struct: None,
                 pointee_struct_size: None,
                 pointee_volatile: false,
                 pointee_constant: false,
@@ -3991,7 +3989,7 @@ mod tests {
         let cell = Address::symbolic(Variable(1021001));
         let assumptions = PureFactContext::new();
         let memory = SymbolicMemory::new();
-        let native = memory.symbolic_pointer_load_here(&cell, ProgramType::Int32Pointer);
+        let native = memory.symbolic_pointer_load_here(&cell, ProgramType::Int32.ptr());
         let ProgramValue::Pointer(pointer) = &native else {
             unreachable!()
         };
@@ -4297,11 +4295,11 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let left = ProgramValue::Pointer(Pointer::new(
             Address::symbolic(Variable(1026200)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         ));
         let right = ProgramValue::Pointer(Pointer::new(
             Address::symbolic(Variable(1026201)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         ));
         let expression = ProgramExpression::Ternary {
             condition: Box::new(ProgramExpression::value(
@@ -4953,7 +4951,6 @@ mod tests {
             expression: Box::new(expression),
             target_type,
             integer_mode: IntegerCastMode::NarrowArithmetic,
-            pointee_struct: None,
             pointee_struct_size: None,
             pointee_volatile: false,
             pointee_constant: false,
@@ -5830,7 +5827,6 @@ mod tests {
                 expression: Box::new(ProgramExpression::value(value)),
                 target_type: destination.program_type(),
                 integer_mode,
-                pointee_struct: None,
                 pointee_struct_size: None,
                 pointee_volatile: false,
                 pointee_constant: false,
@@ -6320,7 +6316,7 @@ mod tests {
             let statement = ProgramStatement::TypedStore {
                 pointer: ProgramExpression::value(ProgramValue::typed_pointer(
                     address.clone(),
-                    ProgramType::VoidPointer,
+                    ProgramType::Void.ptr(),
                 )),
                 value: ProgramExpression::Variable("b".into()),
                 value_type: ProgramType::Bool,
@@ -6355,18 +6351,18 @@ mod tests {
         let source_memory = SymbolicMemory::new();
         let source_address = Address::symbolic(Variable(1027900));
         let read = ExecutionValue::retain_native(
-            source_memory.symbolic_pointer_load_here(&source_address, ProgramType::Int32Pointer),
+            source_memory.symbolic_pointer_load_here(&source_address, ProgramType::Int32.ptr()),
         );
         let read_root = read.shared().unwrap().clone();
         let call_root = KernelTerm::shared_pointer_call(
             KernelTerm::fixture_call(
-                KernelType::Program(ProgramType::Int32Pointer),
+                KernelType::Program(ProgramType::Int32.ptr()),
                 "nested".into(),
                 vec![read_root.clone()],
             ),
             Pointer::new(
                 SymbolicMemory::local_pointer("pointer_step_pointee"),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )
             .into_shared(),
         );
@@ -6382,7 +6378,7 @@ mod tests {
         state.locals.set_retained_typed_with_all_qualifiers(
             "p",
             ExecutionValue::Shared(call_root.clone()),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
             false,
             false,
             false,
@@ -6397,7 +6393,7 @@ mod tests {
                     crate::kernel::test_terms::int32_literal_value(1),
                 )),
             ),
-            value_type: Some(ProgramType::Int32Pointer),
+            value_type: Some(ProgramType::Int32.ptr()),
             pointee_constant: false,
         };
         let result = super::super::statements::execute_execution_statement(
@@ -6452,7 +6448,7 @@ mod tests {
         let loaded = super::super::memory_loads::evaluate_retained_memory_load_paths(
             &crate::kernel::ProgramPoint::of_memory(&stored),
             address,
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
             ExecutionFacts::new(),
             vec![],
             &PureFactContext::new(),

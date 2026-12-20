@@ -106,7 +106,7 @@ fn unmarked_body() -> SpecIntegerExpression {
 
 fn parameters() -> Vec<(String, ProgramType)> {
     vec![
-        ("v".to_string(), ProgramType::Int32Pointer),
+        ("v".to_string(), ProgramType::Int32.ptr()),
         ("lo".to_string(), ProgramType::Int32),
         ("hi".to_string(), ProgramType::Int32),
     ]
@@ -342,7 +342,7 @@ fn each_unsupported_read_pattern_declines_the_whole_definition() {
 #[test]
 fn a_second_array_or_a_non_int32_parameter_declines() {
     let mut two_arrays = parameters();
-    two_arrays.push(("w".to_string(), ProgramType::Int32Pointer));
+    two_arrays.push(("w".to_string(), ProgramType::Int32.ptr()));
     assert!(matches!(
         CheckedFoldReadSummary::check(&FoldReadDefinition::new(
             "unmarked",
@@ -448,7 +448,7 @@ fn application(
                 point: Some(crate::kernel::ProgramPoint::of_memory(memory)),
                 pointer: ProgramValue::Pointer(Pointer::new(
                     base.clone(),
-                    ProgramType::Int32Pointer,
+                    ProgramType::Int32.ptr(),
                 )),
                 element_type: ProgramType::Int32,
             },
@@ -985,7 +985,7 @@ fn an_offset_pointer_is_read_by_its_exact_byte_offset() {
 #[test]
 fn byte_fold_summary_checks_the_read_type_and_stride() {
     let mut parameters = parameters();
-    parameters[0].1 = ProgramType::UInt8Pointer;
+    parameters[0].1 = ProgramType::UInt8.ptr();
     let read = |width, value_type| SpecExpression::MemoryLoad {
         point: SpecPoint::Current,
         pointer: Box::new(SpecExpression::PointerOffset {
@@ -1026,7 +1026,7 @@ fn byte_fold_summary_checks_the_read_type_and_stride() {
 fn byte_fold_framing_refuses_overlap_and_counts_byte_endpoints() {
     let _session = enter_fold_read_test();
     let mut parameters = parameters();
-    parameters[0].1 = ProgramType::UInt8Pointer;
+    parameters[0].1 = ProgramType::UInt8.ptr();
     let read = SpecExpression::MemoryLoad {
         point: SpecPoint::Current,
         pointer: Box::new(SpecExpression::PointerOffset {
@@ -1054,7 +1054,7 @@ fn byte_fold_framing_refuses_overlap_and_counts_byte_endpoints() {
             vec![
                 PureFunctionArgument::ArrayRef {
                     point: Some(crate::kernel::ProgramPoint::of_memory(memory)),
-                    pointer: ProgramValue::typed_pointer(base.clone(), ProgramType::UInt8Pointer),
+                    pointer: ProgramValue::typed_pointer(base.clone(), ProgramType::UInt8.ptr()),
                     element_type,
                 },
                 PureFunctionArgument::from(int32_index(int32_literal(0))),

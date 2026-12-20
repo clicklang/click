@@ -3,7 +3,46 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+
 use crate::kernel::test_terms::{folded_add, int32_value};
+
+#[test]
+fn word_xor_congruence_survives_reversed_operands_and_late_aliases() {
+    for size in [4u64, 16, 64, 256] {
+        let _session = VerificationSession::enter();
+        let mut graph = EqualityGraph::default();
+        let (a, b) = (var(0), var(1));
+        let terms = |i| {
+            let x = var(i + 2);
+            (
+                binary_root!(UInt32, BitwiseXor, a.clone(), x.clone()),
+                binary_root!(UInt32, BitwiseXor, x, b.clone()),
+            )
+        };
+        for i in 0..size {
+            let (left, right) = terms(i);
+            assert!(!graph.are_int32_equal(&left, &right));
+        }
+        let (((), work), map_work) = crate::persistent::measure_persistent_work(|| {
+            crate::instrumentation::measure_deterministic_work(|| {
+                graph.add_int32_equality(&a, &b);
+                for i in 0..size {
+                    let (left, right) = terms(i);
+                    assert!(graph.are_int32_equal(&left, &right));
+                }
+            })
+        });
+        assert!(work < 1000 * size as usize, "size={size}, work={work}");
+        assert!(
+            map_work < 10_000 * size as usize * (size.ilog2() as usize + 1),
+            "size={size}, map work={map_work}"
+        );
+        assert!(!graph.are_int32_equal(
+            &binary_root!(UInt32, Remainder, a, var(2)),
+            &binary_root!(UInt32, Remainder, var(2), b),
+        ));
+    }
+}
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
@@ -662,7 +701,7 @@ fn complete_pointer_scalar_evidence_ignores_unrelated_inputs() {
         let pointer = |id| {
             Pointer::new(
                 Address::new(AddressBase::ExternalArgument, scale_int32_root(var(id), 4)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )
         };
         for (a, b) in [(941_010, 941_011), (941_011, 941_012)] {

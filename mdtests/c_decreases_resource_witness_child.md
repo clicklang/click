@@ -50,7 +50,7 @@ uint32 count_nodes(struct node* node) {
         have separate(statement(1).region(0).footprint, memory(node->word)) by {
             deduce();
         }
-        have *((&node->word) as (int32 **)) == at(statement(1).entry, *((&node->word) as (int32 **))) by {
+        have load<Pointer>(&node->word) == at(statement(1).entry, load<Pointer>(&node->word)) by {
             close();
         }
         have ((node->word & ~1) as (struct node *)) == child by { close(); }
@@ -59,7 +59,7 @@ uint32 count_nodes(struct node* node) {
         have contains(marked_list(child), statement(1).region(1).footprint) by { close(); }
         apply(separation::contains_refl(memory(node->word)));
         apply(separation::separate_restrict(marked_list(child), memory(node->word), statement(1).region(1).footprint, memory(node->word)));
-        have *((&node->word) as (int32 **)) == at(statement(1).call(count_nodes, 0).entry, *((&node->word) as (int32 **))) by {
+        have load<Pointer>(&node->word) == at(statement(1).call(count_nodes, 0).entry, load<Pointer>(&node->word)) by {
             close();
         }
         have ((node->word & ~1) as (struct node *)) == child by { close(); }
@@ -67,7 +67,7 @@ uint32 count_nodes(struct node* node) {
         have separate(statement(1).assignment(rest, 0).footprint, memory(node->word)) by {
             deduce();
         }
-        have *((&node->word) as (int32 **)) == at(statement(1).region(2).entry, *((&node->word) as (int32 **))) by {
+        have load<Pointer>(&node->word) == at(statement(1).region(2).entry, load<Pointer>(&node->word)) by {
             close();
         }
         have ((node->word & ~1) as (struct node *)) == child by { close(); }

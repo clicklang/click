@@ -187,9 +187,7 @@ pub(crate) fn application(click_type: &ClickType) -> Option<AlgebraicTypeApplica
                 .iter()
                 .map(|argument| match argument {
                     crate::kernel::AlgebraicValueType::Program(program_type) => {
-                        Some(ClickType::Program(
-                            generics::interface_type_from_program_type(*program_type),
-                        ))
+                        Some(ClickType::Program(InterfaceType::from(*program_type)))
                     }
                     _ => None,
                 })

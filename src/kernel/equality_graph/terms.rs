@@ -307,8 +307,10 @@ impl Application {
             *b = classes.root(*b);
         }
         // The input log and the application retain their written order.
-        // Only the lookup key for a symmetric relation ignores it.
-        if let Self::Condition(
+        // Look up symmetric relations and word XOR by ordered classes.
+        // XOR's written atom order can change after a recorded read.
+        if let Self::Int32Binary(Int32Binary::BitwiseXor, a, b)
+        | Self::Condition(
             AddressEq
             | PointerEq
             | PointerCasesEq
@@ -3486,7 +3488,7 @@ mod tests {
         use crate::kernel::test_terms as t;
         let width = t::int32_variable(942_002);
         let bounded = |width| {
-            Pointer::new(pointer.clone(), ProgramType::Int32Pointer)
+            Pointer::new(pointer.clone(), ProgramType::Int32.ptr())
                 .with_bounds(Some(SubobjectBounds::new(pointer.clone(), &width)))
         };
         let dynamic = bounded(width.clone());

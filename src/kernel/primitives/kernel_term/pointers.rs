@@ -511,8 +511,7 @@ impl KernelTerm {
     pub fn pointer_choice_type(&self) -> Option<ProgramType> {
         match self.ty() {
             KernelType::Program(ty)
-                if (ty.is_pointer() || ty.is_slice_pointer())
-                    && matches!(self.node(), KernelTermNode::If { .. }) =>
+                if ty.is_pointer() && matches!(self.node(), KernelTermNode::If { .. }) =>
             {
                 Some(*ty)
             }
@@ -532,7 +531,7 @@ impl KernelTerm {
             // count for a slice and the function address for a callback.
             KernelTermNode::Variable(name)
                 if let KernelType::Program(ty) = self.ty()
-                    && (ty.is_pointer() || ty.is_slice_pointer()) =>
+                    && ty.is_pointer() =>
             {
                 let slot = self.0.argument_leaf.get_or_init(|| {
                     let value = ty.symbolic_binding(*name).expect("pointer domain");
@@ -605,7 +604,7 @@ impl KernelTerm {
             && matches!(address.offset().node(), KernelAddressOffset::Constant(0));
         if !null
             && source.pointee_type() != Some(element_type)
-            && !source.pointer_types_compatible(element_type.pointer_to()?)
+            && !source.pointer_types_compatible(element_type.ptr())
         {
             return None;
         }
@@ -684,7 +683,7 @@ mod tests {
                 )),
                 Some(Address::symbolic(Variable(1000003))),
             ),
-            ProgramType::VoidPointer,
+            ProgramType::Void.ptr(),
         );
         let qualifiers = pointer.qualifiers_mut();
         qualifiers.object_class = Some(class.clone());
@@ -695,7 +694,7 @@ mod tests {
     /// [`complete_source`] at an element pointer type, the thin part a
     /// slice is built from (`int32*`, widened to `[int32]`).
     pub(super) fn element_source() -> Pointer {
-        complete_source().with_type(ProgramType::Int32Pointer)
+        complete_source().with_type(ProgramType::Int32.ptr())
     }
     fn evidence_source(base: Variable) -> Pointer {
         let address = Address::symbolic(base);
@@ -703,7 +702,7 @@ mod tests {
             address.clone(),
             address.clone(),
             ArrayObject::opaque(Some(address)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         )
     }
 

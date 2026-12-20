@@ -4,6 +4,7 @@
 //! another language arrives already lowered and does not pass through here.
 
 use super::*;
+use crate::languages::interface::StorageDeclaration;
 
 /// Parses the verifying C translation units and links them: declarations
 /// checked compatible, globals merged across units and file-scope `static`s
@@ -571,7 +572,7 @@ pub(super) fn link_c_units(
             .filter(|(_, global)| {
                 !global.is_file_static()
                     && global.is_initialized_definition()
-                    && global.interface_type().is_pointer()
+                    && global.interface_type().is_thin_pointer()
             })
             .map(|(name, _)| name.clone())
             .collect::<Vec<_>>();
@@ -580,7 +581,7 @@ pub(super) fn link_c_units(
             .filter(|(_, array)| {
                 !array.is_file_static()
                     && array.is_initialized_definition()
-                    && array.element_type().is_pointer()
+                    && array.element_type().is_thin_pointer()
             })
             .map(|(name, _)| name.clone())
             .collect::<Vec<_>>();
@@ -688,10 +689,12 @@ pub(super) fn link_c_units(
                     source_path,
                     function
                         .with_file_literals(file_literals.clone())
-                        .with_globals(visible_globals)
-                        .with_global_arrays(visible_global_arrays)
-                        .with_global_aggregates(visible_global_aggregates)
-                        .with_global_aggregate_arrays(visible_global_aggregate_arrays),
+                        .with_global_storage(
+                            visible_globals,
+                            visible_global_arrays,
+                            visible_global_aggregates,
+                            visible_global_aggregate_arrays,
+                        ),
                 ),
             )
         })
@@ -795,26 +798,26 @@ fn unit_storage_context(
         String::new(),
         vec![],
     )
-    .with_globals(visible(
-        &globals_by_source[source_path],
-        globals,
-        |object| object.is_file_static(),
-    ))
-    .with_global_arrays(visible(
-        &global_arrays_by_source[source_path],
-        global_arrays,
-        |object| object.is_file_static(),
-    ))
-    .with_global_aggregates(visible(
-        &global_aggregates_by_source[source_path],
-        global_aggregates,
-        |object| object.is_file_static(),
-    ))
-    .with_global_aggregate_arrays(visible(
-        &global_aggregate_arrays_by_source[source_path],
-        global_aggregate_arrays,
-        |object| object.is_file_static(),
-    ))
+    .with_global_storage(
+        visible(&globals_by_source[source_path], globals, |object| {
+            object.is_file_static()
+        }),
+        visible(
+            &global_arrays_by_source[source_path],
+            global_arrays,
+            |object| object.is_file_static(),
+        ),
+        visible(
+            &global_aggregates_by_source[source_path],
+            global_aggregates,
+            |object| object.is_file_static(),
+        ),
+        visible(
+            &global_aggregate_arrays_by_source[source_path],
+            global_aggregate_arrays,
+            |object| object.is_file_static(),
+        ),
+    )
 }
 
 /// The layouts, nameable objects and per-function tables of the verifying C
@@ -1128,7 +1131,6 @@ fn qualified_scalar_read(
             expression: Box::new(read),
             target_type: value_type,
             integer_mode: crate::kernel::IntegerCastMode::Standard,
-            pointee_struct: None,
             pointee_struct_size: None,
             pointee_volatile: true,
             pointee_constant,
@@ -1146,46 +1148,42 @@ pub(super) fn unit_qualified_objects(
 ) -> BTreeMap<String, parser::QualifiedCObject> {
     let mut objects = BTreeMap::new();
     for (name, global) in &unit.globals {
-        if let Some(pointer_type) = global.interface_type().pointer_type() {
-            let pointer = SymbolicMemory::global_pointer(global.kernel_name());
-            let address = ProgramValue::typed_pointer(pointer, pointer_type.to_kernel_type());
-            let expression = qualified_scalar_read(
-                address,
-                global.interface_type().to_kernel_type(),
-                global.pointee_is_constant(),
-                global.pointee_is_volatile(),
-            );
-            objects.insert(
-                name.clone(),
-                parser::QualifiedCObject {
-                    expression,
-                    address: Some(ProgramExpression::value(ProgramValue::typed_pointer(
-                        SymbolicMemory::global_pointer(global.kernel_name()),
-                        pointer_type.to_kernel_type(),
-                    ))),
-                    struct_name: global.struct_name().map(str::to_owned),
-                    array_shape: None,
-                    ambiguous: false,
-                },
-            );
-        }
+        let pointer_type = global.interface_type().ptr();
+        let pointer = SymbolicMemory::global_pointer(global.kernel_name());
+        let address = ProgramValue::typed_pointer(pointer, pointer_type.to_kernel_type());
+        let expression = qualified_scalar_read(
+            address,
+            global.interface_type().to_kernel_type(),
+            global.pointee_is_constant(),
+            global.pointee_is_volatile(),
+        );
+        objects.insert(
+            name.clone(),
+            parser::QualifiedCObject {
+                expression,
+                address: Some(ProgramExpression::value(ProgramValue::typed_pointer(
+                    SymbolicMemory::global_pointer(global.kernel_name()),
+                    pointer_type.to_kernel_type(),
+                ))),
+                declaration: StorageDeclaration::Complete(global.interface_type().to_kernel_type()),
+                ambiguous: false,
+            },
+        );
     }
     for (name, array) in &unit.global_arrays {
-        if let Some(pointer_type) = array.element_type().pointer_type() {
-            objects.insert(
-                name.clone(),
-                parser::QualifiedCObject {
-                    expression: ProgramExpression::value(ProgramValue::typed_pointer(
-                        SymbolicMemory::global_pointer(array.kernel_name()),
-                        pointer_type.to_kernel_type(),
-                    )),
-                    address: None,
-                    struct_name: None,
-                    array_shape: array.index_shape(),
-                    ambiguous: false,
-                },
-            );
-        }
+        let pointer_type = array.row_type().ptr();
+        objects.insert(
+            name.clone(),
+            parser::QualifiedCObject {
+                expression: ProgramExpression::value(ProgramValue::typed_pointer(
+                    SymbolicMemory::global_pointer(array.kernel_name()),
+                    pointer_type.to_kernel_type(),
+                )),
+                address: None,
+                declaration: array.into(),
+                ambiguous: false,
+            },
+        );
     }
     for (name, aggregate) in &unit.global_aggregates {
         objects.insert(
@@ -1193,11 +1191,12 @@ pub(super) fn unit_qualified_objects(
             parser::QualifiedCObject {
                 expression: ProgramExpression::value(ProgramValue::typed_pointer(
                     SymbolicMemory::global_pointer(aggregate.kernel_name()),
-                    ProgramType::Int32Pointer,
+                    ProgramType::struct_type(aggregate.struct_name()).ptr(),
                 )),
                 address: None,
-                struct_name: Some(aggregate.struct_name().to_owned()),
-                array_shape: None,
+                declaration: StorageDeclaration::Complete(ProgramType::struct_type(
+                    aggregate.struct_name(),
+                )),
                 ambiguous: false,
             },
         );
@@ -1209,11 +1208,12 @@ pub(super) fn unit_qualified_objects(
                 parser::QualifiedCObject {
                     expression: ProgramExpression::value(ProgramValue::typed_pointer(
                         SymbolicMemory::global_pointer(aggregate_array.kernel_name()),
-                        ProgramType::Int32Pointer,
+                        ProgramType::struct_type(aggregate_array.struct_name()).ptr(),
                     )),
                     address: None,
-                    struct_name: Some(aggregate_array.struct_name().to_owned()),
-                    array_shape: Some(vec![length]),
+                    declaration: StorageDeclaration::Complete(
+                        ProgramType::struct_type(aggregate_array.struct_name()).array(length),
+                    ),
                     ambiguous: false,
                 },
             );
@@ -1247,46 +1247,50 @@ pub(super) fn unit_qualified_objects(
             *names.entry(name).or_default() += 1;
         }
         for local in function.static_locals().values() {
-            if let Some(pointer_type) = local.interface_type().pointer_type() {
-                let pointer = SymbolicMemory::static_pointer(function.name(), local.kernel_name());
-                let address = ProgramValue::typed_pointer(pointer, pointer_type.to_kernel_type());
-                let expression = qualified_scalar_read(
-                    address,
-                    local.interface_type().to_kernel_type(),
-                    local.pointee_is_constant(),
-                    local.pointee_is_volatile(),
-                );
-                objects.insert(
-                    format!("{}::{}", function.name(), local.name()),
-                    parser::QualifiedCObject {
-                        expression,
-                        address: Some(ProgramExpression::value(ProgramValue::typed_pointer(
-                            SymbolicMemory::static_pointer(function.name(), local.kernel_name()),
-                            pointer_type.to_kernel_type(),
-                        ))),
-                        struct_name: None,
-                        array_shape: None,
-                        ambiguous: names[local.name()] > 1,
-                    },
-                );
-            }
+            let pointer_type = local.interface_type().ptr();
+            let pointer = SymbolicMemory::static_pointer(function.name(), local.kernel_name());
+            let address = ProgramValue::typed_pointer(pointer, pointer_type.to_kernel_type());
+            let expression = qualified_scalar_read(
+                address,
+                local.interface_type().to_kernel_type(),
+                local.pointee_is_constant(),
+                local.pointee_is_volatile(),
+            );
+            objects.insert(
+                format!("{}::{}", function.name(), local.name()),
+                parser::QualifiedCObject {
+                    expression,
+                    address: Some(ProgramExpression::value(ProgramValue::typed_pointer(
+                        SymbolicMemory::static_pointer(function.name(), local.kernel_name()),
+                        pointer_type.to_kernel_type(),
+                    ))),
+                    declaration: StorageDeclaration::Complete(
+                        local.interface_type().to_kernel_type(),
+                    ),
+                    ambiguous: names[local.name()] > 1,
+                },
+            );
         }
         for array in function.static_arrays().values() {
-            if let Some(pointer_type) = array.element_type().pointer_type() {
-                objects.insert(
-                    format!("{}::{}", function.name(), array.name()),
-                    parser::QualifiedCObject {
-                        expression: ProgramExpression::value(ProgramValue::typed_pointer(
-                            SymbolicMemory::static_pointer(function.name(), array.kernel_name()),
-                            pointer_type.to_kernel_type(),
-                        )),
-                        address: None,
-                        struct_name: None,
-                        array_shape: Some(array.shape().to_vec()),
-                        ambiguous: names[array.name()] > 1,
-                    },
-                );
-            }
+            let pointer_type = array
+                .interface_type()
+                .array_element_type()
+                .expect("static array")
+                .ptr();
+            objects.insert(
+                format!("{}::{}", function.name(), array.name()),
+                parser::QualifiedCObject {
+                    expression: ProgramExpression::value(ProgramValue::typed_pointer(
+                        SymbolicMemory::static_pointer(function.name(), array.kernel_name()),
+                        pointer_type.to_kernel_type(),
+                    )),
+                    address: None,
+                    declaration: StorageDeclaration::Complete(
+                        array.interface_type().to_kernel_type(),
+                    ),
+                    ambiguous: names[array.name()] > 1,
+                },
+            );
         }
         for aggregate in function.static_aggregates().values() {
             objects.insert(
@@ -1294,11 +1298,12 @@ pub(super) fn unit_qualified_objects(
                 parser::QualifiedCObject {
                     expression: ProgramExpression::value(ProgramValue::typed_pointer(
                         SymbolicMemory::static_pointer(function.name(), aggregate.kernel_name()),
-                        ProgramType::Int32Pointer,
+                        ProgramType::struct_type(aggregate.struct_name()).ptr(),
                     )),
                     address: None,
-                    struct_name: Some(aggregate.struct_name().to_owned()),
-                    array_shape: None,
+                    declaration: StorageDeclaration::Complete(ProgramType::struct_type(
+                        aggregate.struct_name(),
+                    )),
                     ambiguous: names[aggregate.name()] > 1,
                 },
             );
@@ -1312,11 +1317,12 @@ pub(super) fn unit_qualified_objects(
                             function.name(),
                             aggregate_array.kernel_name(),
                         ),
-                        ProgramType::Int32Pointer,
+                        ProgramType::struct_type(aggregate_array.struct_name()).ptr(),
                     )),
                     address: None,
-                    struct_name: Some(aggregate_array.struct_name().to_owned()),
-                    array_shape: Some(vec![aggregate_array.length()]),
+                    declaration: StorageDeclaration::Complete(
+                        aggregate_array.interface_type().to_kernel_type(),
+                    ),
                     ambiguous: false,
                 },
             );
@@ -1337,29 +1343,30 @@ fn record_declaration_tables(tables: &mut parser::ProgramLayouts, unit: &syntax:
         .iter()
         .map(|function| function.source_name().to_string())
         .collect::<BTreeSet<_>>();
-    let visible = unit
-        .globals
+    let aggregates: BTreeMap<_, StorageDeclaration> = unit
+        .global_arrays
         .values()
         .filter(|object| !object.is_file_static())
-        .map(|object| object.name().to_string())
-        .chain(
-            unit.global_arrays
-                .values()
-                .filter(|object| !object.is_file_static())
-                .map(|object| object.name().to_string()),
-        )
+        .map(|object| (object.name().to_string(), object.into()))
         .chain(
             unit.global_aggregates
                 .values()
                 .filter(|object| !object.is_file_static())
-                .map(|object| object.name().to_string()),
+                .map(|object| (object.name().to_string(), object.into())),
         )
         .chain(
             unit.global_aggregate_arrays
                 .values()
                 .filter(|object| !object.is_file_static())
-                .map(|object| object.name().to_string()),
+                .map(|object| (object.name().to_string(), object.into())),
         )
+        .collect();
+    let visible = unit
+        .globals
+        .values()
+        .filter(|object| !object.is_file_static())
+        .map(|object| object.name().to_string())
+        .chain(aggregates.keys().cloned())
         .collect::<BTreeSet<_>>();
     let library_names = unit
         .globals
@@ -1373,6 +1380,13 @@ fn record_declaration_tables(tables: &mut parser::ProgramLayouts, unit: &syntax:
         }
         let names = tables.program_object_names.entry(name.clone()).or_default();
         std::sync::Arc::make_mut(names).extend(visible.iter().cloned());
+        if !aggregates.is_empty() {
+            tables
+                .object_declarations
+                .entry(name.clone())
+                .or_default()
+                .extend(aggregates.iter().map(|(name, ty)| (name.clone(), *ty)));
+        }
         if !library_names.is_empty() {
             let names = tables
                 .c_library_names_by_function
@@ -1526,103 +1540,28 @@ pub(super) fn record_function_tables(
     tables
         .program_object_names
         .insert(function.name().to_string(), names);
-    let mut function_aggregate_objects = BTreeMap::new();
-    for aggregate in function.global_aggregates().values() {
-        function_aggregate_objects.insert(
-            aggregate.name().to_string(),
-            aggregate.struct_name().to_string(),
-        );
-    }
-    for aggregate in function.static_aggregates().values() {
-        function_aggregate_objects.insert(
-            aggregate.name().to_string(),
-            aggregate.struct_name().to_string(),
-        );
-    }
-    let mut function_aggregate_array_objects = BTreeSet::new();
-    for aggregate in function.global_aggregate_arrays().values() {
-        function_aggregate_objects.insert(
-            aggregate.name().to_string(),
-            aggregate.struct_name().to_string(),
-        );
-        function_aggregate_array_objects.insert(aggregate.name().to_string());
-    }
-    for aggregate in function.static_aggregate_arrays().values() {
-        function_aggregate_objects.insert(
-            aggregate.name().to_string(),
-            aggregate.struct_name().to_string(),
-        );
-        function_aggregate_array_objects.insert(aggregate.name().to_string());
-    }
-    // Automatic struct values are address-backed too. Their C
-    // spellings must carry a layout into sidecar field expressions;
-    // otherwise `.field` silently falls back to offset zero.
-    function_aggregate_objects.extend(source_struct_names(function.local_struct_values()));
-    tables
-        .aggregate_objects
-        .insert(function.name().to_string(), function_aggregate_objects);
-    tables.aggregate_array_objects.insert(
+    let locals = parser::FunctionLocals::for_function(&function);
+    let declarations = function.global_declarations();
+    tables.object_declarations.insert(
         function.name().to_string(),
-        function_aggregate_array_objects,
+        declarations
+            .named_aggregates()
+            .chain(locals.struct_values())
+            .collect(),
     );
-    let function_global_array_shapes = function
-        .global_arrays()
-        .iter()
-        .filter_map(|(name, array)| {
-            array.index_shape().map(|shape| {
-                (
-                    name.clone(),
-                    parser::GlobalArrayShape {
-                        shape,
-                        element_type: array.element_type().to_kernel_type(),
-                    },
-                )
-            })
-        })
-        .chain(function.static_arrays().values().map(|array| {
-            (
-                array.name().to_string(),
-                parser::GlobalArrayShape {
-                    shape: array.shape().to_vec(),
-                    element_type: array.element_type().to_kernel_type(),
-                },
-            )
-        }))
-        .collect();
-    tables
-        .global_array_shapes
-        .insert(function.name().to_string(), function_global_array_shapes);
-    // An automatic local of struct-pointer type is a memory base in
-    // this function's contract exactly as a parameter is; the C
-    // parser is the only place its struct name exists.
     // A sidecar names a function by its source spelling, and an
     // internal-linkage function is indexed under its translation unit,
     // so keying this by the kernel name hid every inline function's
     // locals and read an eight-byte member as a four-byte one. Two
     // definitions sharing one source spelling leave no layouts rather
     // than guessing between them.
-    let locals = parser::FunctionLocals {
-        execution_name: Some(function.name().to_string()),
-        struct_pointers: source_struct_names(function.local_struct_pointers()),
-        references: function
-            .local_references()
-            .iter()
-            .filter_map(|name| name.source_spelling().map(str::to_owned))
-            .collect(),
-        pointers: function
-            .local_pointers()
-            .iter()
-            .filter_map(|name| name.source_spelling().map(str::to_owned))
-            .collect(),
-        loop_iterators: function.loop_iterators().to_vec(),
-    };
     if function.name() != function.source_name() {
         tables
-            .local_struct_pointers
+            .function_locals
             .insert(function.name().to_string(), locals.clone());
     }
     match tables
-        .local_struct_pointers
+        .function_locals
         .entry(function.source_name().to_string())
     {
         std::collections::btree_map::Entry::Vacant(entry) => {

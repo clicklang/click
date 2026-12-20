@@ -27,7 +27,7 @@ void update(struct node *g, struct node *p) {
         have g->word == at(statement(0).entry, g->word) by {
             close();
         }
-        have *((&g->word) as (int32 **)) == at(statement(0).entry, *((&g->word) as (int32 **))) by {
+        have load<Pointer>(&g->word) == at(statement(0).entry, load<Pointer>(&g->word)) by {
             close();
         }
         have ((g->word & ~3) as (struct node *)) == at(statement(0).entry, ((g->word & ~3) as (struct node *))) by {

@@ -76,11 +76,10 @@ pub(super) fn field_read(
     tokens
 }
 
-pub(super) fn object_declaration(
-    object: &ObjectModel,
-    position: &SourcePosition,
-    pointer_type: impl IntoIterator<Item = Token>,
-) -> Vec<Spanned> {
+/// One abstract resource identifies the object across a Rust trait's
+/// implementations or a C++ class hierarchy. Its key is an opaque pointer.
+/// The receiver and each memory access retain their own declared pointee.
+pub(super) fn object_declaration(object: &ObjectModel, position: &SourcePosition) -> Vec<Spanned> {
     let Some(parameters) = &object.declares else {
         return Vec::new();
     };
@@ -98,10 +97,17 @@ pub(super) fn object_declaration(
         }
         tokens.push((Token::GreaterThan, position.clone()));
     }
-    let mut head = vec![Token::LParen, ident("object"), Token::Colon];
-    head.extend(pointer_type);
-    head.extend([Token::RParen, Token::LBrace]);
-    tokens.extend(at(position, head));
+    tokens.extend(at(
+        position,
+        vec![
+            Token::LParen,
+            ident("object"),
+            Token::Colon,
+            ident(UNTYPED_POINTER_TYPE),
+            Token::RParen,
+            Token::LBrace,
+        ],
+    ));
     for (function, result) in &object.functions {
         tokens.extend(at(
             position,

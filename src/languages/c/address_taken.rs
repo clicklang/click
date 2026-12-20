@@ -105,9 +105,36 @@ fn declare(
     }
 }
 
-/// A type parameter has no fixed size, but a pointer to one is a value.
-fn scalar_or_pointer(ty: InterfaceType) -> bool {
-    ty.is_c_arithmetic() || ty.is_pointer() || matches!(ty, InterfaceType::ParameterPointer(_))
+/// Whether an object of this type is read and written as a value rather than
+/// through its address. Listed exhaustively on purpose: a type added later
+/// lands in the `false` arm, which refuses the name.
+fn scalar_or_pointer(interface_type: InterfaceType) -> bool {
+    match interface_type {
+        // A value of a type parameter has no fixed size; a pointer to one is
+        // a pointer like any other.
+        InterfaceType::Parameter(_) | InterfaceType::Int128 | InterfaceType::UInt128 => false,
+        InterfaceType::Int8
+        | InterfaceType::Char(_)
+        | InterfaceType::Bool
+        | InterfaceType::Int16
+        | InterfaceType::Int32
+        | InterfaceType::UInt8
+        | InterfaceType::UInt16
+        | InterfaceType::UInt32
+        | InterfaceType::Int64(_)
+        | InterfaceType::UInt64(_)
+        | InterfaceType::Float32
+        | InterfaceType::Float64
+        | InterfaceType::Pointer(_) => true,
+        InterfaceType::Void
+        | InterfaceType::Struct(_)
+        | InterfaceType::Union(_)
+        | InterfaceType::Array(..)
+        | InterfaceType::Slice(_)
+        | InterfaceType::Str
+        | InterfaceType::Opaque
+        | InterfaceType::Function(_) => false,
+    }
 }
 
 /// Walks one statement, recording declarations and address-forming nodes.
@@ -547,9 +574,7 @@ mod tests {
     #[test]
     fn a_pointer_to_a_type_parameter_is_a_scalar_declaration() {
         let parameter = crate::kernel::TypeParameterName::intern("T");
-        assert!(scalar_or_pointer(InterfaceType::ParameterPointer(
-            parameter
-        )));
+        assert!(scalar_or_pointer(InterfaceType::Parameter(parameter).ptr()));
         assert!(!scalar_or_pointer(InterfaceType::Parameter(parameter)));
     }
 

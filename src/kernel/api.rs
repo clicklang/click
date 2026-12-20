@@ -236,7 +236,7 @@ pub fn bool_value(byte: impl MachineWordInput) -> ProgramValue {
 }
 
 pub fn retained_bool_cast_range_facts(value: &ExecutionValue) -> Option<Vec<Proposition>> {
-    if value.program_type().is_pointer() {
+    if value.program_type().is_thin_pointer() {
         return None;
     }
     if let Some(root) = value.shared() {
@@ -2809,7 +2809,7 @@ pub fn program_declare_with_all_qualifiers(
 /// `zero_fill` says how: an automatic array declared with an initializer,
 /// whose written elements follow as ordinary stores ([`ZeroFill`]).
 pub fn program_declare_with_zero_fill(
-    name: impl Into<BindingName>,
+    name: impl Into<BindingDeclaration>,
     program_type: ProgramType,
     volatile: bool,
     pointee_volatile: bool,
@@ -2818,7 +2818,7 @@ pub fn program_declare_with_zero_fill(
     zero_fill: Option<ZeroFill>,
 ) -> ProgramStatement {
     ProgramStatement::Declare {
-        name: Into::<BindingName>::into(name).into(),
+        name: name.into(),
         program_type,
         volatile,
         pointee_volatile,
@@ -8546,16 +8546,10 @@ pub fn program_override_refinement_failure(
 ///
 /// Both names are exact map lookups into the same tables the formation check
 /// reads, so the printed skeleton states the obligation that was refused.
-///
-/// `declared_parameter_spellings` lets the caller spell parameter types this
-/// interface cannot: a struct pointer is kept as a layout, so the struct tag
-/// comes from the contract's source declaration. A position left empty keeps
-/// the spelling this interface derives from the modeled type.
 pub fn program_named_contract_refinement_theorem_skeleton(
     environment: &ExecutionEnvironment,
     contract_name: &str,
     target_name: &str,
-    declared_parameter_spellings: &[Option<String>],
 ) -> Option<String> {
     let contract = environment.get_function_contract(contract_name)?;
     let function = if let Some(rule) = environment.get_verified_function_rule(target_name) {
@@ -8566,9 +8560,7 @@ pub fn program_named_contract_refinement_theorem_skeleton(
             .function
     };
     Some(named_contract_refinement_theorem_skeleton(
-        contract,
-        function,
-        declared_parameter_spellings,
+        contract, function,
     ))
 }
 

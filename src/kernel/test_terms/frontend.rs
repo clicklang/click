@@ -29,9 +29,8 @@ pub fn assert_static_array_decay(binding: &BindingName) {
     let base = ProgramExpression::Variable(binding.clone());
     let bytes = ProgramExpression::Cast {
         expression: Box::new(base.clone()),
-        target_type: ProgramType::UInt8Pointer,
+        target_type: ProgramType::UInt8.ptr(),
         integer_mode: IntegerCastMode::Standard,
-        pointee_struct: None,
         pointee_struct_size: None,
         pointee_volatile: false,
         pointee_constant: false,

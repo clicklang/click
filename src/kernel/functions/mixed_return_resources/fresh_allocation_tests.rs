@@ -17,7 +17,10 @@ pub(super) fn allocated_call(
         ));
     let mut entry = caller
         .clone()
-        .with_local("p", ProgramValue::pointer(Address::null()))
+        .with_local(
+            "p",
+            crate::kernel::test_terms::int32_pointer(Address::null()),
+        )
         .with_resource_context(ResourceContext::new());
     Arc::make_mut(&mut entry.population_effects).creation = caller
         .population_effects
@@ -73,7 +76,7 @@ fn returned_specs(base: impl Into<BindingName>, cells: u32) -> Vec<ResourceSpec>
             ResourceAccessMode::Own,
             ResourceFact::ALLOCATION_RESOURCE_NAME.into(),
             vec![variable(base), int32_literal(16)],
-            vec![ProgramType::Int32Pointer, ProgramType::Int32],
+            vec![ProgramType::Int32.ptr(), ProgramType::Int32],
         )
         .with_role(ResourceTransferRole::Produce)
         .with_state_source(ResourceStateSource::Post),
@@ -432,7 +435,7 @@ fn one_composite_can_mix_selected_consumed_and_fresh_children() {
     definition
         .contains
         .push(ResourceSpec::owned_memory(MemorySegment::new(
-            ProgramExpression::value(ProgramValue::pointer(fresh)),
+            ProgramExpression::value(crate::kernel::test_terms::int32_pointer(fresh)),
             int32_literal(0),
             int32_literal(1),
         )));
@@ -443,7 +446,7 @@ fn one_composite_can_mix_selected_consumed_and_fresh_children() {
             crate::kernel::test_terms::int32_literal_range(old.clone(), 0, 1),
         ));
     let transfer = super::tests::prepare_scalar_transfer(&function, old.clone(), caller, &facts);
-    let post = post.with_local("p", ProgramValue::pointer(old));
+    let post = post.with_local("p", crate::kernel::test_terms::int32_pointer(old));
     let evaluated =
         super::tests::evaluate_mixed_scalar(&function, &post, &transfer, &facts).unwrap();
     let bodies = ConstructedReturnBodies::try_construct(

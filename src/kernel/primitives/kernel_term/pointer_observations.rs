@@ -204,7 +204,7 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = Pointer::new(
             Address::symbolic(Variable(1024002)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let source = |class| {
             KernelTerm::shared_pointer_value(

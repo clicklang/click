@@ -10,7 +10,7 @@ fn read(point: &str, value_type: ProgramType, exact: bool) -> SpecExpression {
         point: SpecPoint::Current,
         pointer: Box::new(SpecExpression::value(ProgramValue::typed_pointer(
             cell,
-            value_type.pointer_to().expect("a pointer to the cell"),
+            value_type.ptr(),
         ))),
         value_type,
         exact,
@@ -76,7 +76,7 @@ fn an_exact_pointer_read_has_its_own_read_as_provenance() {
         .with_memory(before.memory().clone().store(other, int32(9)));
     let ProgramValue::Pointer(exact) = evaluate(
         &after,
-        &read("exact-pointer-cell", ProgramType::Int32Pointer, true),
+        &read("exact-pointer-cell", ProgramType::Int32.ptr(), true),
     ) else {
         panic!("a pointer read")
     };
@@ -89,12 +89,12 @@ fn an_exact_pointer_read_has_its_own_read_as_provenance() {
     assert!(source.point.is_exact_read());
     assert_eq!(exact.provenance(), exact.address());
     assert_eq!(exact.bounds_owner(), Some(exact.address()));
-    assert_eq!(exact.program_type(), ProgramType::Int32Pointer);
+    assert_eq!(exact.program_type(), ProgramType::Int32.ptr());
 
     // The ordinary read names the cell's version point instead.
     let ProgramValue::Pointer(ordinary) = evaluate(
         &after,
-        &read("exact-pointer-cell", ProgramType::Int32Pointer, false),
+        &read("exact-pointer-cell", ProgramType::Int32.ptr(), false),
     ) else {
         panic!("a pointer read")
     };

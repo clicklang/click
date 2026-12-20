@@ -700,7 +700,7 @@ mod tests {
             numeric: Box::new(ProgramValue::uint64_literal(17)),
             pointer: Box::new(Pointer::new(
                 Address::symbolic(Variable(719_089)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )),
             kind: PointerIntegerKind::unchanged_word(),
         }));
@@ -1024,7 +1024,7 @@ mod tests {
         let term = KernelTermImport::default().algebraic(&constructor);
         let pointer = Pointer::new(
             Address::symbolic(Variable(997_692)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let base = KernelTerm::shared_pointer_value(pointer.shared().clone());
         let point = crate::kernel::ExecutionState::new()

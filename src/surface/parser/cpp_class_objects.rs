@@ -513,11 +513,7 @@ pub(super) fn rewrite_class_objects(
                 .collect::<BTreeSet<_>>();
             for class in std::iter::once(&class).chain(&instances) {
                 if local.contains(class) {
-                    output.extend(object_declaration(
-                        &objects[class],
-                        position,
-                        [ident("int32"), Token::Star],
-                    ));
+                    output.extend(object_declaration(&objects[class], position));
                 } else if let Some(definer) = defining.get(class)
                     && !definer.generic
                 {

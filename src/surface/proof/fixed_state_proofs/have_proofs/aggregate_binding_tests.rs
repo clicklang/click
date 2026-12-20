@@ -10,7 +10,7 @@ fn aggregate_entry(count: u32) -> (ExecutionState, ProgramValueBindings) {
     let layout = AggregateLayout::new(
         8,
         8,
-        vec![AggregateField::new("data", 0, ProgramType::Int32Pointer)],
+        vec![AggregateField::new("data", 0, ProgramType::Int32.ptr())],
     );
     let value = ProgramValue::pointer(source.clone());
     let values = (0..count)
@@ -24,7 +24,7 @@ fn aggregate_entry(count: u32) -> (ExecutionState, ProgramValueBindings) {
             .map(|name| {
                 program_parameter_with_aggregate_layout(
                     name,
-                    ProgramType::VoidPointer,
+                    ProgramType::Void.ptr(),
                     layout.clone(),
                 )
             })
@@ -83,7 +83,7 @@ fn proof_lowering_reads_the_argument_at_entry_and_its_copy_now() {
             .map(|name| {
                 program_parameter_with_aggregate_layout(
                     name,
-                    ProgramType::VoidPointer,
+                    ProgramType::Void.ptr(),
                     entry.locals().aggregate_layout(name).unwrap().clone(),
                 )
             })

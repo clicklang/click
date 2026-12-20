@@ -935,7 +935,7 @@ fn direct_composite_resource_match_checks_pointer_load_across_block_declaration(
                         AddressBase::ExternalArgument,
                         scale_int32(int32_read(point.clone(), field.clone()), 4),
                     ),
-                    ProgramType::Int32Pointer,
+                    ProgramType::Int32.ptr(),
                     &point.seen_memory(),
                     &field,
                 ))
@@ -1315,7 +1315,7 @@ fn equivalent_field_derived_bases_frame_symbolic_index_store() {
     }
     apply_law(
         crate::kernel::prove_separation_subrange(
-            Pointer::new(execution_data.clone(), ProgramType::Int32Pointer),
+            Pointer::new(execution_data.clone(), ProgramType::Int32.ptr()),
             4,
             MachineIntegerType::Int32,
             &int32_literal(0),
@@ -1516,13 +1516,13 @@ fn packed_word_pointer_transport_requires_all_eight_bytes() {
     let pointer = Pointer::from_read(
         Address::from_integer_address(view(&bits))
             .expect("test value reconstructs a numeric address"),
-        ProgramType::VoidPointer,
+        ProgramType::Void.ptr(),
         &before,
         &field,
     );
     let parent = Pointer::new(
         Address::symbolic(Variable(9_889_501)),
-        ProgramType::VoidPointer,
+        ProgramType::Void.ptr(),
     );
     let source = Proposition::condition_is(
         StoredConditionTerm::written_pointer_equal(&pointer, &parent),
@@ -5624,8 +5624,8 @@ fn a_cell_straddling_two_owned_members_is_not_separated_from_either() {
         "the store forgets the straddling cell"
     );
     assert!(
-        !words.access_owned_apart_from_store(&footprint, &upper, &object, 4),
-        "automatic ownership selection declines a crowded base bucket"
+        words.access_owned_apart_from_store(&footprint, &upper, &object, 4),
+        "the lower word fits entirely in the adjacent owned member"
     );
     assert!(
         SymbolicMemory::new()
@@ -6474,7 +6474,7 @@ fn kept_call_frame_with_loaded_owner_survives_equivalent_input_lineages() {
     let address = Address::symbolic(Variable(953_001));
     let memory = SymbolicMemory::new();
     let ProgramValue::Pointer(value) =
-        memory.symbolic_pointer_load_here(&address, ProgramType::Int32Pointer)
+        memory.symbolic_pointer_load_here(&address, ProgramType::Int32.ptr())
     else {
         panic!("a typed pointer read");
     };

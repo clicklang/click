@@ -107,6 +107,12 @@ under; it loads only while that profile is current. `click capture`
 refreshes it into schema 9; a Click release or semantic-profile change also
 requires refresh. Normal verification never rewrites a lock.
 
+The typed decoder records the pointee of each reference, including array
+bounds and slice element types. The `compositional-pointee-types-v1`
+semantic profile requires a fresh `click capture` for older projects.
+The saved artifact is still Charon output. The decoder's internal schema
+and the lock schema have independent versions.
+
 ## Locked crates and qualified declarations
 
 A unit with a `crate` object gives an explicit crate root and compiler
@@ -455,26 +461,27 @@ fn shared_field(parent: &mut Pair) -> i32 {
 }
 ```
 
-A slice parameter, `&[T]` or `&mut [T]` with a scalar element, is one
-value: its data pointer and its length. `bytes.len()` is its length,
-`bytes.as_ptr()` its data pointer, `*bytes` is the whole slice, and its
-elements and ranges are indexed through its data pointer, `bytes[i]` and
-`bytes[a..b]`. Pointer arithmetic and pointer comparisons are written on the
-data pointer, `bytes.as_ptr() + k`; on the bare name, which is the slice,
-they are refused. A slice result, `-> &[T]`, `-> &mut [T]` or `-> &str`, is
-one value too: the contract reads `result.len()`, `result.as_ptr()` and
-`result[i]`, and a caller binds the result as one slice local
-([`tests/fixtures/rust-verification/slice-returns`](https://github.com/clicklang/click/blob/master/tests/fixtures/rust-verification/slice-returns/returns.click)).
-A proof reads a slice local where it was live,
-`at(statement(0).exit, view.as_ptr())`, and its elements there at the
-slice's element type: for `let view = bytes;`, `have
-at(statement(0).exit, view[0]) == bytes[0];` is proved. A caller that
-indexes a returned slice reads the argument's element: for `let view =
-whole(bytes); view[0]`, `ensures result == bytes[0]` is proved.
-A proof's own read through the returned slice at a recorded point, `have
-at(statement(0).exit, view[0]) == bytes[0]`, is not yet related to
-`bytes[0]`
-([step 3c-i](https://github.com/clicklang/click/blob/master/design/rust-slice-values.md#plan)).
+A slice parameter `bytes: &[T]` or `bytes: &mut [T]` is one wide pointer.
+Its type in Click's kernel is `Pointer(Slice(T))`. The data pointer
+`bytes.as_ptr()` points to the first element and `bytes.len()` counts elements.
+A reference to a fixed array, `&[T; N]`, has the thin pointer type
+`Pointer(Array(T, N))`. A string slice `&str` has type `Pointer(Str)` and
+counts bytes.
+
+In a contract, `*bytes` names the whole slice. Use `bytes[i]` or
+`bytes[a..b]` for an element or a range. Pointer arithmetic and pointer
+comparisons require the data pointer, as in `bytes.as_ptr() + k`.
+A function that returns `&[T]`, `&mut [T]` or `&str` also returns a single
+value. Its contract can mention `result.len()` and `result.as_ptr()`.
+
+A caller can bind a returned slice to a local and read it at a point where
+the local was live. For example,
+[`slice_returns::first`](https://github.com/clicklang/click/blob/master/tests/fixtures/rust-verification/slice-returns/returns.click)
+calls `whole(bytes)` and indexes the returned `view`. The proof establishes
+both `result == bytes[0]` and `at(statement(0).exit, view[0]) == bytes[0]`.
+It can also name the data pointer at that point with
+`at(statement(0).exit, view.as_ptr())`.
+
 An index or a range bound keeps
 its `usize` type, so nothing is cast and the contract states no bound on the
 length:
@@ -614,6 +621,12 @@ the length as two arguments is refused. Printed proofs write a call the same
 way, `size(old(bytes))`. The library's `Slice<T>`
 (`library/rust/slice.click`) is the slice as one value, with `slice::len` and
 `slice::as_ptr`; a `fn`'s slice parameter is that one value.
+
+A theorem can bind a slice with `let saved = s;`. Both the claim and
+its proof can use `saved.len()` and `saved.as_ptr()`. The binding retains
+the element type of `s`.
+
+<!-- verified-example: mdtests/slice_alias_methods.md -->
 
 A slice in a value position is one `Slice<T>` value: the result of a pure
 function, `fn half(bytes: &[u8]) -> &[u8]`, a type argument, `Option<&[u8]>`,

@@ -29,8 +29,13 @@ fn reference_view(
     ProgramExpression::Cast {
         expression: Box::new(expression),
         target_type,
-        integer_mode: IntegerCastMode::PointerCoercion,
-        pointee_struct: None,
+        // A wide reborrow changes qualifications on the whole value. The
+        // thin pointer coercion cannot carry the length.
+        integer_mode: if target_type.is_slice_pointer() {
+            IntegerCastMode::Standard
+        } else {
+            IntegerCastMode::PointerCoercion
+        },
         pointee_struct_size: None,
         pointee_volatile,
         pointee_constant,
@@ -39,8 +44,9 @@ fn reference_view(
 }
 
 /// The kernel type of a Rust `&[u8]` or `&mut [u8]`.
-pub(super) const BYTE_SLICE: ProgramType =
-    ProgramType::SlicePointer(crate::kernel::SliceElement::UInt8);
+pub(super) fn byte_slice() -> ProgramType {
+    ProgramType::UInt8.slice().ptr()
+}
 
 /// The slice whose data pointer is `pointer`, viewed at `thin_type`, and
 /// whose element count is `length`: one wide value built from its parts
@@ -57,6 +63,17 @@ fn slice_value(
     }
 }
 
+/// Keep an existing slice as one operand. A fixed array place acquires
+/// its length as metadata only when it is coerced to a slice.
+enum IndexedSource {
+    Slice(ProgramExpression, ProgramType),
+    Array {
+        pointer: ProgramExpression,
+        length: u64,
+        element: ProgramType,
+    },
+}
+
 /// The data pointer and element count of the slice `slice` holds:
 /// `slice.as_ptr()` and `slice.len()`, read in place.
 fn slice_components(slice: ProgramExpression) -> (ProgramExpression, ProgramExpression) {
@@ -66,7 +83,10 @@ fn slice_components(slice: ProgramExpression) -> (ProgramExpression, ProgramExpr
     )
 }
 
-pub type LoweredRust = (Vec<ImportedFunction>, BTreeMap<String, RecordLayout>);
+pub type LoweredRust = (
+    Vec<ImportedFunction>,
+    std::sync::Arc<BTreeMap<String, RecordLayout>>,
+);
 
 thread_local! {
     /// The kernel types of the crate enums being lowered, by name. One
@@ -138,7 +158,7 @@ impl EnumTypes {
                                     == Some("Option")
                                     && matches!(field, Type::Reference { mutable: false, .. });
                                 if interface_type == InterfaceType::Void
-                                    || (interface_type.is_pointer() && !reference_payload)
+                                    || (interface_type.is_thin_pointer() && !reference_payload)
                                 {
                                     return Err(
                                         "Rust enum fields must be integers or booleans".to_string()
@@ -514,13 +534,14 @@ fn no_effect(statement: &ProgramStatement) -> bool {
 pub(super) fn shared_slice_local(slice: &E) -> Option<&MirLocalId> {
     match slice {
         E::Local { name } => Some(name),
-        E::Borrow {
-            place,
-            value_type: Type::ByteSlice { mutable: false },
-        } => match place.as_ref() {
-            E::Local { name } => Some(name),
-            _ => None,
-        },
+        E::Borrow { place, value_type }
+            if value_type.as_slice_ref() == Some((&Type::U8, false)) =>
+        {
+            match place.as_ref() {
+                E::Local { name } => Some(name),
+                _ => None,
+            }
+        }
         _ => None,
     }
 }
@@ -528,65 +549,27 @@ pub(super) fn shared_slice_local(slice: &E) -> Option<&MirLocalId> {
 /// The slice type of `&str` or a shared slice `&[T]` of a scalar `T`, a wide pointer
 /// (`design/rust-slice-values.md`); `None` for any other type.
 fn shared_slice_type(t: &Type) -> Result<Option<ProgramType>, String> {
-    let slice = match t {
-        Type::StrSlice => return slice_program_type(t),
-        Type::ByteSlice { mutable: false } | Type::ScalarSlice { mutable: false, .. } => t,
-        Type::Reference {
-            mutable: false,
-            pointee,
-        } if matches!(
-            pointee.as_ref(),
-            Type::ByteSlice { .. } | Type::ScalarSlice { .. }
-        ) =>
-        {
-            pointee.as_ref()
-        }
-        _ => return Ok(None),
-    };
-    let element = match slice {
-        Type::ScalarSlice { element, .. } => scalar_type(element)?,
-        _ => InterfaceType::UInt8,
-    };
-    let thin = element
-        .pointer_type()
-        .ok_or("a slice's element must be a scalar")?;
-    Ok(
-        crate::kernel::SliceElement::of_thin_pointer_type(thin.to_kernel_type())
-            .map(ProgramType::SlicePointer),
-    )
-}
-
-/// The kernel element of a Rust slice of `element`, a scalar.
-fn slice_element(element: &Type) -> Result<crate::kernel::SliceElement, String> {
-    scalar_type(element)?
-        .pointer_type()
-        .and_then(|thin| crate::kernel::SliceElement::of_thin_pointer_type(thin.to_kernel_type()))
-        .ok_or_else(|| "a slice's element must be a scalar".into())
+    if !t.is_shared_slice() && !t.is_str_ref() {
+        return Ok(None);
+    }
+    slice_program_type(t)
 }
 
 /// The kernel type of a Rust value: a slice's wide pointer type, or a
 /// scalar's type.
 fn value_program_type(t: &Type) -> Result<ProgramType, String> {
-    match slice_program_type(t)? {
-        Some(slice) => Ok(slice),
-        None => Ok(scalar_type(t)?.to_kernel_type()),
-    }
+    Ok(scalar_type(t)?.to_kernel_type())
 }
 
 /// The slice type of a slice-typed Rust local or parameter: `&[T]` and
 /// `&mut [T]` of a scalar `T`, one wide pointer
 /// (`design/rust-slice-values.md`, step 3b).
+fn slice_interface_type(t: &Type) -> Result<Option<InterfaceType>, String> {
+    t.is_wide_reference().then(|| scalar_type(t)).transpose()
+}
+
 fn slice_program_type(t: &Type) -> Result<Option<ProgramType>, String> {
-    Ok(match t {
-        Type::ByteSlice { .. } => Some(ProgramType::SlicePointer(
-            crate::kernel::SliceElement::UInt8,
-        )),
-        Type::StrSlice => Some(ProgramType::SlicePointer(crate::kernel::SliceElement::Str)),
-        Type::ScalarSlice { element, .. } => {
-            Some(ProgramType::SlicePointer(slice_element(element)?))
-        }
-        _ => None,
-    })
+    Ok(slice_interface_type(t)?.map(InterfaceType::to_kernel_type))
 }
 
 fn scalar_type(t: &Type) -> Result<InterfaceType, String> {
@@ -606,63 +589,22 @@ fn scalar_type(t: &Type) -> Result<InterfaceType, String> {
             crate::kernel::TypeParameterName::intern(name),
         )),
         Type::Vec { element } => Ok(InterfaceType::Parameter(vec_type(element)?)),
-        // A box of a crate struct is its address, as a struct reference is;
-        // a box of a scalar is the address of its value, `uint32*`.
-        // A box of a value of a type parameter is the address of that value,
-        // as a reference to one is.
-        Type::Box { pointee } | Type::OptionBox { pointee }
-            if matches!(pointee.as_ref(), Type::Parameter { .. }) =>
-        {
-            let Type::Parameter { name } = pointee.as_ref() else {
-                unreachable!()
+        Type::Box { pointee } | Type::OptionBox { pointee } | Type::Reference { pointee, .. } => {
+            let target = match pointee.as_ref() {
+                Type::Record { name } => InterfaceType::struct_type(name),
+                Type::TraitObject => InterfaceType::Opaque,
+                array @ Type::Array { .. } => record_field_type(array)?,
+                Type::Slice { element } if element.is_integer() => scalar_type(element)?.slice(),
+                Type::Slice { .. } => {
+                    return Err("scalar slice parameters require integer elements".into());
+                }
+                Type::Str if t.is_str_ref() => InterfaceType::Str,
+                other => scalar_type(other)?,
             };
-            Ok(InterfaceType::ParameterPointer(
-                crate::kernel::TypeParameterName::intern(name),
-            ))
+            Ok(target.ptr())
         }
-        Type::Box { pointee } | Type::OptionBox { pointee } if pointee.is_scalar() => {
-            scalar_type(pointee)?
-                .pointer_type()
-                .ok_or_else(|| "a box of a scalar with no pointer type".into())
-        }
-        // A box of a box, `Box<Box<u32>>`: the address of the inner box's
-        // address, `uint32**`, as a reference to that box is.
-        Type::Box { pointee } | Type::OptionBox { pointee }
-            if matches!(pointee.as_ref(), Type::Box { .. }) =>
-        {
-            scalar_type(pointee)?
-                .pointer_type()
-                .ok_or_else(|| "a box of a box with no pointer type".into())
-        }
-        Type::Box { .. } | Type::OptionBox { .. } => Ok(InterfaceType::Int32Pointer),
-        Type::Reference { pointee, .. } => match pointee.as_ref() {
-            // A reference to a value of unknown type is opaque as a struct
-            // reference is: nothing is read through it without its fields.
-            Type::Record { .. } | Type::TraitObject => Ok(InterfaceType::Int32Pointer),
-            integer if integer.is_integer() => scalar_type(integer)?
-                .pointer_type()
-                .ok_or_else(|| "an integer with no pointer type".into()),
-            Type::Parameter { name } => Ok(InterfaceType::ParameterPointer(
-                crate::kernel::TypeParameterName::intern(name),
-            )),
-            // An enum value is a spec value, as a type parameter's is.
-            Type::Enum { name } => Ok(InterfaceType::ParameterPointer(EnumTypes::get(name)?)),
-            Type::Vec { element } => Ok(InterfaceType::ParameterPointer(vec_type(element)?)),
-            // A reference to a box or an option of one points at its address:
-            // a `struct R**`, or for a box of a scalar a `uint32**`.
-            boxed @ (Type::Box { .. } | Type::OptionBox { .. }) => scalar_type(boxed)?
-                .pointer_type()
-                .ok_or_else(|| "a reference to a box with no pointer type".into()),
-            Type::Array { element, .. } => match element.as_ref() {
-                Type::I32 => Ok(InterfaceType::Int32Pointer),
-                Type::U8 => Ok(InterfaceType::UInt8Pointer),
-                Type::U32 => Ok(InterfaceType::UInt32Pointer),
-                _ => Err("fixed arrays require i32, u8 or u32 elements".into()),
-            },
-            _ => Err("Rust reference pointee outside scalar/reference lowering".into()),
-        },
         Type::Array { .. } => Err("Rust array values require whole-array lowering".into()),
-        Type::FnPointer { .. } => Ok(fn_pointer_signature(t)?.pointer_type()),
+        Type::Pointer { .. } => Ok(fn_pointer_signature(t)?.pointer_type()),
         Type::Tuple { components } => Ok(InterfaceType::Parameter(tuples::tuple_type(components)?)),
         _ => Err("Rust value type outside direct scalar/reference lowering".into()),
     }
@@ -695,24 +637,24 @@ fn matches_signature(
 /// A function-pointer type's signature, as a sidecar's `fn(i32) -> i32`
 /// parameter type spells it.
 fn fn_pointer_signature(t: &Type) -> Result<CallbackInterface, String> {
-    let Type::FnPointer { parameters, result } = t else {
+    let Some((parameters, result)) = t.callback() else {
         return Err("Rust function-pointer signature requires a function-pointer type".into());
     };
     let parameters = parameters
         .iter()
         .map(|parameter| {
             let interface_type = scalar_type(parameter)?;
-            if interface_type == InterfaceType::Void || interface_type.is_pointer() {
+            if interface_type == InterfaceType::Void || interface_type.is_thin_pointer() {
                 return Err("Rust function-pointer parameters must be scalars".to_string());
             }
-            Ok(CallbackParameter::new(interface_type, None, false))
+            Ok(CallbackParameter::new(interface_type, false))
         })
         .collect::<Result<Vec<_>, _>>()?;
     let result = scalar_type(result)?;
-    if result.is_pointer() {
+    if result.is_thin_pointer() {
         return Err("Rust function-pointer results must be scalars or unit".into());
     }
-    Ok(CallbackInterface::new(result, None, parameters, false))
+    Ok(CallbackInterface::new(result, parameters, false))
 }
 // Embedded arrays retain one ABI field and their concrete length. Never
 // flatten a field into one layout entry per element.
@@ -720,18 +662,8 @@ fn record_field_type(t: &Type) -> Result<InterfaceType, String> {
     let Type::Array { element, length } = t else {
         return scalar_type(t);
     };
-    let element = scalar_type(element)?.to_kernel_type();
-    let length = arrays::array_length(element, *length)?;
-    Ok(match element {
-        ProgramType::Int32 => InterfaceType::Int32Array(length),
-        ProgramType::UInt8 => InterfaceType::UInt8Array(length),
-        ProgramType::UInt32 => InterfaceType::UInt32Array(length),
-        _ => unreachable!(),
-    })
-}
-fn array_field_parts(t: ProgramType) -> Option<(ProgramType, u32)> {
-    t.array_elements()
-        .filter(|&(element, _)| arrays::supports_element(element))
+    let element = scalar_type(element)?;
+    Ok(element.array(arrays::array_length(element.to_kernel_type(), *length)?))
 }
 // Rust integer `as` uses the same explicit modulo policy as C++20.
 /// The Rust integer type a slice or array element of C type `element` is.
@@ -764,7 +696,7 @@ fn branch_condition(condition: ProgramExpression) -> ProgramExpression {
 fn rust_scalar_cast(value: ProgramExpression, target: ProgramType) -> ProgramExpression {
     if crate::kernel::MachineIntegerType::from_program_type(target).is_some() {
         crate::kernel::program_expression::integer_cast_modulo(value, target)
-    } else if target.is_pointer() {
+    } else if target.is_thin_pointer() {
         reference_view(value, target, false, false)
     } else {
         crate::kernel::program_expression::cast(value, target)
@@ -818,22 +750,12 @@ pub(crate) fn lower_with_identity(
             .fields
             .iter()
             .map(|f| {
+                let ty = record_field_type(&f.value_type)?;
                 Ok((
                     f.name.clone(),
-                    record_field_type(&f.value_type)?,
-                    match &f.value_type {
-                        Type::Reference { pointee, .. }
-                        | Type::Box { pointee }
-                        | Type::OptionBox { pointee } => match pointee.as_ref() {
-                            Type::Record { name } => Some(name.clone()),
-                            _ => None,
-                        },
-                        _ => None,
-                    },
+                    ty,
                     f.offset,
-                    record_field_type(&f.value_type)?
-                        .to_kernel_type()
-                        .byte_width(),
+                    ty.to_kernel_type().byte_width(),
                 ))
             })
             .collect::<Result<Vec<_>, String>>()?;
@@ -843,7 +765,7 @@ pub(crate) fn lower_with_identity(
                 &record.name,
                 layout_fields
                     .into_iter()
-                    .map(|(name, field_type, pointee, _, _)| (name, field_type, pointee))
+                    .map(|(name, field_type, _, _)| (name, field_type))
                     .collect(),
                 record.alignment,
             )?
@@ -851,7 +773,7 @@ pub(crate) fn lower_with_identity(
             // Rust may reorder fields; declaration order still selects
             // constructor operands, while layout validation consumes
             // physical offset order.
-            layout_fields.sort_by_key(|f| f.3);
+            layout_fields.sort_by_key(|f| f.2);
             // Pointer fields keep their nominal pointee for chained field
             // reads. They do not embed its layout, so recursive records
             // need no traversal.
@@ -863,7 +785,7 @@ pub(crate) fn lower_with_identity(
             )?
         };
         // A box field, or an option of one, holds its type resource.
-        let mut layout = layout;
+        let mut layout = layout.named(&record.name);
         for f in &record.fields {
             let (optional, pointee) = match &f.value_type {
                 Type::Box { pointee } => (false, pointee),
@@ -920,6 +842,7 @@ pub(crate) fn lower_with_identity(
         .map(|f| (f.name.as_str(), f))
         .collect::<BTreeMap<_, _>>();
     let mut names = BTreeSet::new();
+    let layouts = std::sync::Arc::new(layouts);
     let mut functions = Vec::new();
     for f in &export.functions {
         if !names.insert(f.name.clone()) {
@@ -935,6 +858,7 @@ pub(crate) fn lower_with_identity(
             &function_index,
         )
         .map_err(|error| located(&export.logical_source, f, error))?;
+        function.prepared_record_layouts = layouts.clone();
         function.rust_destructor = destructors.get(&f.name).cloned();
         functions.push(function);
     }
@@ -960,6 +884,7 @@ fn lower_function(
     functions: &BTreeMap<&str, &Function>,
 ) -> Result<ImportedFunction, String> {
     if !(f.return_type.is_scalar()
+        || f.return_type.is_wide_reference()
         || matches!(
             f.return_type,
             Type::Unit
@@ -969,9 +894,6 @@ fn lower_function(
                 | Type::Vec { .. }
                 | Type::Box { .. }
                 | Type::OptionBox { .. }
-                | Type::ByteSlice { .. }
-                | Type::ScalarSlice { .. }
-                | Type::StrSlice
                 | Type::Tuple { .. }
         ))
     {
@@ -986,10 +908,10 @@ fn lower_function(
     };
     // A slice result is one wide value, as a slice parameter is
     // (`design/rust-slice-values.md`, step 3c).
-    let return_type = if return_layout.is_some() {
-        InterfaceType::UInt8Pointer
-    } else if let Some(ProgramType::SlicePointer(slice)) = slice_program_type(&f.return_type)? {
-        InterfaceType::Slice(slice)
+    let return_type = if let Some((name, _)) = return_layout {
+        InterfaceType::struct_type(name)
+    } else if let Some(slice) = slice_interface_type(&f.return_type)? {
+        slice
     } else {
         scalar_type(&f.return_type)?
     };
@@ -1006,10 +928,7 @@ fn lower_function(
     let mut parameters = Vec::new();
     let mut kernel_parameters = Vec::new();
     let mut locals = BTreeSet::new();
-    let mut slices = BTreeMap::new();
-    let mut shared_scalar_slices = BTreeMap::new();
-    let mut arrays = BTreeMap::new();
-    let mut references = BTreeMap::new();
+    let mut places = BTreeMap::new();
     for (position, p) in f.parameters.iter().enumerate() {
         let spelling = || p.name.source_name().ok_or("unnamed Rust parameter");
         let binding = match &p.name {
@@ -1038,45 +957,15 @@ fn lower_function(
             }
             let layout = layouts.get(name).ok_or("missing parameter record layout")?;
             let parameter =
-                ImportedParameter::from_binding(InterfaceType::UInt8Pointer, binding, None)
-                    .with_struct_value(name.clone(), layout.clone());
+                ImportedParameter::from_binding(InterfaceType::struct_type(name), binding)
+                    .with_struct_value(layout.clone());
             kernel_parameters.push(parameter.to_kernel_parameter());
             parameters.push(parameter);
             continue;
         }
         // A slice parameter is one wide pointer, its data pointer and
         // element count (`design/rust-slice-values.md`, step 3b).
-        if let Type::ByteSlice { .. } | Type::ScalarSlice { .. } | Type::StrSlice = &p.value_type {
-            let mutable = matches!(
-                p.value_type,
-                Type::ByteSlice { mutable: true } | Type::ScalarSlice { mutable: true, .. }
-            );
-            if let Type::ScalarSlice { element, .. } = &p.value_type {
-                if !element.is_integer() {
-                    return Err("scalar slice parameters require integer elements".into());
-                }
-                shared_scalar_slices.insert(p.name.clone(), scalar_type(element)?.to_kernel_type());
-            } else {
-                // A string slice's body reads it as its bytes.
-                slices.insert(p.name.clone(), !mutable);
-            }
-            let Some(ProgramType::SlicePointer(slice)) = slice_program_type(&p.value_type)? else {
-                unreachable!("a slice parameter has a slice type")
-            };
-            parameters.push(
-                ImportedParameter::from_binding(InterfaceType::Slice(slice), binding.clone(), None)
-                    .with_pointee_constant(!mutable),
-            );
-            kernel_parameters.push(
-                program_parameter(binding, ProgramType::SlicePointer(slice))
-                    .with_pointee_constant(!mutable),
-            );
-            continue;
-        }
-        if let Type::Reference { mutable, .. } = &p.value_type {
-            references.insert(p.name.clone(), !mutable);
-        }
-        if let Type::FnPointer { .. } = &p.value_type {
+        if p.value_type.is_function_pointer() {
             let signature = fn_pointer_signature(&p.value_type)?;
             kernel_parameters.push(program_parameter(
                 binding,
@@ -1089,57 +978,25 @@ fn lower_function(
             continue;
         }
         let interface_type = scalar_type(&p.value_type)?;
-        if let Type::Reference { mutable, pointee } = &p.value_type
-            && let Type::Array { element, length } = pointee.as_ref()
-        {
-            let element = scalar_type(element)?.to_kernel_type();
-            if *length > i32::MAX as u64 / u64::from(element.byte_width()) {
-                return Err("fixed array storage exceeds the signed-word memory model".into());
-            }
-            arrays.insert(p.name.clone(), (*length, element, !mutable));
+        if let Type::Reference { mutable, .. } = &p.value_type {
+            places.insert(p.name.clone(), (interface_type.to_kernel_type(), !mutable));
         }
         if interface_type == InterfaceType::Void {
             return Err("unit parameters outside Rust slice".into());
         }
-        let (tag, constant) = match &p.value_type {
-            Type::Reference { mutable, pointee } => (
-                match pointee.as_ref() {
-                    Type::Record { name } => Some(name.clone()),
-                    // A reference to a box, or to an option of one, is a
-                    // `struct S**`: it points at the box's address.
-                    Type::Box { pointee } | Type::OptionBox { pointee } => match pointee.as_ref() {
-                        Type::Record { name } => Some(name.clone()),
-                        _ => None,
-                    },
-                    _ => None,
-                },
-                !mutable,
-            ),
-            // A box is the address of the struct it owns.
-            Type::Box { pointee } | Type::OptionBox { pointee } => (
-                match pointee.as_ref() {
-                    Type::Record { name } => Some(name.clone()),
-                    _ => None,
-                },
-                false,
-            ),
-            _ => (None, false),
-        };
-        let mut parameter =
-            ImportedParameter::from_binding(interface_type, binding.clone(), tag.clone())
-                .with_pointee_constant(constant);
+        let constant = matches!(p.value_type, Type::Reference { mutable: false, .. });
+        let mut parameter = ImportedParameter::from_binding(interface_type, binding.clone())
+            .with_pointee_constant(constant);
         // The record's layout is what seeds a whole-record `owns *x` at its
         // fields' widths, so a 64-bit field reads as one cell.
         let mut kernel_parameter = program_parameter(binding, interface_type.to_kernel_type())
             .with_pointee_constant(constant);
-        let boxed_reference = matches!(&p.value_type, Type::Reference { pointee, .. }
-            if matches!(pointee.as_ref(), Type::Box { .. } | Type::OptionBox { .. }));
-        if let Some(layout) = tag
-            .as_ref()
-            .filter(|_| !boxed_reference)
+        if let Some(layout) = interface_type
+            .pointee()
+            .and_then(InterfaceType::struct_name)
             .and_then(|name| layouts.get(name))
         {
-            parameter = parameter.with_pointee_struct_layout(tag.clone().unwrap(), layout.clone());
+            parameter = parameter.with_pointee_struct_layout(layout.clone());
             // A reference or box to a symbolic struct designates its whole
             // object, `sizeof(S)` bytes, inside which each field lies.
             if matches!(p.value_type, Type::Reference { .. } | Type::Box { .. })
@@ -1149,9 +1006,8 @@ fn lower_function(
                 kernel_parameter = kernel_parameter.with_fixed_reference_bounds(size);
             }
         }
-        if let Some((length, element, _)) = arrays.get(&p.name) {
-            let bytes = u32::try_from(*length * u64::from(element.byte_width()))
-                .expect("validated fixed array length");
+        if let Some(array @ ProgramType::Array(..)) = interface_type.to_kernel_type().pointee() {
+            let bytes = array.byte_width();
             parameter = parameter.with_fixed_reference_bounds(bytes);
             kernel_parameter = kernel_parameter.with_fixed_reference_bounds(bytes);
         }
@@ -1204,27 +1060,31 @@ fn lower_function(
         .filter_map(|(ordinal, local)| {
             let id = if local.name == mir.return_place {
                 let id = LocalBindingId::return_place(owner.clone());
-                if let Ok(ty) = value_program_type(&local.value_type) {
-                    id.initialize_program_type(ty);
+                if let Ok(Some(slice)) = slice_program_type(&local.value_type) {
+                    id.initialize_program_type(slice);
+                } else if let Ok(value_type) = scalar_type(&local.value_type) {
+                    id.initialize_program_type(value_type.to_kernel_type());
                 }
                 id
             } else if let Some(&ordinal) = mir.compound_literals.get(&local.name) {
                 let id = LocalBindingId::compound_literal(owner.clone(), ordinal);
                 match &local.value_type {
                     Type::Array { element, length } => {
-                        arrays::initialize_binding(&id, element, *length)?;
+                        let length = u32::try_from(*length).ok()?;
+                        let array_type = scalar_type(element).ok()?.to_kernel_type().array(length);
+                        id.initialize_program_type(array_type);
                     }
-                    Type::Record { name } => id.initialize_struct_name(name),
+                    Type::Record { name } => {
+                        id.initialize_program_type(ProgramType::struct_type(name))
+                    }
                     _ => return None,
                 }
                 id
             } else if let Some(&ordinal) = mir.borrowed_scalars.get(&local.name) {
                 LocalBindingId::temporary(owner.clone(), ordinal)
             } else if matches!(local.name, MirLocalId::Compiler(_))
-                && matches!(
-                    local.value_type,
-                    Type::Tuple { .. } | Type::ByteSlice { .. } | Type::ScalarSlice { .. }
-                )
+                && (matches!(local.value_type, Type::Tuple { .. })
+                    || local.value_type.is_wide_reference())
                 && !mir.spellings.contains_key(&local.name)
             {
                 // A tuple or slice the source does not name, as the
@@ -1246,15 +1106,21 @@ fn lower_function(
                 let ordinal = u32::try_from(ordinal).ok()?;
                 LocalBindingId::new(owner.clone(), false, ordinal, spelling)
             };
-            if id.program_type().is_none() && id.struct_name().is_none() {
+            if id.program_type().is_none() {
                 match &local.value_type {
                     Type::Array { element, length } => {
-                        let _ = arrays::initialize_binding(&id, element, *length);
+                        if let Ok(length) = u32::try_from(*length)
+                            && let Ok(element) = scalar_type(element)
+                        {
+                            id.initialize_program_type(element.to_kernel_type().array(length));
+                        }
                     }
-                    Type::Record { name } => id.initialize_struct_name(name),
+                    Type::Record { name } => {
+                        id.initialize_program_type(ProgramType::struct_type(name))
+                    }
                     other => {
-                        if let Ok(ty) = value_program_type(other) {
-                            id.initialize_program_type(ty);
+                        if let Ok(value_type) = scalar_type(other) {
+                            id.initialize_program_type(value_type.to_kernel_type());
                         }
                     }
                 }
@@ -1271,16 +1137,12 @@ fn lower_function(
         ranges: BTreeMap::new(),
         enumerate_fields: BTreeMap::new(),
         shared_array_options: BTreeMap::new(),
-        shared_scalar_slices,
         mir_chunk_iterators: BTreeMap::new(),
         chunk_options: BTreeMap::new(),
-        local_arrays: BTreeSet::new(),
         owned_locals: BTreeSet::new(),
         addressable_locals: BTreeSet::new(),
         memory_values: BTreeMap::new(),
-        slices,
-        arrays,
-        references,
+        places,
         source: &export.logical_source,
         function: &f.name,
         fields,
@@ -1289,7 +1151,6 @@ fn lower_function(
         mir_point: None,
         mir_nodes: BTreeMap::new(),
         next_result_step: std::cell::Cell::new(next_result_step),
-        step_pointee_layouts: std::cell::RefCell::new(BTreeMap::new()),
         loop_iterators: Vec::new(),
         locals,
         layouts,
@@ -1330,9 +1191,8 @@ fn lower_function(
     let body = lowered.statement;
     let regions = lowered.sites;
     let loop_iterators = std::mem::take(&mut cx.loop_iterators);
-    let step_pointee_layouts = cx.step_pointee_layouts.take();
     let mut kernel = program_function(
-        return_type.to_kernel_type(),
+        return_type.kernel_result_type(),
         &f.name,
         kernel_parameters,
         body,
@@ -1341,25 +1201,11 @@ fn lower_function(
     if let Some((_, layout)) = return_layout {
         kernel = kernel.with_return_aggregate_layout(layout.to_kernel_aggregate_layout());
     }
-    let local_records = mir
-        .locals
-        .iter()
-        .filter_map(|local| match &local.value_type {
-            Type::Record { name } => Some(
-                cx.binding(&local.name)
-                    .map(|binding| (binding, name.clone())),
-            ),
-            _ => None,
-        })
-        .collect::<Result<_, _>>()?;
     let mut lowered = ImportedFunction::external(return_type, f.name.clone(), parameters)
-        .with_local_struct_values(local_records)
-        .with_step_pointee_layouts(step_pointee_layouts)
         .with_prelowered_kernel_function(kernel)
         .with_closure_captures(f.captures)
         .with_trait_interface(f.implements.clone())
         .with_loop_iterators(loop_iterators)
-        .with_spelled_local_types(spelled_local_types(mir))
         .with_source_sites(crate::languages::interface::SourceSites {
             paths: f.sites.clone(),
             regions,
@@ -1371,34 +1217,6 @@ fn lower_function(
     }
     Ok(lowered)
 }
-/// The declared type of each local the lowering binds by its spelling
-/// alone: a source name bound once, which is no repeated name's and no
-/// parameter's: a slice's wide pointer type, a fixed scalar array's type, or
-/// a scalar's type. A local of another type has none.
-fn spelled_local_types(mir: &super::schema::MirBody) -> BTreeMap<String, ProgramType> {
-    mir.locals
-        .iter()
-        .filter(|local| !mir.spellings.contains_key(&local.name) && local.name != mir.return_place)
-        .filter_map(|local| {
-            let MirLocalId::Source(name) = &local.name else {
-                return None;
-            };
-            let ty = match &local.value_type {
-                Type::Array { element, length } => {
-                    let length = u32::try_from(*length).ok()?;
-                    if !element.is_integer() {
-                        return None;
-                    }
-                    let cell =
-                        ArrayCell::from_program_type(scalar_type(element).ok()?.to_kernel_type())?;
-                    ProgramType::Array(cell, length)
-                }
-                other => value_program_type(other).ok()?,
-            };
-            Some((name.clone(), ty))
-        })
-        .collect()
-}
 
 struct Context<'a> {
     literals: BTreeMap<u32, crate::kernel::StringLiteral>,
@@ -1406,23 +1224,25 @@ struct Context<'a> {
     /// once, by its MIR key; every other local is bound by its name.
     bindings: BTreeMap<MirLocalId, BindingName>,
     /// Expression values retained until their last read.
-    scalar_operands:
-        BTreeMap<MirLocalId, (u32, crate::languages::rust::borrow_frontiers::MirPoint)>,
+    scalar_operands: BTreeMap<
+        MirLocalId,
+        (
+            u32,
+            crate::languages::rust::borrow_frontiers::MirPoint,
+            ProgramType,
+        ),
+    >,
     /// Where each of those is declared: its binding and source statement
     /// (`Function::sites`), so `statement(i).local(word)` names it.
     declaration_sites: Vec<(BindingName, u32)>,
-    shared_array_iterators: BTreeMap<MirLocalId, shared_arrays::SliceIteratorStorage>,
+    shared_array_iterators: BTreeMap<MirLocalId, crate::languages::interface::SliceIteratorFields>,
     /// The range locals, with their element type.
     ranges: BTreeMap<MirLocalId, ranges::RangeStorage>,
     /// The count of each enumerated slice iterator and the index of each yielded Option.
     enumerate_fields: BTreeMap<MirLocalId, BindingName>,
     shared_array_options: BTreeMap<MirLocalId, shared_arrays::SliceIteratorOptionStorage>,
-    /// The scalar slice locals and parameters other than byte slices, with
-    /// their element type.
-    shared_scalar_slices: BTreeMap<MirLocalId, ProgramType>,
     mir_chunk_iterators: BTreeMap<MirLocalId, crate::languages::interface::ChunkIteratorFields>,
     chunk_options: BTreeMap<MirLocalId, chunks::ChunkOptionFields>,
-    local_arrays: BTreeSet<MirLocalId>,
     owned_locals: BTreeSet<MirLocalId>,
     /// Integer and `bool` locals, which a borrow takes the address of.
     addressable_locals: BTreeSet<MirLocalId>,
@@ -1431,10 +1251,10 @@ struct Context<'a> {
     /// these live in their object's memory, so a write through the borrow
     /// is the value later reads see.
     memory_values: BTreeMap<MirLocalId, ProgramType>,
-    /// The byte slice locals and parameters, and whether each is shared.
-    slices: BTreeMap<MirLocalId, bool>,
-    arrays: BTreeMap<MirLocalId, (u64, ProgramType, bool)>,
-    references: BTreeMap<MirLocalId, bool>,
+    /// The declared types and read-only qualifiers of references and
+    /// addressable arrays. A fixed bound belongs to the array node, including
+    /// when that array is behind a reference.
+    places: BTreeMap<MirLocalId, (ProgramType, bool)>,
     source: &'a str,
     function: &'a str,
     fields: &'a BTreeMap<(&'a str, &'a str), (crate::kernel::LayoutOffset, ProgramType)>,
@@ -1443,8 +1263,6 @@ struct Context<'a> {
     mir_point: Option<super::borrow_frontiers::MirPoint>,
     mir_nodes: BTreeMap<usize, usize>,
     next_result_step: std::cell::Cell<u32>,
-    /// The record each staged reference operand points at, by its step.
-    step_pointee_layouts: std::cell::RefCell<BTreeMap<u32, crate::kernel::AggregateLayout>>,
     /// The iterator each loop advances, by loop index in preorder.
     loop_iterators: Vec<Option<crate::languages::interface::RustLoopIterator>>,
     locals: BTreeSet<MirLocalId>,
@@ -1453,6 +1271,23 @@ struct Context<'a> {
     functions: &'a BTreeMap<&'a str, &'a Function>,
 }
 impl<'ctx> Context<'ctx> {
+    fn slice_reference(&self, name: &MirLocalId) -> Option<(ProgramType, bool)> {
+        self.places
+            .get(name)
+            .copied()
+            .filter(|(ty, _)| ty.is_slice_pointer())
+    }
+
+    fn is_local_array(&self, name: &MirLocalId) -> bool {
+        matches!(self.places.get(name), Some((ProgramType::Array(..), _)))
+    }
+
+    fn array_parts(&self, name: &MirLocalId) -> Option<(u64, ProgramType, bool)> {
+        let &(ty, constant) = self.places.get(name)?;
+        let (element, length) = ty.pointee().unwrap_or(ty).array_parts()?;
+        Some((length.into(), element, constant))
+    }
+
     /// The kernel binding of the local `name`.
     fn binding(&self, name: &MirLocalId) -> Result<BindingName, String> {
         self.bindings
@@ -1594,69 +1429,25 @@ impl<'ctx> Context<'ctx> {
                 program_typed_store(address, value, value_type),
             ));
         }
-        // A slice a call returns is one wide value, assigned as it is, and
-        // so is its reborrow; a body reads a returned `&str` as its bytes.
-        let e = match e {
-            E::Borrow { place, value_type }
-                if matches!(place.as_ref(), E::CallResult { .. })
-                    && slice_program_type(value_type)?.is_some() =>
-            {
-                place.as_ref()
-            }
-            e => e,
-        };
-        if let E::CallResult { function, .. } = e
-            && (self.slices.contains_key(name) || self.shared_scalar_slices.contains_key(name))
-        {
-            let value = self.expr(e)?;
-            let string = matches!(function, MirCallee::Direct(callee)
-                if self.functions.get(callee.as_str()).map(|f| &f.return_type)
-                    == Some(&Type::StrSlice));
-            return Ok(program_assign(
-                self.binding(name)?,
-                if string {
-                    crate::kernel::program_expression::cast(value, BYTE_SLICE)
-                } else {
-                    value
-                },
-            ));
-        }
-        if let Some(expected) = self.shared_scalar_slices.get(name).copied() {
-            let (pointer, source_length, element) = self.indexed_parts(e)?;
-            if element != expected {
-                return Err("shared scalar slice assignment element mismatch".into());
-            }
-            return Ok(program_assign(
-                self.binding(name)?,
-                ProgramExpression::SliceFromRawParts {
-                    data: Box::new(pointer),
-                    count: Box::new(source_length),
-                },
-            ));
-        }
-        if self.local_arrays.contains(name) {
-            let (length, element, _) = self.arrays[name];
-            return self.assign_array(self.array_pointer(name)?, element, length, e);
-        }
-        if let Some(constant) = self.slices.get(name).copied() {
-            let checks = self.chunk_slice_checks(e)?;
-            let (pointer, length) = self.slice_parts(e)?;
+        if let Some((ty, constant)) = self.slice_reference(name) {
+            let (checks, value) = self.wide_operand(e, ty, constant)?;
             return Ok(program_seq(
                 checks,
-                program_assign(
-                    self.binding(name)?,
-                    slice_value(pointer, ProgramType::UInt8Pointer, length, constant),
-                ),
+                program_assign(self.binding(name)?, value),
             ));
         }
-        if let Some((length, element, constant)) = self.arrays.get(name).copied() {
-            let (pointer, _) = self.array_source(
-                e,
-                length,
-                || Ok(element),
-                "fixed array assignment disagrees with destination",
-            )?;
-            let pointer_type = arrays::pointer_type(element)?;
+        if self.is_local_array(name) {
+            let (length, element, _) = self.array_parts(name).expect("array local");
+            return self.assign_array(self.array_pointer(name)?, element, length, e);
+        }
+        if let Some((length, element, constant)) = self.array_parts(name) {
+            let (pointer, source_length, source_element) = self.indexed_parts(e)?;
+            if source_length != crate::kernel::program_expression::uint64_literal(length)
+                || source_element != element
+            {
+                return Err("fixed array assignment disagrees with destination".into());
+            }
+            let pointer_type = self.places[name].0;
             return Ok(program_assign(
                 self.binding(name)?,
                 reference_view(pointer, pointer_type, false, constant),
@@ -1736,92 +1527,50 @@ impl<'ctx> Context<'ctx> {
         if types.len() != args.len() {
             return Err("Rust call argument count disagrees with callee".into());
         }
-        // Each argument contributes one value. Scalars still need a capture
-        // decision once the work of all later arguments is known.
-        let mut pieces = Vec::with_capacity(args.len());
-        for (argument, value_type) in args.iter().zip(types) {
-            if matches!(value_type, Type::Record { .. }) {
-                let value = match argument {
-                    E::Local { name } if self.owned_locals.contains(name) => {
-                        crate::kernel::program_expression::variable(self.binding(name)?)
-                    }
-                    E::CallResult { keeps: false, .. } => self.expr(argument)?,
-                    _ => return Err("owned call operand has no supported value".into()),
-                };
-                pieces.push((program_skip(), value, None));
-                continue;
-            }
-            if let E::CallResult { .. } = argument
-                && slice_program_type(value_type)?.is_some()
-            {
-                let (checks, value) = self.slice_operand(argument, value_type)?;
-                pieces.push((checks, value, None));
-                continue;
-            }
-            // Capture the data pointer before the length, then pass one wide value.
-            let (pointer, length, mutable, element) = match value_type {
-                Type::ByteSlice { .. } | Type::StrSlice => {
-                    let (pointer, length) = self.slice_parts(argument)?;
-                    (
-                        pointer,
-                        length,
-                        matches!(value_type, Type::ByteSlice { mutable: true }),
-                        Box::new(Type::U8),
-                    )
-                }
-                Type::ScalarSlice { element, mutable } => {
-                    let (pointer, length, actual) = self.indexed_parts(argument)?;
-                    if actual != scalar_type(element)?.to_kernel_type() {
-                        return Err("Rust scalar slice call element mismatch".into());
-                    }
-                    (pointer, length, *mutable, element.clone())
-                }
-                _ => {
-                    let (prefix, value) = self.prepared_expr(argument)?;
-                    pieces.push((prefix, value, Some(value_type)));
-                    continue;
-                }
+        // Each argument's own work, and the values it passes, or the scalar
+        // value it still has to pass once every argument's work is known.
+        // Every argument occupies one slot, including a wide reference.
+        // Its data and count are captured at the same evaluation point.
+        let mut pieces = Vec::with_capacity(types.len());
+        for (argument, ty) in args.iter().zip(types) {
+            let (prefix, value) = match &ty {
+                Type::Record { .. } => (
+                    program_skip(),
+                    match argument {
+                        E::Local { name } if self.owned_locals.contains(name) => {
+                            crate::kernel::program_expression::variable(self.binding(name)?)
+                        }
+                        E::CallResult { keeps: false, .. } => self.expr(argument)?,
+                        _ => return Err("owned call operand has no supported value".into()),
+                    },
+                ),
+                _ if ty.is_wide_reference() => self.slice_operand(argument, &ty)?,
+                _ => self.prepared_expr(argument)?,
             };
-            let (capture_pointer, pointer) = self.capture_operand(
-                pointer,
-                &Type::Reference {
-                    mutable,
-                    pointee: element,
-                },
-            )?;
-            let (capture_length, length) = self.capture_operand(length, &Type::Usize)?;
-            let checks = program_seq(program_skip(), program_seq(capture_pointer, capture_length));
-            let mut slice = ProgramExpression::SliceFromRawParts {
-                data: Box::new(pointer),
-                count: Box::new(length),
-            };
-            if *value_type == Type::StrSlice {
-                slice = crate::kernel::program_expression::cast(
-                    slice,
-                    ProgramType::SlicePointer(crate::kernel::SliceElement::Str),
-                );
-            }
-            pieces.push((checks, slice, None));
+            pieces.push((prefix, value, ty));
         }
         // The call reads its arguments after all of their work, so a local or
         // a literal is passed as itself only when no later work could change
         // it; any other value is captured where its own work ends.
         let last_effect = pieces.iter().rposition(|(prefix, _, _)| !no_effect(prefix));
         let mut checks = program_skip();
-        let mut values = Vec::with_capacity(pieces.len());
-        for (index, (prefix, value, pending)) in pieces.into_iter().enumerate() {
+        let mut values = Vec::new();
+        for (index, (prefix, value, value_type)) in pieces.into_iter().enumerate() {
+            let stable = last_effect.is_none_or(|last| index > last);
             checks = program_seq(checks, prefix);
-            let Some(value_type) = pending else {
+            if matches!(value_type, Type::Record { .. })
+                || (value_type.is_wide_reference()
+                    && (stable || matches!(value, ProgramExpression::StepResult { .. })))
+            {
                 values.push(value);
                 continue;
-            };
-            let stable = last_effect.is_none_or(|last| index > last);
+            }
             let reference = matches!(value_type, Type::Reference { .. });
             let (capture, value) =
                 if !reference && matches!(value, ProgramExpression::StepResult { .. }) {
                     (program_skip(), value)
                 } else if stable && !reference && direct_operand(&value) {
-                    let interface_type = scalar_type(value_type)?.to_kernel_type();
+                    let interface_type = scalar_type(&value_type)?.to_kernel_type();
                     (
                         program_skip(),
                         crate::kernel::program_expression::cast(value, interface_type),
@@ -1829,14 +1578,14 @@ impl<'ctx> Context<'ctx> {
                 } else if stable && reference && borrowed_local(&value) {
                     // A borrow of a local, or a reference a local holds, is
                     // read once, by the call, so its view is formed there.
-                    let interface_type = scalar_type(value_type)?.to_kernel_type();
+                    let interface_type = scalar_type(&value_type)?.to_kernel_type();
                     let constant = matches!(value_type, Type::Reference { mutable: false, .. });
                     (
                         program_skip(),
                         reference_view(value, interface_type, false, constant),
                     )
                 } else {
-                    self.capture_operand(value, value_type)?
+                    self.capture_operand(value, &value_type)?
                 };
             checks = program_seq(checks, capture);
             values.push(value);
@@ -1874,14 +1623,6 @@ impl<'ctx> Context<'ctx> {
         let step = self.result_step();
         let interface_type = scalar_type(value_type)?.to_kernel_type();
         let constant = matches!(value_type, Type::Reference { mutable: false, .. });
-        if let Type::Reference { pointee, .. } = value_type
-            && let Type::Record { name } = pointee.as_ref()
-            && let Some(layout) = self.layouts.get(name)
-        {
-            self.step_pointee_layouts
-                .borrow_mut()
-                .insert(step, layout.to_kernel_aggregate_layout());
-        }
         let expression = if matches!(value_type, Type::Reference { .. }) {
             reference_view(value, interface_type, false, constant)
         } else {
@@ -1908,11 +1649,16 @@ impl<'ctx> Context<'ctx> {
             .functions
             .get(function)
             .ok_or("Rust closure instance of an unknown closure")?;
-        let Type::FnPointer { parameters, result } = value_type else {
+        let Some((parameters, result)) = value_type.callback() else {
             return Err("Rust closure instance requires a callable type".into());
         };
         if closure.captures != captures.len()
-            || !matches_signature(closure, captures.len(), parameters, result)
+            || closure.return_type != *result
+            || closure.parameters.len() != closure.captures + parameters.len()
+            || closure.parameters[closure.captures..]
+                .iter()
+                .zip(parameters)
+                .any(|(parameter, expected)| parameter.value_type != *expected)
         {
             return Err(format!(
                 "Rust closure instance of `{function}` does not have the closure's type"
@@ -1963,7 +1709,7 @@ impl<'ctx> Context<'ctx> {
                 let [field] = fields.as_slice() else {
                     return Err("Some requires one string slice".into());
                 };
-                let (checks, value) = self.slice_operand(field, &Type::StrSlice)?;
+                let (checks, value) = self.slice_operand(field, &Type::str_ref())?;
                 Ok((checks, enum_construct(name, variant, [Ok(value)])?))
             }
             E::TupleConstruct { components, fields } => self.prepared_tuple(components, fields),
@@ -2112,138 +1858,103 @@ impl<'ctx> Context<'ctx> {
     pub(super) fn shared_byte_slice(&self, slice: &E) -> bool {
         match slice {
             E::StringLiteral { .. } | E::ArrayToSlice { mutable: false, .. } => true,
-            slice if tuples::shared_slice_component(slice) => true,
+            slice
+                if tuples::slice_component(slice).is_some_and(|ty| {
+                    ty.is_str_ref() || matches!(ty.as_slice_ref(), Some((Type::U8, false)))
+                }) =>
+            {
+                true
+            }
             slice => shared_slice_local(slice)
-                .is_some_and(|name| self.slices.get(name).is_some_and(|constant| *constant)),
+                .is_some_and(|name| self.slice_reference(name) == Some((byte_slice(), true))),
         }
     }
 
-    fn slice_parts(&mut self, e: &E) -> Result<(ProgramExpression, ProgramExpression), String> {
-        if let E::StringLiteral { ordinal, text } = e {
-            let literal = self.literals.entry(*ordinal).or_insert_with(|| {
-                let id = crate::kernel::StringLiteralId::new(self.function, *ordinal)
-                    .with_source(self.source);
-                crate::kernel::StringLiteral::from_bytes(id, text.as_bytes().to_vec())
-            });
-            return Ok((
-                ProgramExpression::StringLiteral(literal.identity().clone()),
-                crate::kernel::program_expression::uint64_literal(text.len() as u64),
-            ));
-        }
-        if let E::ChunkOptionSlice { option } = e {
-            return Ok(slice_components(
-                crate::kernel::program_expression::variable(&self.chunk_option(option)?.slice),
-            ));
-        }
-        if let E::Borrow {
-            place,
-            value_type: Type::ByteSlice { mutable },
-        } = e
-        {
-            // A reborrow of a tuple's slice component, `&*pair.0`, reads
-            // the component in place; a mutable one needs a mutable
-            // component.
-            if tuples::slice_component(place) {
-                if *mutable && tuples::shared_slice_component(place) {
-                    return Err("mutable slice reborrow requires a mutable source".into());
+    /// Preserve the wide value while moving, reborrowing and passing it.
+    /// A conversion of a fixed array introduces a count; indexing and
+    /// selecting a subrange are the operations that need the parts.
+    fn wide_operand(
+        &mut self,
+        e: &E,
+        ty: ProgramType,
+        constant: bool,
+    ) -> Result<(ProgramStatement, ProgramExpression), String> {
+        use crate::kernel::program_expression::variable;
+        let (value, actual, shared) = match e {
+            E::StringLiteral { .. } => (self.expr(e)?, ProgramType::Str.ptr(), true),
+            E::Local { name } => {
+                let (actual, shared) = self
+                    .slice_reference(name)
+                    .ok_or("unknown Rust slice reference")?;
+                (variable(self.binding(name)?), actual, shared)
+            }
+            E::Borrow { place, value_type } if value_type.is_wide_reference() => {
+                let shared = matches!(value_type, Type::Reference { mutable: false, .. });
+                if scalar_type(value_type)?.to_kernel_type() != ty || (shared && !constant) {
+                    return Err("Rust slice reborrow type mismatch".into());
                 }
-                return self.slice_parts(place);
+                return self.wide_operand(place, ty, shared);
             }
-            let E::Local { name } = place.as_ref() else {
-                return Err("slice reborrow requires a slice local".into());
-            };
-            if *mutable && self.slices.get(name).is_none_or(|constant| *constant) {
-                return Err("mutable slice reborrow requires a mutable source".into());
+            E::TupleField { .. } if let Some(ty) = tuples::slice_component(e) => {
+                let actual = scalar_type(ty)?.to_kernel_type();
+                (
+                    self.expr(e)?,
+                    actual,
+                    ty.is_str_ref() || ty.is_shared_slice(),
+                )
             }
-            return self.slice_parts(place);
-        }
-        if let E::ChunkRemainder { iterator } = e {
-            return Ok(slice_components(
-                crate::kernel::program_expression::variable(
-                    &self.chunk_iterator(iterator)?.remainder,
-                ),
-            ));
-        }
-        if let E::ArrayToSlice { array, mutable } = e {
-            let (pointer, length, element) = self.indexed_parts(array)?;
-            if element != ProgramType::UInt8 {
-                return Err("array coercion requires u8 elements".into());
+            E::ChunkOptionSlice { option } => (
+                variable(&self.chunk_option(option)?.slice),
+                byte_slice(),
+                true,
+            ),
+            E::ChunkRemainder { iterator } => (
+                variable(&self.chunk_iterator(iterator)?.remainder),
+                byte_slice(),
+                true,
+            ),
+            E::ArrayToSlice { array, mutable } => {
+                let (pointer, length, element) = self.indexed_parts(array)?;
+                if *mutable && self.array_source_is_constant(array)? {
+                    return Err("mutable array coercion requires a mutable source".into());
+                }
+                (
+                    slice_value(pointer, element.ptr(), length, !mutable),
+                    element.slice().ptr(),
+                    !mutable,
+                )
             }
-            let constant = self.array_source_is_constant(array)?;
-            if *mutable && constant {
-                return Err("mutable array coercion requires a mutable source".into());
-            }
-            return Ok((pointer, length));
-        }
-        // Tuple components and the string in Some(rest) carry the same
-        // wide pointer as a slice local.
-        if tuples::slice_component(e)
-            || matches!(e, E::EnumField { name, variant, index: 0, .. }
-                if *name == super::names::option_type_name("&str") && variant == "Some")
-        {
-            return Ok(slice_components(self.expr(e)?));
-        }
-        let E::Local { name } = e else {
-            return Err("slice values must be local slice references".into());
+            E::CallResult { .. } => return Ok((program_skip(), self.expr(e)?)),
+            _ => return Err("expected a Rust slice value".into()),
         };
-        if !self.slices.contains_key(name) {
-            return Err("unknown Rust slice reference".into());
+        if ty != actual {
+            return Err("Rust slice element mismatch".into());
         }
-        Ok(slice_components(
-            crate::kernel::program_expression::variable(self.binding(name)?),
-        ))
+        if shared && !constant {
+            return Err("mutable slice reborrow requires a mutable source".into());
+        }
+        let value = if constant && !shared {
+            reference_view(value, ty, false, true)
+        } else {
+            value
+        };
+        Ok((self.chunk_slice_checks(e)?, value))
     }
-    /// The one wide value the slice expression `e` gives at the slice type
-    /// `value_type`, with the checks reading it owes: a call's slice result
-    /// as the call returned it, any other slice built from the data pointer
-    /// and count it reads (`design/rust-slice-values.md`, step 3c). A body
-    /// reads a `&str` as its bytes, so a string slice is cast to `str`.
+
     pub(super) fn slice_operand(
         &mut self,
         e: &E,
         value_type: &Type,
     ) -> Result<(ProgramStatement, ProgramExpression), String> {
-        let slice_type =
-            slice_program_type(value_type)?.ok_or("a slice operand has a slice type")?;
-        let (checks, value) = match (e, value_type) {
-            (E::CallResult { .. }, _) => (program_skip(), self.expr(e)?),
-            (_, Type::ScalarSlice { element, .. }) => {
-                let (pointer, length, actual) = self.indexed_parts(e)?;
-                if actual != scalar_type(element)?.to_kernel_type() {
-                    return Err("Rust scalar slice element mismatch".into());
-                }
-                (
-                    program_skip(),
-                    ProgramExpression::SliceFromRawParts {
-                        data: Box::new(pointer),
-                        count: Box::new(length),
-                    },
-                )
-            }
-            _ => {
-                let checks = self.chunk_slice_checks(e)?;
-                let constant = value_type != &(Type::ByteSlice { mutable: true });
-                let (pointer, length) = self.slice_parts(e)?;
-                (
-                    checks,
-                    slice_value(pointer, ProgramType::UInt8Pointer, length, constant),
-                )
-            }
-        };
-        Ok((
-            checks,
-            if *value_type == Type::StrSlice {
-                crate::kernel::program_expression::cast(value, slice_type)
-            } else {
-                value
-            },
-        ))
+        let ty = slice_program_type(value_type)?.ok_or("a slice operand has a slice type")?;
+        let constant = matches!(value_type, Type::Reference { mutable: false, .. });
+        self.wide_operand(e, ty, constant)
     }
+
     fn array_source_is_constant(&self, e: &E) -> Result<bool, String> {
         match e {
             E::Local { name } => self
-                .arrays
-                .get(name)
+                .array_parts(name)
                 .map(|a| a.2)
                 .ok_or("unknown array source".into()),
             E::Deref { reference, .. } => self.array_source_is_constant(reference),
@@ -2251,9 +1962,9 @@ impl<'ctx> Context<'ctx> {
                 E::Local { name } if self.owned_locals.contains(name) => Ok(false),
                 E::Deref { reference, .. } => match reference.as_ref() {
                     E::Local { name } => self
-                        .references
+                        .places
                         .get(name)
-                        .copied()
+                        .map(|(_, constant)| *constant)
                         .ok_or("unknown record reference".into()),
                     _ => Err("array field requires a record reference local".into()),
                 },
@@ -2270,8 +1981,39 @@ impl<'ctx> Context<'ctx> {
         &mut self,
         e: &E,
     ) -> Result<(ProgramExpression, ProgramExpression, ProgramType), String> {
+        match self.indexed_source(e)? {
+            IndexedSource::Slice(value, ty) => {
+                let (data, length) = slice_components(value);
+                Ok((data, length, ty.slice_element().expect("wide reference")))
+            }
+            IndexedSource::Array {
+                pointer,
+                length,
+                element,
+            } => Ok((
+                pointer,
+                crate::kernel::program_expression::uint64_literal(length),
+                element,
+            )),
+        }
+    }
+
+    fn indexed_source(&mut self, e: &E) -> Result<IndexedSource, String> {
+        use crate::kernel::program_expression::variable;
         match e {
+            E::StringLiteral { .. } => {
+                Ok(IndexedSource::Slice(self.expr(e)?, ProgramType::Str.ptr()))
+            }
             E::Borrow { place, value_type } => {
+                if value_type.is_wide_reference() {
+                    let ty = scalar_type(value_type)?.to_kernel_type();
+                    let constant = matches!(value_type, Type::Reference { mutable: false, .. });
+                    let (checks, value) = self.wide_operand(place, ty, constant)?;
+                    if !no_effect(&checks) {
+                        return Err("a guarded slice must be bound before indexing".into());
+                    }
+                    return Ok(IndexedSource::Slice(value, ty));
+                }
                 if matches!(value_type, Type::Reference { mutable: true, .. })
                     && self.array_source_is_constant(place)?
                 {
@@ -2279,66 +2021,61 @@ impl<'ctx> Context<'ctx> {
                         "mutable array field borrow requires a mutable record reference".into(),
                     );
                 }
-                self.indexed_parts(place)
+                self.indexed_source(place)
             }
-            E::Deref { reference, .. } => self.indexed_parts(reference),
-            // A tuple's slice component of another integer element, a half
-            // of `split_at` of a `&[u32]`, is read in place at its element,
-            // as a byte slice component is.
-            E::TupleField { .. } if let Some(element) = tuples::scalar_slice_component(e) => {
-                let element = scalar_type(element)?.to_kernel_type();
-                let (pointer, length) = slice_components(self.expr(e)?);
-                Ok((pointer, length, element))
-            }
-            E::Local { name } if self.shared_scalar_slices.contains_key(name) => {
-                let element = self.shared_scalar_slices[name];
-                let (pointer, length) = slice_components(
-                    crate::kernel::program_expression::variable(self.binding(name)?),
-                );
-                Ok((pointer, length, element))
+            E::Deref { reference, .. } => self.indexed_source(reference),
+            E::TupleField { .. } if let Some(ty) = tuples::slice_component(e) => Ok(
+                IndexedSource::Slice(self.expr(e)?, scalar_type(ty)?.to_kernel_type()),
+            ),
+            E::Local { name } if let Some((ty, _)) = self.slice_reference(name) => {
+                Ok(IndexedSource::Slice(variable(self.binding(name)?), ty))
             }
             E::ArrayToSlice {
                 array,
                 mutable: false,
-            } => self.indexed_parts(array),
-            E::Local { name } if self.arrays.contains_key(name) => {
-                let (length, element, _) = self.arrays[name];
-                Ok((
-                    self.array_pointer(name)?,
-                    crate::kernel::program_expression::uint64_literal(length),
+            } => self.indexed_source(array),
+            E::Local { name } if let Some((length, element, _)) = self.array_parts(name) => {
+                Ok(IndexedSource::Array {
+                    pointer: self.array_pointer(name)?,
+                    length,
                     element,
-                ))
+                })
             }
             E::Field { record, field, .. } => {
                 let (_, ty) = *self
                     .fields
                     .get(&(record.as_str(), field.as_str()))
                     .ok_or("unknown Rust array field")?;
-                let (element, length) =
-                    array_field_parts(ty).ok_or("indexed Rust field is not a scalar array")?;
+                let (element, length) = ty
+                    .array_parts()
+                    .ok_or("indexed Rust field is not a scalar array")?;
                 let constant = self.array_source_is_constant(e)?;
-                let pointer_type = arrays::pointer_type(element)?;
-                let pointer = self.address(e)?;
-                Ok((
-                    reference_view(pointer, pointer_type, false, constant),
-                    crate::kernel::program_expression::uint64_literal(u64::from(length)),
+                let pointer = reference_view(self.address(e)?, element.ptr(), false, constant);
+                Ok(IndexedSource::Array {
+                    pointer,
+                    length: u64::from(length),
                     element,
-                ))
+                })
             }
-            _ => {
-                let (pointer, length) = self.slice_parts(e)?;
-                Ok((pointer, length, ProgramType::UInt8))
-            }
+            E::ChunkRemainder { iterator } => Ok(IndexedSource::Slice(
+                variable(&self.chunk_iterator(iterator)?.remainder),
+                byte_slice(),
+            )),
+            E::ChunkOptionSlice { option } => Ok(IndexedSource::Slice(
+                variable(&self.chunk_option(option)?.slice),
+                byte_slice(),
+            )),
+            _ => Err("expected an array or a slice to index".into()),
         }
     }
     fn array_pointer(&self, name: &MirLocalId) -> Result<ProgramExpression, String> {
-        let (_, element, constant) = self.arrays.get(name).ok_or("unknown fixed array")?;
-        let pointer_type = arrays::pointer_type(*element)?;
+        let (_, element, constant) = self.array_parts(name).ok_or("unknown fixed array")?;
+        let pointer_type = element.ptr();
         Ok(reference_view(
             crate::kernel::program_expression::variable(self.binding(name)?),
             pointer_type,
             false,
-            *constant,
+            constant,
         ))
     }
     fn prepared_address(&mut self, e: &E) -> Result<(ProgramStatement, ProgramExpression), String> {
@@ -2358,11 +2095,8 @@ impl<'ctx> Context<'ctx> {
                                 observe_operand(index.clone()),
                                 length,
                             ),
-                            if tuples::slice_component(slice)
-                                || tuples::scalar_slice_component(slice).is_some()
-                                || matches!(slice.as_ref(), E::Local { name }
-                                if self.slices.contains_key(name)
-                                    || self.shared_scalar_slices.contains_key(name))
+                            if tuples::slice_component(slice).is_some()
+                                || matches!(slice.as_ref(), E::Local { name } if self.slice_reference(name).is_some())
                             {
                                 "Rust slice index panic check"
                             } else {
@@ -2391,7 +2125,7 @@ impl<'ctx> Context<'ctx> {
     }
     fn address(&mut self, e: &E) -> Result<ProgramExpression, String> {
         match e {
-            E::Local { name } if self.local_arrays.contains(name) => self.array_pointer(name),
+            E::Local { name } if self.is_local_array(name) => self.array_pointer(name),
             E::Deref { reference, .. } => self.expr(reference),
             E::Field {
                 base,
@@ -2408,12 +2142,9 @@ impl<'ctx> Context<'ctx> {
                     pointer, offset,
                 ))
             }
-            E::Local { name } if self.owned_locals.contains(name) => {
-                Ok(crate::kernel::program_expression::cast(
-                    crate::kernel::program_expression::variable(self.binding(name)?),
-                    ProgramType::Int32Pointer,
-                ))
-            }
+            E::Local { name } if self.owned_locals.contains(name) => Ok(
+                crate::kernel::program_expression::variable(self.binding(name)?),
+            ),
             E::Local { name } if self.addressable_locals.contains(name) => {
                 Ok(ProgramExpression::AddressOf(Box::new(
                     crate::kernel::program_expression::variable(self.binding(name)?),
@@ -2427,7 +2158,7 @@ impl<'ctx> Context<'ctx> {
                 };
                 Ok(crate::kernel::program_expression::cast(
                     crate::kernel::program_expression::variable(self.binding(name)?),
-                    ProgramType::PointerTo(crate::kernel::Pointee::Parameter(value_type)),
+                    ProgramType::Parameter(value_type).ptr(),
                 ))
             }
             _ => Err("only reference-backed Rust places can be borrowed or stored".into()),
@@ -2564,21 +2295,28 @@ impl<'ctx> Context<'ctx> {
                 }
                 _ => Err("signed literal needs a signed Rust type".into()),
             },
-            E::StringLiteral { .. } => {
-                let (pointer, length) = self.slice_parts(e)?;
-                Ok(slice_value(
-                    pointer,
-                    ProgramType::UInt8Pointer,
-                    length,
+            E::StringLiteral { ordinal, text } => {
+                let literal = self.literals.entry(*ordinal).or_insert_with(|| {
+                    let id = crate::kernel::StringLiteralId::new(self.function, *ordinal)
+                        .with_source(self.source);
+                    crate::kernel::StringLiteral::from_bytes(id, text.as_bytes().to_vec())
+                });
+                // A literal carries the UTF-8 guarantee. Build its byte range
+                // once and retain both parts when giving it its `&str` type.
+                let bytes = slice_value(
+                    ProgramExpression::StringLiteral(literal.identity().clone()),
+                    ProgramType::UInt8.ptr(),
+                    program_expression::uint64_literal(text.len() as u64),
                     true,
-                ))
+                );
+                Ok(reference_view(bytes, ProgramType::Str.ptr(), false, true))
             }
             E::Boolean { value } => Ok(crate::kernel::program_expression::int32_literal(
                 u32::from(*value),
             )),
             E::NoneBox => Ok(crate::kernel::program_expression::cast(
                 crate::kernel::program_expression::int32_literal(0),
-                ProgramType::Int32Pointer,
+                ProgramType::Opaque.ptr(),
             )),
             E::IntegerFrom {
                 value,
@@ -2589,7 +2327,7 @@ impl<'ctx> Context<'ctx> {
                 integer_from(value, source_type, value_type)
             }
             E::Local { name } if self.scalar_operands.contains_key(name) => {
-                let (step, last_use) = self.scalar_operands[name];
+                let (step, last_use, _) = self.scalar_operands[name];
                 Ok(ProgramExpression::StepResult {
                     step,
                     origin: crate::kernel::StepOrigin::Value("Rust operand"),
@@ -2619,7 +2357,7 @@ impl<'ctx> Context<'ctx> {
                     && self
                         .fields
                         .get(&(record.as_str(), field.as_str()))
-                        .is_some_and(|(_, ty)| array_field_parts(*ty).is_some())
+                        .is_some_and(|(_, ty)| ty.array_parts().is_some())
                     && matches!(value_type, Type::Reference { mutable: true, .. })
                     && self.array_source_is_constant(place)?
                 {
@@ -2644,7 +2382,7 @@ impl<'ctx> Context<'ctx> {
             )),
             E::Deref { .. } | E::Field { .. } => {
                 let value_type = self.place_type(e)?;
-                if array_field_parts(value_type).is_some() {
+                if value_type.array_parts().is_some() {
                     return Err("array fields must be borrowed or indexed; owned field copies are unsupported".into());
                 }
                 let pointer = self.address(e)?;
@@ -2674,7 +2412,7 @@ impl<'ctx> Context<'ctx> {
                     .functions
                     .get(function.as_str())
                     .ok_or("Rust function pointer to an unknown function")?;
-                let Type::FnPointer { parameters, result } = value_type else {
+                let Some((parameters, result)) = value_type.callback() else {
                     return Err("Rust function address requires a function-pointer type".into());
                 };
                 if !matches_signature(target, 0, parameters, result) {

@@ -16,14 +16,28 @@ fn thin_of(id: u64, program_type: ProgramType) -> Pointer {
 }
 
 fn thin(id: u64) -> Pointer {
-    thin_of(id, ProgramType::UInt8Pointer)
+    thin_of(id, ProgramType::UInt8.ptr())
 }
 
 fn named_slice(id: u64) -> ProgramValue {
-    crate::kernel::symbolic_call_result(
-        ProgramType::SlicePointer(SliceElement::UInt8),
-        Variable(id),
-    )
+    crate::kernel::symbolic_call_result(ProgramType::UInt8.slice().ptr(), Variable(id))
+}
+
+#[test]
+fn pointer_predicate_selector_keeps_the_wide_type_and_abstracts_the_value() {
+    let _session = VerificationSession::enter();
+    let selector = |value: ProgramValue| {
+        crate::kernel::proof::fact_keys::pointer_predicate_selector(&Proposition::Predicate {
+            name: "observe".into(),
+            arguments: vec![Term::ProgramValue(value.into())],
+        })
+        .unwrap()
+    };
+    let bytes = selector(named_slice(975_100));
+    assert_eq!(bytes, selector(named_slice(975_101)));
+    assert_ne!(bytes, selector(ProgramValue::Pointer(thin(975_100))));
+    let text = crate::kernel::symbolic_call_result(ProgramType::Str.ptr(), Variable(975_100));
+    assert_ne!(bytes, selector(text));
 }
 
 fn value(value: ProgramValue) -> Box<ProgramExpression> {
@@ -204,7 +218,7 @@ fn slice_operations_refuse_operands_of_the_wrong_kind() {
     );
     assert_eq!(
         evaluated(&from_raw_parts(
-            pointer(&thin_of(975_024, ProgramType::VoidPointer)),
+            pointer(&thin_of(975_024, ProgramType::Void.ptr())),
             value(ProgramValue::UInt64(
                 crate::kernel::RetainedUInt64::from_test_root(count(975_025))
             ))
@@ -228,7 +242,7 @@ fn slice_operations_refuse_operands_of_the_wrong_kind() {
 #[test]
 fn a_slice_data_pointer_steps_by_its_element() {
     let _session = VerificationSession::enter();
-    let data = thin_of(975_030, ProgramType::UInt32Pointer);
+    let data = thin_of(975_030, ProgramType::UInt32.ptr());
     let slice = data.clone().with_element_count(count(975_031));
     let one = value(crate::kernel::test_terms::int32_literal_value(1));
     let through_slice = ProgramExpression::Add(

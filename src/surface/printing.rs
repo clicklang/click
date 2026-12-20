@@ -1964,7 +1964,7 @@ mod tests {
             };
             **expression = ProgramExpression::value(ProgramValue::typed_pointer(
                 Address::null(),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             ));
 
             let source = source_click_proposition(proposition);
@@ -2126,9 +2126,10 @@ mod tests {
 
     #[test]
     fn a_read_through_a_checked_object_address_spells_the_original_place() {
-        let address = ProgramExpression::CheckedObjectAddress(Box::new(
-            ProgramExpression::Variable("value".into()),
-        ));
+        let address = ProgramExpression::CheckedObjectAddress(
+            crate::kernel::ObjectExtent::FromType,
+            Box::new(ProgramExpression::Variable("value".into())),
+        );
         let zero = ProgramExpression::value(crate::kernel::test_terms::int32_literal_value(0));
         // Call substitution retains a Surface index; lowered C expressions
         // can also carry the read. Both must print the original lvalue.
@@ -2169,7 +2170,6 @@ mod tests {
     fn array_field_read_through_an_erased_pointer_keeps_its_element_type() {
         let read = SyntaxTerm::Index(
             Box::new(SyntaxTerm::Field {
-                pointee_struct: None,
                 base: Box::new(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                     "p".into(),
                 ))),
@@ -2180,7 +2180,7 @@ mod tests {
                         pointer: Box::new(ProgramExpression::Variable("p".into())),
                         bytes: 4.into(),
                     }),
-                    value_type: ProgramType::Array(crate::kernel::ArrayCell::UInt32, 3),
+                    value_type: ProgramType::UInt32.array(3),
                     volatile: false,
                     pointee_constant: false,
                     access_class: None,

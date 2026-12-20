@@ -260,8 +260,8 @@ fn cells_definition() -> Vec<CompositeResourceDefinition> {
     vec![CompositeResourceDefinition::new(
         "cells",
         vec![
-            program_parameter("data", ProgramType::Int32Pointer),
-            program_parameter("occupied", ProgramType::Int32Pointer),
+            program_parameter("data", ProgramType::Int32.ptr()),
+            program_parameter("occupied", ProgramType::Int32.ptr()),
             program_parameter("capacity", ProgramType::Int32),
         ],
         None,
@@ -298,7 +298,7 @@ fn indexed_slots_use_the_selected_clause_across_states() {
                     MachineIntegerType::Int32,
                     ProgramPoint::at(&crate::kernel::intern_memory(memory.clone())),
                     address.clone(),
-                    LoadKind::of_type(ProgramType::Int32Pointer).unwrap(),
+                    LoadKind::of_type(ProgramType::Int32.ptr()).unwrap(),
                 ),
                 4,
             ),
@@ -424,7 +424,7 @@ fn indexed_slots_use_the_selected_clause_across_states() {
     );
     let changed = after.clone().store(
         source.clone(),
-        ProgramValue::typed_pointer(heap_base(DATA + 100), ProgramType::Int32Pointer),
+        ProgramValue::typed_pointer(heap_base(DATA + 100), ProgramType::Int32.ptr()),
     );
     assert!(
         unfold_at(read(&changed, &source)).is_err(),

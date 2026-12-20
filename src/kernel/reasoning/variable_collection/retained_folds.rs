@@ -1384,14 +1384,14 @@ mod tests {
             StoredConditionTerm::written_pointer_equal(
                 &Pointer::new(
                     Address::symbolic(Variable(970_010)),
-                    ProgramType::Int32Pointer,
+                    ProgramType::Int32.ptr(),
                 )
                 .with_bounds(Some(SubobjectBounds::new(
                     Address::symbolic(Variable(970_011)),
                     &crate::kernel::test_terms::int32_var(Variable(970_012)),
                 )))
                 .with_element_count_variable(Variable(970_013)),
-                &Pointer::new(Address::null(), ProgramType::Int32Pointer),
+                &Pointer::new(Address::null(), ProgramType::Int32.ptr()),
             ),
             StoredConditionTerm::written_offset_equal(
                 &AddressOffset::raw_add(
@@ -1887,7 +1887,7 @@ mod mixed_argument_tests {
         };
         let pointer = ProgramValue::Pointer(Pointer::new(
             Address::symbolic(Variable(1008512)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         ));
         let arguments = [
             PureFunctionArgument::algebraic(value.clone()),

@@ -136,7 +136,7 @@ fn mixed_parent_registration_merge_and_queries_have_separate_costs() {
             let guard = KernelTerm::variable(KernelType::Bool, Variable(930_002));
             let pointer = |id| {
                 KernelTerm::shared_pointer_value(
-                    Pointer::new(Address::symbolic(Variable(id)), ProgramType::Int32Pointer)
+                    Pointer::new(Address::symbolic(Variable(id)), ProgramType::Int32.ptr())
                         .shared()
                         .clone(),
                 )

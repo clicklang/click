@@ -1537,7 +1537,7 @@ pub(super) fn resource_descriptor_rewrite_steps(
         ResourceSubject::Memory(ContractSegment {
             surface:
                 ContractSegmentSurface::Range { base, start, end }
-                | ContractSegmentSurface::StructRange {
+                | ContractSegmentSurface::RecordRange {
                     base, start, end, ..
                 },
             ..
@@ -1605,7 +1605,7 @@ pub(super) fn viewability_restriction_steps(
     {
         let range_base = |segment: &ContractSegment| match &segment.surface {
             ContractSegmentSurface::Range { base, .. }
-            | ContractSegmentSurface::StructRange { base, .. } => Some(base.clone()),
+            | ContractSegmentSurface::RecordRange { base, .. } => Some(base.clone()),
             _ => None,
         };
         if let (Some(parent_base), Some(child_base)) =
@@ -1624,7 +1624,7 @@ pub(super) fn viewability_restriction_steps(
             segment.base = parent_segment.base.clone();
             match &mut segment.surface {
                 ContractSegmentSurface::Range { base, .. }
-                | ContractSegmentSurface::StructRange { base, .. } => *base = parent_base,
+                | ContractSegmentSurface::RecordRange { base, .. } => *base = parent_base,
                 _ => unreachable!(),
             }
             let intermediate = SyntaxProposition::Loadable { segment };
@@ -1663,7 +1663,7 @@ pub(super) fn viewability_restriction_steps(
         fn endpoints(segment: &ContractSegment) -> Option<(&SyntaxTerm, &SyntaxTerm, &SyntaxTerm)> {
             match &segment.surface {
                 ContractSegmentSurface::Range { base, start, end }
-                | ContractSegmentSurface::StructRange {
+                | ContractSegmentSurface::RecordRange {
                     base, start, end, ..
                 } => Some((base, start, end)),
                 _ => None,
@@ -2127,7 +2127,7 @@ pub(super) fn viewability_restriction_requirements(
     }
     let endpoints = |segment: ContractSegment| match segment.surface {
         ContractSegmentSurface::Range { base, start, end }
-        | ContractSegmentSurface::StructRange {
+        | ContractSegmentSurface::RecordRange {
             base, start, end, ..
         } => Some((base, start, end)),
         _ => None,

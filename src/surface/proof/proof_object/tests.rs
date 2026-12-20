@@ -936,7 +936,9 @@ fn atomic_conjunct_extraction_requires_exact_selected_premise_on_small_stack() {
             );
             let old_state = ExecutionState::new().with_memory(old_memory);
             let current_state = ExecutionState::new().with_memory(current_memory);
-            let arguments = vec![ProgramExpression::value(ProgramValue::pointer(pointer))];
+            let arguments = vec![ProgramExpression::value(
+                crate::kernel::test_terms::int32_pointer(pointer),
+            )];
             let surface = SyntaxProposition::Comparison {
                 left: SyntaxTerm::Index(
                     Box::new(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
@@ -5500,7 +5502,7 @@ fn assert_static_array_retry_uses_recorded_qualified_source(block: &str, name: &
             AddressBase::Concrete(block.into()),
             AddressOffset::constant(0),
         ),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     );
     let mut surface_propositions = SurfacePropositionMap::default();
     let mut lowered_clauses = Vec::new();
@@ -10249,7 +10251,7 @@ fn observe_composite_keeps_the_defined_read_at_the_selected_point() {
         KernelResourceAccessMode::View,
         "cell".into(),
         vec![crate::kernel::program_expression::variable("p")],
-        vec![ProgramType::Int32Pointer],
+        vec![ProgramType::Int32.ptr()],
     );
     let function = parsed
         .to_kernel_function()
@@ -10262,7 +10264,7 @@ fn observe_composite_keeps_the_defined_read_at_the_selected_point() {
     let pointer = Address::symbolic(Variable(88_022));
     let arguments = [ProgramExpression::value(ProgramValue::typed_pointer(
         pointer.clone(),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     ))];
     let memory = SymbolicMemory::new().with_block(pointer.base.clone(), 4);
     let held = lower_resource_clause(
@@ -12143,7 +12145,7 @@ fn cursor_execution_branch_join_retains_structural_reads_without_bindings() {
     );
     let arguments = vec![
         ProgramExpression::value(crate::kernel::test_terms::int32_variable_value(60_001)),
-        ProgramExpression::value(ProgramValue::pointer(pointer.clone())),
+        ProgramExpression::value(crate::kernel::test_terms::int32_pointer(pointer.clone())),
     ];
     let function_environment = ExecutionEnvironment::new();
     let predicate_environment = PredicateEnvironment::new(&[]);
@@ -13635,12 +13637,10 @@ fn mixed_call_outcomes_use_the_enclosing_branch_continuation() {
             crate::languages::interface::ImportedParameter::new(
                 InterfaceType::Bool,
                 "construct".into(),
-                None,
             ),
             crate::languages::interface::ImportedParameter::new(
                 InterfaceType::Bool,
                 "should_throw".into(),
-                None,
             ),
         ],
     )
@@ -14831,7 +14831,8 @@ fn generated_scripts_inside_have_bodies_never_capture_written_tactics() {
 #[test]
 fn checked_callback_statement_publishes_its_typed_read_evidence() {
     let _session = crate::kernel::VerificationSession::enter();
-    let click_file = crate::surface::parse("void read(int32* cb) { ensures true; }").unwrap();
+    let click_file =
+        crate::surface::parse("void read(struct callbacks* cb) { ensures true; }").unwrap();
     let function_block = &click_file.function_blocks()[0];
     let parsed_function = syntax::parse_functions(
         "typedef void (*callback)(int *p); struct callbacks { callback call; }; void read(struct callbacks *cb) { callback f = cb->call; }",
@@ -14874,9 +14875,10 @@ fn checked_callback_statement_publishes_its_typed_read_evidence() {
                 8,
             )),
         ));
-    let arguments = vec![ProgramExpression::value(ProgramValue::pointer(
+    let arguments = vec![crate::kernel::program_expression::typed_pointer_value(
         argument.clone(),
-    ))];
+        ProgramType::struct_type("callbacks").ptr(),
+    )];
     let function_environment = ExecutionEnvironment::new();
     let predicate_environment = PredicateEnvironment::new(&[]);
     let click_function_environment =
@@ -15518,7 +15520,7 @@ fn proof_binding_name_index_tracks_aliases_scopes_and_forks() {
     let value = |variable| {
         SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::typed_pointer(
             Address::symbolic(Variable(variable)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         )))
     };
     let mut parent = ProofLocals::default();
@@ -15645,7 +15647,7 @@ fn proof_binding_names_keep_typed_scopes_when_a_generic_alias_leaves() {
 #[test]
 fn a_binding_holding_a_read_at_a_variable_address_does_not_name_it() {
     let variable = Variable(981_030);
-    let own = crate::kernel::Pointer::new(Address::symbolic(variable), ProgramType::Int32Pointer);
+    let own = crate::kernel::Pointer::new(Address::symbolic(variable), ProgramType::Int32.ptr());
     let read = own
         .clone()
         .with_test_provenance(Address::symbolic(Variable(981_031)));
@@ -15671,7 +15673,7 @@ fn a_binding_holding_a_read_at_a_variable_address_does_not_name_it() {
 fn generated_pointer_requirement_retains_lexical_binder_without_capturing_a_shadow() {
     let variable = Variable(981_020);
     let pointer =
-        crate::kernel::Pointer::new(Address::symbolic(variable), ProgramType::Int32Pointer);
+        crate::kernel::Pointer::new(Address::symbolic(variable), ProgramType::Int32.ptr());
     let expression = SyntaxTerm::ProgramExpression(ProgramExpression::value(
         ProgramValue::Pointer(pointer.clone()),
     ));
@@ -15701,7 +15703,7 @@ fn generated_pointer_requirement_retains_lexical_binder_without_capturing_a_shad
             "identity",
             SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::typed_pointer(
                 Address::symbolic(Variable(981_021)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             ))),
         );
         {

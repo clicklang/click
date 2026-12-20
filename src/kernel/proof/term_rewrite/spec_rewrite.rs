@@ -1787,7 +1787,6 @@ impl<'a> TermRewrite<'a> {
                 expression,
                 target_type,
                 integer_mode,
-                pointee_struct,
                 pointee_struct_size,
                 pointee_volatile,
                 pointee_constant,
@@ -1796,7 +1795,6 @@ impl<'a> TermRewrite<'a> {
                 expression: Box::new(self.rewrite_program_expression(expression)?),
                 target_type: *target_type,
                 integer_mode: *integer_mode,
-                pointee_struct: pointee_struct.clone(),
                 pointee_struct_size: *pointee_struct_size,
                 pointee_volatile: *pointee_volatile,
                 pointee_constant: *pointee_constant,
@@ -1864,10 +1862,11 @@ impl<'a> TermRewrite<'a> {
             ProgramExpression::AddressOf(value) => {
                 ProgramExpression::AddressOf(Box::new(self.rewrite_program_expression(value)?))
             }
-            ProgramExpression::CheckedObjectAddress(value) => {
-                ProgramExpression::CheckedObjectAddress(Box::new(
-                    self.rewrite_program_expression(value)?,
-                ))
+            ProgramExpression::CheckedObjectAddress(extent, value) => {
+                ProgramExpression::CheckedObjectAddress(
+                    *extent,
+                    Box::new(self.rewrite_program_expression(value)?),
+                )
             }
             ProgramExpression::PointerOffsetBytes { pointer, bytes } => {
                 ProgramExpression::PointerOffsetBytes {

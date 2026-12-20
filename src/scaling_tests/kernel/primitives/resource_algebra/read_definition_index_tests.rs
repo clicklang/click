@@ -19,8 +19,8 @@ fn candidate_work(steps: u64, unrelated: u64) -> usize {
             let next = Address::symbolic(Variable(979_000 + i));
             facts = facts.assume_proposition(Proposition::condition_is(
                 StoredConditionTerm::reduced_pointer_equal(
-                    &Pointer::new(previous, ProgramType::Int32Pointer),
-                    &Pointer::new(next.clone(), ProgramType::Int32Pointer),
+                    &Pointer::new(previous, ProgramType::Int32.ptr()),
+                    &Pointer::new(next.clone(), ProgramType::Int32.ptr()),
                 ),
                 true,
             ));

@@ -1413,11 +1413,17 @@ private:
         return std::nullopt;
       parameters.push_back(std::move(*lowered));
     }
+    if (standard == nullptr && type.isConstQualified()) {
+      fail(location, "a C++ callback requires a mutable function-pointer type");
+      return std::nullopt;
+    }
+    llvm::json::Object signature;
+    signature["kind"] = "function";
+    signature["return_type"] = std::move(*return_type);
+    signature["parameters"] = std::move(parameters);
     llvm::json::Object result;
-    result["kind"] = "function_pointer";
-    result["return_type"] = std::move(*return_type);
-    result["parameters"] = std::move(parameters);
-    result["is_const"] = standard == nullptr && type.isConstQualified();
+    result["kind"] = "pointer";
+    result["pointee"] = std::move(signature);
     return Json(std::move(result));
   }
 

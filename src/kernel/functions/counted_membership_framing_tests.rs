@@ -5,7 +5,7 @@ use crate::kernel::*;
 fn boxed_definition() -> CompositeResourceDefinition {
     CompositeResourceDefinition::new(
         "boxed",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         None,
         false,
         vec![ResourceSpec::owned_memory(MemorySegment::new(
@@ -29,7 +29,7 @@ fn a_call_keeps_an_argument_direct_composites_memory_without_opening_it() {
     let object = |index: u64| Address::symbolic(Variable(781_000 + index));
     let residual = ResourceContext::new().unchecked_with_fact(ResourceFact::own_composite(
         "boxed".into(),
-        vec![ProgramValue::pointer(object(1))],
+        vec![crate::kernel::test_terms::int32_pointer(object(1))],
     ));
     let memory = SymbolicMemory::new().store(object(1), int32(5));
     let assumptions = PureFactContext::new();
@@ -70,7 +70,10 @@ fn caller_flat_exclusions_keep_new_composites_fragments_and_views() {
     let other = object(783_902);
     let flat = t::int32_literal_range(cell.clone(), 0, 3);
     let boxed = |base: Address| {
-        ResourceFact::own_composite("boxed".into(), vec![ProgramValue::pointer(base)])
+        ResourceFact::own_composite(
+            "boxed".into(),
+            vec![crate::kernel::test_terms::int32_pointer(base)],
+        )
     };
     let original = ResourceContext::new()
         .unchecked_with_fact(ResourceFact::own_memory(flat.clone()))
@@ -153,7 +156,7 @@ fn retained_membership_does_not_preserve_the_shared_body_across_a_call() {
         };
         let population = CompositeResourceDefinition::authority_control(
             "remaining",
-            vec![program_parameter("p", ProgramType::Int32Pointer)],
+            vec![program_parameter("p", ProgramType::Int32.ptr())],
             None,
             vec![memory_spec("p")],
             vec![],
@@ -166,8 +169,8 @@ fn retained_membership_does_not_preserve_the_shared_body_across_a_call() {
         let wrapper = CompositeResourceDefinition::new(
             "wrapper",
             vec![
-                program_parameter("p", ProgramType::Int32Pointer),
-                program_parameter("q", ProgramType::Int32Pointer),
+                program_parameter("p", ProgramType::Int32.ptr()),
+                program_parameter("q", ProgramType::Int32.ptr()),
             ],
             None,
             false,
@@ -176,7 +179,7 @@ fn retained_membership_does_not_preserve_the_shared_body_across_a_call() {
                     ResourceAccessMode::Own,
                     "remaining".into(),
                     vec![crate::kernel::program_expression::variable("p")],
-                    vec![ProgramType::Int32Pointer],
+                    vec![ProgramType::Int32.ptr()],
                 ),
                 memory_spec("q"),
             ],
@@ -189,14 +192,14 @@ fn retained_membership_does_not_preserve_the_shared_body_across_a_call() {
                 residual = residual.unchecked_with_fact(ResourceFact::own_memory(range(&private)));
                 ResourceFact::own_composite(
                     "remaining".into(),
-                    vec![ProgramValue::pointer(shared.clone())],
+                    vec![crate::kernel::test_terms::int32_pointer(shared.clone())],
                 )
             }
             1 => ResourceFact::own_composite(
                 "wrapper".into(),
                 vec![
-                    ProgramValue::pointer(shared.clone()),
-                    ProgramValue::pointer(private.clone()),
+                    crate::kernel::test_terms::int32_pointer(shared.clone()),
+                    crate::kernel::test_terms::int32_pointer(private.clone()),
                 ],
             ),
             _ => ResourceFact::own(Resource::Instance(
@@ -204,8 +207,8 @@ fn retained_membership_does_not_preserve_the_shared_body_across_a_call() {
                     InstanceId::from_variable(Variable(780_100)),
                     "wrapper".into(),
                     vec![
-                        ProgramValue::pointer(shared.clone()).into(),
-                        ProgramValue::pointer(private.clone()).into(),
+                        crate::kernel::test_terms::int32_pointer(shared.clone()).into(),
+                        crate::kernel::test_terms::int32_pointer(private.clone()).into(),
                     ]
                     .into(),
                     schema,

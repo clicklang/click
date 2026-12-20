@@ -427,7 +427,7 @@ impl<const LOADS: bool> Keys<'_, LOADS> {
                     };
                     Argument::Algebraic(Canonical::new(key))
                 }
-                KernelType::Program(ty) if ty.is_pointer() || ty.is_slice_pointer() => {
+                KernelType::Program(ty) if ty.is_pointer() => {
                     return Some(Step::Descend);
                 }
                 KernelType::Program(ty)

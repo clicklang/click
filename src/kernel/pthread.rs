@@ -555,7 +555,7 @@ fn create_paths(
                 FunctionOutcome::RuntimeError(error) => StatementOutcome::RuntimeError(error),
                 _ => refusal("modeled-pthread create argument did not evaluate"),
             }
-        } else if !matches!(&path.values[0], ProgramValue::Pointer(slot) if slot.program_type() == ProgramType::UInt64Pointer)
+        } else if !matches!(&path.values[0], ProgramValue::Pointer(slot) if slot.program_type() == ProgramType::UInt64.ptr())
             || !matches!(&path.values[1], ProgramValue::Pointer(attr) if attr.is_null())
             || !matches!(&path.values[3], ProgramValue::Pointer(_))
         {
@@ -574,13 +574,13 @@ fn create_paths(
                     ));
                     continue;
                 };
-                let callback_type = ProgramType::FunctionPointer(
-                    ProgramType::qualified_function_pointer_signature(
-                        ProgramType::VoidPointer,
+                let callback_type =
+                    ProgramType::Function(ProgramType::qualified_function_pointer_signature(
+                        ProgramType::Void.ptr(),
                         false,
-                        &[(ProgramType::VoidPointer, false)],
-                    ),
-                );
+                        &[(ProgramType::Void.ptr(), false)],
+                    ))
+                    .ptr();
                 if callback.program_type() != callback_type
                     || worker.function.function_pointer_type() != callback_type
                 {

@@ -48,9 +48,9 @@ fn instantiate_lowered_predicate_definition(
             Some(parameter.click_type().clone())
         } else {
             let actual = match arguments.get(argument_index) {
-                Some(Term::ProgramValue(value)) => Some(ClickType::Program(
-                    generics::interface_type_from_program_type(value.retained().program_type()),
-                )),
+                Some(Term::ProgramValue(value)) => Some(ClickType::Program(InterfaceType::from(
+                    value.retained().program_type(),
+                ))),
                 Some(Term::Algebraic(value)) => {
                     Some(generics::click_type_from_algebraic_value_type(
                         &value.algebraic_type().value_type(),
@@ -162,7 +162,10 @@ pub(in crate::surface) fn decode_predicate_arguments(
                     ));
                 };
                 default_point.get_or_insert(point);
-                let element_type = click_array_element_type(parameter.interface_type())
+                let element_type = parameter
+                    .interface_type()
+                    .to_kernel_type()
+                    .subscript_type()
                     .ok_or_else(|| {
                         format!(
                             "predicate `{}` argument `{}` is not an array-ref parameter",
@@ -172,10 +175,7 @@ pub(in crate::surface) fn decode_predicate_arguments(
                     })?;
                 values.insert(
                     parameter.name().to_string(),
-                    ProgramValue::typed_pointer(
-                        pointer.address().clone(),
-                        element_type.pointer_to().unwrap(),
-                    ),
+                    ProgramValue::typed_pointer(pointer.address().clone(), element_type.ptr()),
                 );
                 array_refs.insert(
                     parameter.name().to_string(),

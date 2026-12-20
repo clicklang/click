@@ -91,7 +91,7 @@ fn exit_address_argument_tracks_only_the_declared_current_local() {
     let pointers = [1, 2, 3].map(|id| {
         ProgramValue::typed_pointer(
             Address::symbolic(Variable(880_000 + id)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         )
     });
     let address = |value: &ProgramValue| {
@@ -141,7 +141,6 @@ fn exit_address_argument_tracks_only_the_declared_current_local() {
                             )),
                             target_type: ProgramType::UInt64,
                             integer_mode: IntegerCastMode::Standard,
-                            pointee_struct: None,
                             pointee_struct_size: None,
                             pointee_volatile: false,
                             pointee_constant: false,

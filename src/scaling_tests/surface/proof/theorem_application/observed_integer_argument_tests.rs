@@ -40,7 +40,6 @@ fn integer_theorem_argument_capture_scales_with_unused_bindings_and_applications
             result: None,
             recorded_states: &retained_states,
             integer_values: &integer_values,
-            pointer_element_widths: BTreeMap::new(),
         };
         let assumptions = PureFactContext::new();
         let predicates = PredicateEnvironment::new(&[]);

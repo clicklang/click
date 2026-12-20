@@ -246,7 +246,7 @@ pub(super) fn execute_program_call_paths(
     }
     if !matches!(
         state.locals.object_type(function_name),
-        Some(ProgramType::FunctionPointer(_))
+        Some(ProgramType::Pointer(interned!(ProgramType::Function(_))))
     ) && execution_context
         .environment
         .get_verified_function_rule(function_name)
@@ -286,12 +286,14 @@ pub(super) fn execute_program_call_paths(
             budget,
         );
     }
-    if let Some(ProgramType::FunctionPointer(signature)) = state.locals.object_type(function_name) {
+    if let Some(ty @ ProgramType::Pointer(interned!(ProgramType::Function(_)))) =
+        state.locals.object_type(function_name)
+    {
         let paths = indirect_call_statement_paths(execute_program_indirect_call_paths(
             state,
             function_name,
             &crate::kernel::program_expression::variable(function_name.to_string()),
-            ProgramType::FunctionPointer(signature),
+            ty,
             arguments,
             assumptions,
             execution_context,
@@ -469,7 +471,7 @@ fn execute_program_indirect_call_paths(
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<FunctionPath>> {
     budget.install_program_byte_order(execution_context.environment.byte_order());
-    if function_type == ProgramType::FunctionPointer(CallbackSignature::UNSPECIFIED) {
+    if function_type == ProgramType::Function(CallbackSignature::UNSPECIFIED).ptr() {
         return Ok(vec![FunctionPath::new(
             FunctionOutcome::RuntimeError(RuntimeError::FunctionContract(
                 "indirect calls require a supported callback signature".into(),
@@ -504,7 +506,10 @@ fn execute_program_indirect_call_paths(
                     AddressBase::FunctionSymbolic(_)
                     | AddressBase::Function(_)
                     | AddressBase::Load(_)
-                        if matches!(pointer.program_type(), ProgramType::FunctionPointer(_)) =>
+                        if matches!(
+                            pointer.program_type(),
+                            ProgramType::Pointer(interned!(ProgramType::Function(_)))
+                        ) =>
                     {
                         let target_assumptions =
                             assumptions_with_path_context(assumptions, &facts, &obligations);
@@ -8500,7 +8505,7 @@ pub(super) fn address_escaped_locals(
     // pointers holds a pointer to visit.
     for run in state.memory().cells.runs() {
         crate::instrumentation::record_deterministic_work(1);
-        if run.element_type().is_pointer() {
+        if run.element_type().is_thin_pointer() {
             for index in run.live_indexes() {
                 record_pointer(&run.value(index), &mut escaped);
             }
@@ -8537,13 +8542,19 @@ fn loop_written_automatic_objects(
                     constant: false,
                     ..
                 } => (slot, layout.size_bytes()),
+                // Use the actual allocation extent. A nominal element has
+                // no layout-independent byte width.
                 LocalBinding::ArrayObject {
-                    element_type,
-                    length,
                     slot,
                     constant: false,
                     ..
-                } => (slot, length.saturating_mul(element_type.byte_width())),
+                } => (
+                    slot,
+                    state
+                        .memory()
+                        .block_allocation_size(&slot.base)?
+                        .constant_bytes()?,
+                ),
                 _ => return None,
             };
             Some(MemoryRange::object(
@@ -8680,7 +8691,8 @@ pub(super) fn collect_address_taken_in_expression(
     match expression {
         // `&target`: any local reachable in the target may have its address
         // escape, so conservatively record every variable it mentions.
-        ProgramExpression::AddressOf(target) | ProgramExpression::CheckedObjectAddress(target) => {
+        ProgramExpression::AddressOf(target)
+        | ProgramExpression::CheckedObjectAddress(_, target) => {
             collect_variable_names(target, names)
         }
         _ => crate::kernel::program_expression::for_each_child(expression, |child| {
@@ -8884,7 +8896,7 @@ mod pointer_domain_clause_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let base = Pointer::new(
             Address::symbolic(Variable(1013200)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let selected = base
             .clone()

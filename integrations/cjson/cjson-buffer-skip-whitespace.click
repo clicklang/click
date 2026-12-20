@@ -35,7 +35,8 @@ parse_buffer *buffer_skip_whitespace(parse_buffer * const buffer) {
         step_until(function.exit);
     } else {
         step_until(loop(0).entry);
-        have separate(memory(buffer->offset), memory(buffer->content) * memory(buffer->length) * memory(buffer->content[0..buffer->length])) by { close(); }
+        have separate(memory(buffer->offset),
+            memory(buffer->content[0u64..buffer->length]) * memory({buffer->content, buffer->length})) by { close(); }
         loop {
             decreases buffer->length - buffer->offset;
             invariant old(buffer->offset) <= buffer->offset and buffer->offset <= buffer->length;

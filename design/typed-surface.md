@@ -663,22 +663,18 @@ A binder the clause declares hides a C name of the same spelling. Lowering
 lowers the driver's Surface (`lower_elaborated_proof_clause`) and does not
 elaborate the clause again.
 
-The Rust and C++ front ends bind a local by its spelling alone, except
-Rust's repeated names, which get one binding each. For each such local the
-front end records the declared type (`ImportedFunction::spelled_local_types`):
-- Rust records a slice's wide pointer type or a scalar's type.
-- C++ records the type a parameter of the local's type would have. It
-  records nothing for a reference or a struct value, and nothing for a
-  spelling that two scopes declare at different types.
+`ImportedFunction::local_types` indexes each automatic declaration by
+its binding. C records the source type as it parses the declaration.
+For Rust and C++, the importer indexes the lowered declarations, including
+aggregate objects and reference carriers. The type keeps all pointer and
+array layers. A Rust slice reference retains its wide pointer type.
 
-`Declarations` reads that type for a name no binding resolves. That is
-enough for these front ends' clauses at each of the positions above.
+`Declarations` shares the index among clauses and loop annotations. A local
+with a distinct source binding keeps its own type. A bare spelling shared
+by declarations of different types cannot select a type unambiguously.
 
-A contract refinement's clauses are written in the contract's scope: its
-parameters and result, with no locals. The refinement proof's
-`ClauseScope` is the contract's signature as an `ImportedFunction`, whose
-spelled-locals table is empty: a function made from its signature alone,
-as a contract, a theorem or a user tactic's is, binds no locals.
+A contract refinement's `ClauseScope` has only the parameters and result of
+its signature. Its imported function has an empty local declaration index.
 
 Every proof clause of a function is elaborated by the proof driver. Only a
 fixed-state proof built with no position, as unit tests build one, has its

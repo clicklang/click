@@ -1,7 +1,7 @@
 use super::*;
 
 fn pointer(id: u64) -> Pointer {
-    Pointer::new(Address::symbolic(Variable(id)), ProgramType::Int32Pointer)
+    Pointer::new(Address::symbolic(Variable(id)), ProgramType::Int32.ptr())
 }
 
 fn view(value: &Pointer, start: u32, end: u32) -> ResourceFact {
@@ -160,11 +160,9 @@ fn slice_entry_span_keeps_the_selected_count_producer() {
     let data = pointer(930_451).with_element_count(crate::kernel::test_terms::uint64_literal(0));
     let slice = data.with_replaced_element_count(count.clone());
     let exports = KernelTermExport::machine_export_count();
-    let (span, coverage) = crate::kernel::api::contract_certification::slice_parameter_entry_facts(
-        slice.shared(),
-        crate::kernel::SliceElement::Int32,
-    )
-    .unwrap();
+    let (span, coverage) =
+        crate::kernel::api::contract_certification::slice_parameter_entry_facts(slice.shared())
+            .unwrap();
     let covered =
         SubobjectBounds::covered_wide_range(&coverage.expect("opaque slice coverage")).unwrap();
     assert_eq!(covered.retained_bounds().1.root(), Some(&count));
@@ -174,10 +172,7 @@ fn slice_entry_span_keeps_the_selected_count_producer() {
     let function = program_function(
         ProgramType::Void,
         "slice_metadata",
-        vec![program_parameter(
-            "p",
-            ProgramType::SlicePointer(crate::kernel::SliceElement::Int32),
-        )],
+        vec![program_parameter("p", ProgramType::Int32.slice().ptr())],
         program_skip(),
     );
     let entry = crate::kernel::program_function_contract_entry(
@@ -206,10 +201,7 @@ fn slice_entry_bounds_allow_formation_without_read_authority() {
     let function = program_function(
         ProgramType::Void,
         "slice_metadata",
-        vec![program_parameter(
-            "p",
-            ProgramType::SlicePointer(crate::kernel::SliceElement::Int32),
-        )],
+        vec![program_parameter("p", ProgramType::Int32.slice().ptr())],
         program_skip(),
     );
     let entry = crate::kernel::program_function_contract_entry(
@@ -240,8 +232,7 @@ fn fixed_array_reference_bounds_allow_formation_without_read_authority() {
             ProgramType::Void,
             "array_metadata",
             vec![
-                program_parameter("p", ProgramType::Int32Pointer)
-                    .with_fixed_reference_bounds(bytes),
+                program_parameter("p", ProgramType::Int32.ptr()).with_fixed_reference_bounds(bytes),
             ],
             program_skip(),
         );
@@ -330,7 +321,7 @@ fn implicit_indexed_stores_require_zero_based_signed_bounds() {
         AddressBase::ExternalArgument,
         t::int32_var_offset(Variable(933_104), 4),
     );
-    let base = Pointer::new(address.clone(), ProgramType::Int32Pointer);
+    let base = Pointer::new(address.clone(), ProgramType::Int32.ptr());
     let target = ProgramExpression::Load(Box::new(ProgramExpression::Add(
         Box::new(ProgramExpression::Variable("data".into())),
         Box::new(ProgramExpression::Variable("index".into())),
@@ -371,7 +362,7 @@ fn split_formation_fixture() -> (
             AddressBase::ExternalArgument,
             crate::kernel::test_terms::int32_var_offset(Variable(930_999), 4),
         ),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     );
     use crate::kernel::test_terms::{int32_variable, root_condition as c};
     let from = int32_variable(930_601);
@@ -464,7 +455,7 @@ fn null_pointer_zero_offsets_use_scalar_evidence_and_preserve_refusals() {
         for (facts, expected_zero) in cases {
             let result = pointer_offset_by_elements_paths(
                 &ExecutionState::new(),
-                Pointer::new(Address::null(), ProgramType::Int32Pointer),
+                Pointer::new(Address::null(), ProgramType::Int32.ptr()),
                 &offset,
                 4,
                 unsigned,
@@ -511,7 +502,7 @@ fn a_registered_zero_index_permits_null_pointer_formation() {
     );
     let result = pointer_offset_by_elements_paths(
         &ExecutionState::new(),
-        Pointer::new(Address::null(), ProgramType::Int32Pointer),
+        Pointer::new(Address::null(), ProgramType::Int32.ptr()),
         &crate::kernel::test_terms::int32_read(ProgramPoint::at(&memory), address),
         4,
         false,

@@ -35,8 +35,8 @@ domain obtains a checked view of the same type.
 For example, consider a table of seven pointers to signed 32-bit integers.
 
 ```text
-Array(Ptr(I32), 7)   →   Ptr(I32)   →   I32
-                   element        pointee
+Array(Pointer(I32), 7)   →   Pointer(I32)   →   I32
+                       element           pointee
 ```
 
 The array's length belongs to its type. A slice's runtime count belongs to
@@ -55,10 +55,11 @@ type can still be outside the supported domain of a particular operation.
 | `Bool`, `Integer` | Logical Boolean and mathematical integer. Propositions remain a separate syntax. |
 | `Machine(format)`, `Float(format)` | Current signed and unsigned 8, 16, 32, 64 and 128-bit integer formats, or IEEE binary32 and binary64 respectively. |
 | `Void` | C void and the existing no-result marker. Its presence grants no storage or binder operations. |
-| `Ptr(T)`, `OpaquePtr` | Thin pointer with a declared target, or Click's untyped address. C `void *` is `Ptr(Void)` and retains C conversion rules. |
-| `Array(T, n)` | Fixed storage with a supported cell type and the existing unsigned 32-bit length. Check layout limits at the current boundary. |
-| `SlicePtr(T)`, `StrPtr` | Wide pointers to permitted elements. A string retains its UTF-8 invariant even when the data pointer is a byte pointer. |
-| `FnPtr(signature)` | Exact callback identity, including applicable pointee qualifiers and exceptional outcome. Keep the existing unspecified case and refusal rules. |
+| `Struct(id)`, `Union(id)` | Nominal objects. The declaration supplies the layout, which may still be incomplete when a pointer to the object is formed. |
+| `Pointer(T)` | A pointer to its declared target. C `void *` is `Pointer(Void)` and retains C conversion rules. Click's untyped address is `Pointer(Opaque)`. |
+| `Array(T, n)` | Fixed storage with a 32-bit unsigned bound. Each dimension and element type contributes to identity. |
+| `Slice(T)`, `Str` | Unsized targets. `Pointer(Slice(T))` and `Pointer(Str)` are wide values. A string retains its UTF-8 invariant even when the data pointer is a byte pointer. |
+| `Function(signature)` | A function designator. Its pointer retains the callback signature, including applicable pointee qualifiers and exceptional outcome. |
 | `Seq(T)`, `ArrayRef(T)` | Mathematical sequence and specification array argument, each over its permitted elements. Preserve the current empty sequence with no selected element type until context supplies one. |
 | `Param(binder)` | Rigid type introduced by a declaration. Scope determines identity. |
 | `App(decl, args)` | Application of a checked datatype declaration at its declared arity, with admissible arguments. Tuples use the existing tuple declarations. |
@@ -122,27 +123,30 @@ identity. Raw words and arithmetic values still have separate domains.
 ### Compound types
 
 [ProgramType](../src/kernel/types/program.rs) is the closed program subset.
-The numeric child carries a machine integer or floating format. A typed
-pointer carries an object, a pointer slot or a named parameter. An array
-carries a numeric or pointer cell and a length. A slice carries its element
-or the distinct string tag. These child types enforce the supported depths
-and keep the whole value within 16 bytes. Familiar constants such as
-`ProgramType::Int32Pointer` name applications of those constructors.
+A numeric leaf carries a machine integer or floating format. A record leaf
+identifies a struct or union by its declared tag, even before a definition
+is available. Layouts stay with the declarations in each program.
 
-A pointer array retains the declared identity of a plain `char` cell,
-including pointer depth. Its access type can also be the access type of
-a signed or unsigned character pointer cell. Only the array carries the
-distinction. Numeric array layout saturates at the existing width limit.
-An overflowing length still has its exact identity and can be refused
-at a storage boundary.
+The kernel and [InterfaceType](../src/languages/interface.rs) share
+[constructors](../src/types.rs). Each parent has an interned child and
+fits within 16 bytes. For example, `node.ptr().array(4)` declares four
+pointers and `node.array(4).ptr()` points to all four nodes. Both have
+`node` as their base type. The target of a wide pointer is an unsized
+`Slice(element)` or `Str`. A second pointer around that value is thin.
+Frontends check the declarators each source language admits independently
+of the constructors.
 
-[CallbackSignature](../src/kernel/types/callback.rs) encodes a result and
-up to thirteen parameter types in ten bytes. The kernel owns both directions
-of the encoding. A result or parameter can qualify its pointee. Unsupported
-components refuse formation, and the existing C boundary can explicitly
-select the unspecified signature. The exceptional channel is available to
-declarations that carry it. An ordinary C function pointer ignores whether
-the function throws. Its contract retains that distinction.
+A source component retains its character spelling and integer rank.
+Its interned node stores the corresponding kernel component. Projecting a
+declaration into the kernel follows a single edge, including for a pointer
+to a nested array. Each array bound contributes to identity, even when
+the complete object would exceed the storage model.
+
+[CallbackSignature](../src/kernel/types/callback.rs) interns a result,
+the ordered parameter types, each pointee qualification and the exceptional
+outcome. A function pointer has a `Function(signature)` target. The current
+callback boundary admits up to thirteen parameters. Declarations without
+a prototype can carry the unspecified signature.
 
 ### Declarations and substitution
 
@@ -150,7 +154,10 @@ The frontend lends a [field view](../src/surface/datatype_declarations.rs)
 to [DatatypeDeclarations](../src/kernel/types/declaration.rs). The kernel
 resolves constructor names and type parameters once. Each declaration has
 its own numbered parameter slots. Substituting a parameter reads that
-slot from the current arguments. No name from a nested declaration can
+slot from the current arguments. A field declared with a pointer, array
+or slice around a parameter substitutes the leaf and rebuilds its enclosing
+constructors. For example, taking `T` to be `struct node *` turns `T **`
+into `struct node ***`. No name from a nested declaration can
 capture a caller's argument. Free rigid names retain their meaning in the
 enclosing proof. Declaration formation rejects unknown names, incorrect
 arity, invalid pointer classes and recursion that changes its arguments.
@@ -367,8 +374,10 @@ that still has a distinct meaning.
    byte width, program type and binder. The two signed index spellings
    now identify the same sort, including in substitution and fact keys.
 4. **Compound program types.** Pointer, array, slice and callback payloads
-   replaced enumerations of whole types. [Round trips](../src/kernel/types.rs)
+   replaced enumerations of whole types. [Round trips](../src/interface_types.rs)
    and the callback tests cover both directions and refusal limits.
+   [Scaling tests](../src/scaling_tests/types.rs) vary the depth of declarators
+   and check projection and hashing costs.
 5. **Declarations and substitution.** Lexical parameter slots and checked
    application keys replaced textual substitution and registration by
    printed name. Test recursive groups, shadowing, tuple arguments,

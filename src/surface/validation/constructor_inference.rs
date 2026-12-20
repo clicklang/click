@@ -34,7 +34,7 @@ impl Signature {
             type_parameters: type_parameters.to_vec(),
             parameters: parameters
                 .iter()
-                .map(FunctionParameter::click_type_with_object_class)
+                .map(|parameter| parameter.click_type().clone())
                 .collect(),
             result: None,
         }
@@ -90,7 +90,7 @@ impl ConstructorTypes {
             .map(|definition| {
                 let mut signature =
                     Signature::new(definition.type_parameters(), definition.parameters());
-                signature.result = Some(definition.return_type_with_object_class());
+                signature.result = Some(definition.return_type().clone());
                 (definition.name().to_string(), signature)
             })
             .collect::<BTreeMap<_, _>>();
@@ -343,12 +343,7 @@ impl ConstructorTypes {
             }
             let Some(inferred) = parameters
                 .iter()
-                .map(|parameter| {
-                    substitution
-                        .get(parameter)
-                        .and_then(|argument| argument.value())
-                        .cloned()
-                })
+                .map(|parameter| substitution.get(parameter).cloned())
                 .collect::<Option<Vec<_>>>()
             else {
                 return;
@@ -527,10 +522,7 @@ impl ConstructorTypes {
         }
         // A string slice's methods are `str`'s: its length, data pointer and
         // bytes, and nothing else a byte slice has.
-        if receiver_type
-            == Some(ClickType::Program(InterfaceType::Slice(
-                crate::kernel::SliceElement::Str,
-            )))
+        if receiver_type == Some(ClickType::Program(InterfaceType::Str.ptr()))
             && let Some(resolved) = str_method(receiver.clone(), method, &arguments)
         {
             return Ok(resolved);
@@ -539,8 +531,9 @@ impl ConstructorTypes {
         // type is known here.
         let slice_type = matches!(
             &receiver_type,
-            Some(ClickType::Program(InterfaceType::Slice(element)))
-                if *element != crate::kernel::SliceElement::Str
+            Some(ClickType::Program(InterfaceType::Pointer(interned!(
+                InterfaceType::Slice(_)
+            ))))
         ) || slice_parts(&receiver).is_some();
         if slice_type
             && let Some(resolved) = slice_method(receiver.clone(), method, arguments.clone())
@@ -574,7 +567,12 @@ impl ConstructorTypes {
             && let [index] = arguments.as_slice()
             && !matches!(
                 &receiver_type,
-                Some(ClickType::Algebraic(_) | ClickType::Program(InterfaceType::Slice(_)))
+                Some(
+                    ClickType::Algebraic(_)
+                        | ClickType::Program(InterfaceType::Pointer(interned!(
+                            InterfaceType::Slice(_) | InterfaceType::Str
+                        )))
+                )
             )
         {
             return Ok(SyntaxTerm::Index(
@@ -670,6 +668,14 @@ impl ConstructorTypes {
             .collect()
     }
 
+    /// Restore lexical bindings together, including on an expansion error.
+    pub(super) fn with_scope<T>(&self, body: impl FnOnce() -> T) -> T {
+        let scope = self.variables.borrow().scope();
+        let result = body();
+        self.restore(scope);
+        result
+    }
+
     /// Bind each of `names` to its type for the scope `body` expands,
     /// then restore what the names meant outside.
     pub(super) fn with_bindings<T, N: Clone + Into<SurfaceBinder>>(
@@ -678,13 +684,12 @@ impl ConstructorTypes {
         types: Vec<Option<ClickType>>,
         body: impl FnOnce() -> T,
     ) -> T {
-        let scope = self.variables.borrow().scope();
-        for (name, click_type) in names.iter().zip(types) {
-            let _ = self.bind(name.clone(), click_type);
-        }
-        let result = body();
-        self.restore(scope);
-        result
+        self.with_scope(|| {
+            for (name, click_type) in names.iter().zip(types) {
+                let _ = self.bind(name.clone(), click_type);
+            }
+            body()
+        })
     }
 
     /// The type of `expression` for a `let` binding it initializes.
@@ -718,16 +723,15 @@ fn instantiate(
     substitution: &TypeSubstitution,
 ) -> Option<ClickType> {
     match click_type {
-        ClickType::Parameter(name) if parameters.contains(name) => substitution
-            .get(name)
-            .and_then(|argument| argument.value())
-            .cloned(),
+        ClickType::Parameter(name) if parameters.contains(name) => substitution.get(name).cloned(),
         // `Slice<T>` is the slice of `T`'s argument, as `subslice<T>`'s
         // result is: never the declaration's own `Slice<T>`.
-        ClickType::Program(InterfaceType::Slice(crate::kernel::SliceElement::Parameter(name)))
-            if parameters.iter().any(|parameter| parameter == name.name()) =>
-        {
-            let element = substitution.get(name.name())?.value()?;
+        ClickType::Program(InterfaceType::Pointer(
+            interned!(InterfaceType::Slice(interned!(InterfaceType::Parameter(
+                name
+            )))),
+        )) if parameters.iter().any(|parameter| parameter == name.name()) => {
+            let element = substitution.get(name.name())?;
             crate::surface::generics::slice_of_element(element).map(ClickType::Program)
         }
         ClickType::Algebraic(application) => Some(ClickType::Algebraic(AlgebraicTypeApplication {

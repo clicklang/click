@@ -183,7 +183,7 @@ fn complete_pointer_conditions_keep_shared_domains_through_rewrites_and_observat
         let values = [999802, 999803].map(|variable| {
             let source = Pointer::new(
                 Address::symbolic(Variable(variable)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )
             .into_shared();
             let mut value = source.node().clone();

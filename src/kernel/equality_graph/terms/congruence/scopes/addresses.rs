@@ -70,10 +70,12 @@ impl Scope {
         let KernelType::Program(ty) = self.bindings.stack[first].1 else {
             return None;
         };
-        let callback = matches!(ty, ProgramType::FunctionPointer(_));
-        (callback == matches!(base, AddressBase::FunctionSymbolic(_))
-            && (ty.is_pointer() || ty.is_slice_pointer()))
-        .then_some(first)
+        let callback = matches!(
+            ty,
+            ProgramType::Pointer(interned!(ProgramType::Function(_)))
+        );
+        (callback == matches!(base, AddressBase::FunctionSymbolic(_)) && ty.is_pointer())
+            .then_some(first)
     }
 
     pub(super) fn address_part<'a>(

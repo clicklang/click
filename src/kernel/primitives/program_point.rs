@@ -1900,7 +1900,7 @@ fn record_point_read_effect(
                         (MachineIntegerType::from_program_type(ty).is_some()
                             && !value.is_pointer_integer())
                             || ty == ProgramType::Bool
-                            || ty.is_pointer()
+                            || ty.is_thin_pointer()
                             || (indexed_local(&pointer.base) && matches!(ty, ProgramType::Parameter(_)))
                     }))
             {
@@ -2555,7 +2555,7 @@ impl ProgramPoint {
             path: site,
             read: ReadSelection::Unselected,
         };
-        at.place_read_version(cell, ProgramType::VoidPointer)
+        at.place_read_version(cell, ProgramType::Void.ptr())
             .unwrap_or_else(|| self.clone())
     }
 
@@ -2864,7 +2864,7 @@ impl ProgramPoint {
             ty if MachineIntegerType::from_program_type(ty).is_some() => self
                 .external_entry_read(pointer, Some(value_type.byte_width()), true)
                 .or_else(|| self.entry_read_through_loaded_pointer(pointer, value_type)),
-            value_type if value_type.is_pointer() => {
+            value_type if value_type.is_thin_pointer() => {
                 self.external_entry_read(pointer, Some(value_type.byte_width()), true)
             }
             ProgramType::Parameter(parameter) if !parameter.is_enum() => {
@@ -2961,7 +2961,9 @@ impl ProgramPoint {
     /// (`design/point-named-reads.md`, P1), so that two producers of one cell
     /// at one point name it alike. Logical integer reads ask it.
     pub fn read_version(&self, pointer: &Address, value_type: ProgramType) -> Option<Self> {
-        if MachineIntegerType::from_program_type(value_type).is_none() && !value_type.is_pointer() {
+        if MachineIntegerType::from_program_type(value_type).is_none()
+            && !value_type.is_thin_pointer()
+        {
             return None;
         }
         self.ordinary_typed_version(pointer, value_type)
@@ -2989,7 +2991,7 @@ impl ProgramPoint {
     /// only: integer reads still ask [`Self::read_version`] and
     /// [`Self::point_for_read`] (`design/point-named-reads.md`).
     pub fn place_read_version(&self, cell: &Address, ty: ProgramType) -> Option<Self> {
-        if !ty.is_pointer() && !ty.is_slice_pointer() {
+        if !ty.is_pointer() {
             return None;
         }
         self.materialized_self_read(cell)
@@ -3129,7 +3131,7 @@ impl ProgramPoint {
         if let Some(category) = super::PointerLoadCategory::of_type(value_type) {
             return self.indexed_pointer_version(pointer, Some(category));
         }
-        if value_type == ProgramType::Bool || value_type.is_pointer() || indexed_algebraic {
+        if value_type == ProgramType::Bool || value_type.is_thin_pointer() || indexed_algebraic {
             return self.indexed_version(pointer, value_type.byte_width(), |store| {
                 matches!(store, MemoryDerivation::Store { value, .. } if value.program_type() == value_type)
             });
@@ -3732,7 +3734,7 @@ mod tests {
         assert!(version.indexed_integer_store_value().is_none());
         let pointer_entry = entry
             .program_point()
-            .ordinary_typed_version(&pointer, ProgramType::Int32Pointer)
+            .ordinary_typed_version(&pointer, ProgramType::Int32.ptr())
             .expect("an ordinary entry pointer version");
         assert_eq!(pointer_entry, version);
         assert!(pointer_entry.indexed_stored_value().is_none());
@@ -3782,7 +3784,7 @@ mod tests {
         let pointer_slot = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
         let pointer = Pointer::from_point_read(
             entry.program_point().for_exact_read(),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
             &pointer_slot,
         );
         assert!(matches!(pointer.address().base, AddressBase::Load(_)));
@@ -3815,7 +3817,7 @@ mod tests {
         let caller_cell = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
         let loaded = Pointer::from_point_read(
             entry.program_point().for_exact_read(),
-            ProgramType::UInt64Pointer,
+            ProgramType::UInt64.ptr(),
             &caller_cell.offset_by_bytes(8),
         );
         let allocation = Address::symbolic(Variable(38_132));

@@ -27,7 +27,7 @@ fn pointer(name: &str) -> Address {
 fn array(memory: &SymbolicMemory, p: Address, element_type: ProgramType) -> PureFunctionArgument {
     PureFunctionArgument::ArrayRef {
         point: Some(crate::kernel::ProgramPoint::of_memory(memory)),
-        pointer: ProgramValue::Pointer(Pointer::new(p, ProgramType::Int32Pointer)),
+        pointer: ProgramValue::Pointer(Pointer::new(p, ProgramType::Int32.ptr())),
         element_type,
     }
 }
@@ -167,8 +167,8 @@ fn pure_application_arguments_keep_states_types_and_argument_order() {
     assert!(!context.contains_known(&eq(f(&memory, pointer("q"), ProgramType::Int32), var(30))));
     let context = context.assume_condition(
         StoredConditionTerm::written_pointer_equal(
-            &Pointer::new(pointer("p"), ProgramType::Int32Pointer),
-            &Pointer::new(pointer("q"), ProgramType::Int32Pointer),
+            &Pointer::new(pointer("p"), ProgramType::Int32.ptr()),
+            &Pointer::new(pointer("q"), ProgramType::Int32.ptr()),
         ),
         true,
     );
@@ -226,7 +226,7 @@ fn fact_lookup_uses_pointer_read_congruence_after_a_late_address_alias() {
             vec![PureFunctionArgument::from(ProgramValue::Pointer(
                 Pointer::new(
                     Address::loaded_value(&memory, address),
-                    ProgramType::Int32Pointer,
+                    ProgramType::Int32.ptr(),
                 ),
             ))],
         )
@@ -544,15 +544,15 @@ fn selected_cursor_chain() -> (Proposition, Vec<Proposition>) {
             AddressBase::ExternalArgument,
             scale_int32_root(int32_var(Variable(100_001)), 1),
         ),
-        ProgramType::UInt8Pointer,
+        ProgramType::UInt8.ptr(),
     );
     let batch = Pointer::new(
         Address::symbolic(Variable(1_000_001)),
-        ProgramType::UInt8Pointer,
+        ProgramType::UInt8.ptr(),
     );
     let cursor_base = Pointer::new(
         Address::symbolic(Variable(1_000_005)),
-        ProgramType::UInt8Pointer,
+        ProgramType::UInt8.ptr(),
     );
     let cursor = cursor_base
         .clone()
@@ -701,15 +701,15 @@ fn selected_native_cursor_normalization_is_stable_across_context_orders() {
             AddressBase::ExternalArgument,
             scale_int32_root(int32_var(Variable(100_001)), 1),
         ),
-        ProgramType::UInt8Pointer,
+        ProgramType::UInt8.ptr(),
     );
     let batch = Pointer::new(
         Address::symbolic(Variable(1_000_001)),
-        ProgramType::UInt8Pointer,
+        ProgramType::UInt8.ptr(),
     );
     let root = Pointer::new(
         Address::symbolic(Variable(1_000_005)),
-        ProgramType::UInt8Pointer,
+        ProgramType::UInt8.ptr(),
     );
     let cursor = root
         .clone()
@@ -785,7 +785,7 @@ fn checked_pointer_read_retention_keeps_a_simplified_address_equation() {
     let address = Address::symbolic(Variable(9072));
     let read = Address::loaded_value(&memory, &address);
     let named = Address::symbolic(Variable(9073));
-    let value = Pointer::new(read.clone(), ProgramType::Int32Pointer).with_address(named.clone());
+    let value = Pointer::new(read.clone(), ProgramType::Int32.ptr()).with_address(named.clone());
     let fact = crate::kernel::ExecutionPureFact::logical_read_equation(value, read.clone());
     assert!(
         matches!(&fact.proposition(), condition_source_0 @ Proposition::ConditionIs(_, true) if condition_source_0.written_address_equality().is_some())
@@ -808,7 +808,7 @@ fn a_fact_retained_pointer_cache_is_not_an_unconditional_read_definition() {
     let other = Address::symbolic(Variable(987_011));
     let stored = Pointer::new(
         Address::symbolic(Variable(987_012)),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     );
     let written = crate::kernel::test_terms::int32_literal_range(other, 0, 2);
     let separated = PureFactContext::new().assume_proposition(Proposition::ResourceSeparate {
@@ -825,7 +825,7 @@ fn a_fact_retained_pointer_cache_is_not_an_unconditional_read_definition() {
     );
     let read = Pointer::new(
         Address::loaded_value(&intern_memory(after), &slot),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     );
     assert!(!PureFactContext::new().equality_graph.knows_condition(
         &StoredConditionTerm::written_pointer_equal(&read, &stored),

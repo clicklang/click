@@ -218,7 +218,7 @@ mod tests {
             crate::kernel::MachineIntegerType::Int128.symbolic_value(variable),
             crate::kernel::float32(variable),
             ProgramValue::Bool(crate::kernel::RetainedBool::byte_variable(variable)),
-            ProgramValue::typed_pointer(Address::symbolic(variable), ProgramType::Int32Pointer),
+            ProgramValue::typed_pointer(Address::symbolic(variable), ProgramType::Int32.ptr()),
             crate::kernel::test_terms::int32_literal_value(0),
         ];
         for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {

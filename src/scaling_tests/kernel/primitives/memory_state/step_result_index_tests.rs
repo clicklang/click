@@ -17,7 +17,7 @@ fn step_result_naming_work_does_not_grow_with_unrelated_results() {
                 AddressBase::Symbolic(Variable(id)),
                 AddressOffset::constant(0),
             ),
-            ProgramType::VoidPointer,
+            ProgramType::Void.ptr(),
         )
     };
     let target_pointer = pointer(7_100_001);

@@ -406,8 +406,11 @@ owned under another form, state the alias and separation explicitly and
 use `close()` and `rewrite` to carry the required read across the write, as in
 `mdtests/do_while_restored_field_frame_remains_separate.md`. Build-boundary
 checks reject the removed evidence and alias enumeration routes. Automatic
-store preservation selects at most one member per written base from the
-persistent base index. A crowded bucket declines without visiting its members.
+store preservation selects at most one owned member per written base. For
+a base with several members, one predecessor lookup in the byte interval
+index selects the member containing the first byte. The lookup needs a
+concrete displacement and an unambiguous entry at the same base. The entire
+access must fit in that member, including all eight bytes of a pointer field.
 The write requires an owner. A read can also use a checked borrow in the
 same composition when its occurrence binds that exact view. This keeps the
 pointer in `mdtests/fold_through_a_borrowed_pointer_after_a_store.md`

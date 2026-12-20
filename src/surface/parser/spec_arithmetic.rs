@@ -74,33 +74,39 @@ pub(super) enum SpecificationBinding {
     Proposition,
 }
 
-/// What the `let` names in scope at the parse position are as operands: the
-/// contract or theorem lets parsed so far and the enclosing `let ... ;`
-/// expressions, with the machine type of each machine one where its value
-/// shows it.
-#[derive(Clone, Debug, Default)]
-pub(super) struct LetOperands {
-    operands: LocalOperands,
-    machine_types: BinderMap<InterfaceType>,
-    specification_types: BinderMap<SpecificationBinding>,
-    pub(super) types: BinderMap<ClickType>,
+/// A lexical binding shadows all of its previous meaning at once. Pointers
+/// keep their program type even though arithmetic must not observe them as
+/// machine integers.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct LetOperand {
+    kind: LocalOperand,
+    pub(super) ty: Option<InterfaceType>,
+    specification: Option<SpecificationBinding>,
 }
 
-/// A `let` binding's previous meaning, restored when its scope ends.
-pub(super) type ShadowedLet = (
-    SurfaceBinder,
-    Option<LocalOperand>,
-    Option<InterfaceType>,
-    Option<SpecificationBinding>,
-    Option<ClickType>,
-);
+pub(super) type LetOperands = BinderMap<LetOperand>;
+pub(super) type ShadowedLet = (SurfaceBinder, Option<LetOperand>);
+
+fn c_only_type(ty: InterfaceType) -> bool {
+    ty.is_pointer() || matches!(ty, InterfaceType::Float32 | InterfaceType::Float64)
+}
 
 impl Parser {
+    /// The current lexical binding wins even if it shadows a slice with
+    /// something whose type the parser cannot yet infer.
+    pub(super) fn is_slice_binding(&self, name: &str) -> bool {
+        let ty = match self.let_operands.get(name) {
+            Some(binding) => binding.ty,
+            None => self.names.spec_types.get(name).copied(),
+        };
+        ty.is_some_and(InterfaceType::is_slice_pointer)
+    }
+
     pub(super) fn specification_binding_kind(
         &self,
         name: &(impl binders::BinderKey + ?Sized),
     ) -> Option<SpecificationBinding> {
-        self.let_operands.specification_types.get(name).copied()
+        self.let_operands.get(name)?.specification
     }
 
     /// What `name` is as an operand: a binding of the expression being
@@ -112,8 +118,8 @@ impl Parser {
     ) -> Option<LocalOperand> {
         scope
             .get(name)
-            .or_else(|| self.let_operands.operands.get(name))
             .copied()
+            .or_else(|| self.let_operands.get(name).map(|binding| binding.kind))
     }
 
     /// Records what the `let` binding `name` is as an operand, from its
@@ -126,10 +132,6 @@ impl Parser {
         value: Option<&SyntaxTerm>,
     ) -> ShadowedLet {
         let name = name.into();
-        let previous_nominal = match click_type {
-            Some(ty) => self.let_operands.types.insert(name.clone(), ty.clone()),
-            None => self.let_operands.types.remove(&name),
-        };
         let specification_type = match click_type {
             Some(ClickType::Function { result, .. }) => Some(SpecificationBinding::Function {
                 proposition_result: result.as_ref() == &ClickType::Proposition,
@@ -170,63 +172,42 @@ impl Parser {
                 _ => None,
             }),
         };
-        let previous_specification = match specification_type {
-            Some(ty) => self
-                .let_operands
-                .specification_types
-                .insert(name.clone(), ty),
-            None => self.let_operands.specification_types.remove(&name),
-        };
-        let (operand, machine_type) = match click_type {
-            Some(ClickType::Integer) => (LocalOperand::Integer, None),
-            Some(ClickType::Program(interface_type))
-                if interface_type.is_pointer()
-                    || matches!(
-                        interface_type,
-                        InterfaceType::Float32 | InterfaceType::Float64
-                    ) =>
-            {
-                (LocalOperand::COnly, None)
+        let (kind, ty) = match (click_type, value) {
+            (Some(ClickType::Integer), _) => (LocalOperand::Integer, None),
+            (Some(ClickType::Program(ty)), _) => {
+                let kind = if c_only_type(*ty) {
+                    LocalOperand::COnly
+                } else {
+                    LocalOperand::Machine
+                };
+                (kind, Some(*ty))
             }
-            Some(ClickType::Program(interface_type)) => {
-                (LocalOperand::Machine, Some(*interface_type))
+            (None, Some(value)) if self.integer_operand(value) => (LocalOperand::Integer, None),
+            (None, Some(value)) => {
+                let ty = self.machine_operand_type(value);
+                let kind = if ty.is_some_and(c_only_type) || self.has_c_only_operand(value) {
+                    LocalOperand::COnly
+                } else {
+                    LocalOperand::Machine
+                };
+                (kind, ty)
             }
-            Some(_) => (LocalOperand::Unknown, None),
-            None => match value {
-                Some(value) if self.integer_operand(value) => (LocalOperand::Integer, None),
-                Some(value) if self.c_only_value(value) => (LocalOperand::COnly, None),
-                Some(value) => (LocalOperand::Machine, self.machine_operand_type(value)),
-                None => (LocalOperand::Unknown, None),
-            },
+            _ => (LocalOperand::Unknown, None),
         };
-        let previous_operand = self.let_operands.operands.insert(name.clone(), operand);
-        let previous_type = match machine_type {
-            Some(interface_type) => self
-                .let_operands
-                .machine_types
-                .insert(name.clone(), interface_type),
-            None => self.let_operands.machine_types.remove(&name),
-        };
-        (
+        let previous = self.let_operands.insert(
             name.clone(),
-            previous_operand,
-            previous_type,
-            previous_specification,
-            previous_nominal,
-        )
+            LetOperand {
+                kind,
+                ty,
+                specification: specification_type,
+            },
+        );
+        (name, previous)
     }
 
     /// Records a contract's or theorem's `let`, in scope for the rest of
     /// the declaration.
     pub(super) fn bind_contract_let_operand(&mut self, binding: &ContractLetBinding) {
-        // A declared pointer alias keeps its pointee layout. Otherwise field
-        // places fall through to the width-unknown legacy field path.
-        // Declaration parsing restores the enclosing struct-name scope.
-        if let Some(ClickType::CObjectPointer { struct_name, .. }) = &binding.click_type {
-            self.names
-                .struct_params
-                .insert(binding.name.clone(), struct_name.clone());
-        }
         let value = match &binding.kind {
             ContractLetBindingKind::Value(value) => Some(value),
             _ => None,
@@ -236,35 +217,10 @@ impl Parser {
 
     /// Ends the scope of the `let` bindings `shadowed` recorded, latest first.
     pub(super) fn unbind_let_operands(&mut self, shadowed: Vec<ShadowedLet>) {
-        for (name, operand, machine_type, specification_type, nominal) in shadowed.into_iter().rev()
-        {
-            match nominal {
-                Some(ty) => {
-                    self.let_operands.types.insert(name.clone(), ty);
-                }
-                None => {
-                    self.let_operands.types.remove(&name);
-                }
-            }
-            match specification_type {
-                Some(ty) => {
-                    self.let_operands
-                        .specification_types
-                        .insert(name.clone(), ty);
-                }
-                None => {
-                    self.let_operands.specification_types.remove(&name);
-                }
-            }
-            match operand {
-                Some(operand) => self.let_operands.operands.insert(name.clone(), operand),
-                None => self.let_operands.operands.remove(&name),
-            };
-            match machine_type {
-                Some(interface_type) => {
-                    self.let_operands.machine_types.insert(name, interface_type)
-                }
-                None => self.let_operands.machine_types.remove(&name),
+        for (name, previous) in shadowed.into_iter().rev() {
+            match previous {
+                Some(binding) => self.let_operands.insert(name, binding),
+                None => self.let_operands.remove(&name),
             };
         }
     }
@@ -277,32 +233,6 @@ impl Parser {
 
     pub(super) fn restore_let_operands(&mut self, previous: LetOperands) {
         self.let_operands = previous;
-    }
-
-    /// Whether `value` is a value with only a C meaning: a pointer or a
-    /// floating-point value, or arithmetic on one.
-    fn c_only_value(&self, value: &SyntaxTerm) -> bool {
-        match value {
-            SyntaxTerm::Binding(name)
-            | SyntaxTerm::ProgramBinding(name)
-            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                crate::kernel::BindingName::Named(name),
-            )) if self.local_operand(&LocalOperands::new(), name).is_some() => {
-                self.local_operand(&LocalOperands::new(), name) == Some(LocalOperand::COnly)
-            }
-            _ => {
-                self.has_c_only_operand(value)
-                    || self
-                        .machine_operand_type(value)
-                        .is_some_and(|interface_type| {
-                            interface_type.is_pointer()
-                                || matches!(
-                                    interface_type,
-                                    InterfaceType::Float32 | InterfaceType::Float64
-                                )
-                        })
-            }
-        }
     }
 
     /// A comparison as the file's specification arithmetic reads it. A
@@ -616,11 +546,7 @@ impl Parser {
                 let operand = match fields.map(|fields| &fields[index]) {
                     Some(AlgebraicFieldType::Integer) => LocalOperand::Integer,
                     Some(AlgebraicFieldType::C { interface_type, .. })
-                        if interface_type.is_pointer()
-                            || matches!(
-                                interface_type,
-                                InterfaceType::Float32 | InterfaceType::Float64
-                            ) =>
+                        if c_only_type(*interface_type) =>
                     {
                         LocalOperand::COnly
                     }
@@ -682,7 +608,7 @@ impl Parser {
                 crate::kernel::BindingName::Named(name),
             )) if matches!(
                 self.names.arm_binding_types.get(name),
-                Some(AlgebraicFieldType::C { interface_type, .. }) if interface_type.is_pointer()
+                Some(AlgebraicFieldType::C { interface_type, .. }) if interface_type.is_thin_pointer()
             ) =>
             {
                 true
@@ -706,17 +632,17 @@ impl Parser {
             SyntaxTerm::ProgramExpression(ProgramExpression::SliceData(_)) => true,
             // An address, `&r->arr[0]`, or a cast to a pointer or float type.
             SyntaxTerm::ProgramExpression(
-                ProgramExpression::AddressOf(_) | ProgramExpression::CheckedObjectAddress(_),
+                ProgramExpression::AddressOf(_) | ProgramExpression::CheckedObjectAddress(_, _),
             )
             | SyntaxTerm::CUnary {
-                op: CUnaryOp::AddressOf { .. } | CUnaryOp::CheckedObjectAddress,
+                op: CUnaryOp::AddressOf { .. } | CUnaryOp::CheckedObjectAddress(_),
                 ..
             } => true,
             SyntaxTerm::ProgramExpression(ProgramExpression::Cast { target_type, .. })
             | SyntaxTerm::CUnary {
                 op: CUnaryOp::Cast(CastShape { target_type, .. }),
                 ..
-            } if target_type.is_pointer()
+            } if target_type.is_thin_pointer()
                 || matches!(*target_type, ProgramType::Float32 | ProgramType::Float64) =>
             {
                 true
@@ -727,42 +653,14 @@ impl Parser {
                     ProgramType::Float32 | ProgramType::Float64
                 )
             }
-            // An element read through a pointer to pointers or floats, `o[0]`
-            // for `uint8 **o`, under `old` too.
-            SyntaxTerm::Index(base, _) => self
-                .machine_operand_type(base)
-                .and_then(|base| base.to_kernel_type().pointee_type())
-                .is_some_and(|element| {
-                    element.is_pointer()
-                        || matches!(element, ProgramType::Float32 | ProgramType::Float64)
-                }),
-            SyntaxTerm::Binding(name)
-            | SyntaxTerm::ProgramBinding(name)
+            SyntaxTerm::Index(..)
+            | SyntaxTerm::Binding(_)
+            | SyntaxTerm::ProgramBinding(_)
             | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                crate::kernel::BindingName::Named(name),
-            )) => {
-                let c_only = |interface_type: &InterfaceType| {
-                    interface_type.is_pointer()
-                        || matches!(
-                            interface_type,
-                            InterfaceType::Float32 | InterfaceType::Float64
-                        )
-                };
-                self.theorem_pointer_params.contains(name)
-                    || self.current_local_pointers.contains(name)
-                    || self
-                        .names
-                        .program_parameter_types
-                        .get(name)
-                        .or_else(|| self.spec_parameter_types.get(name))
-                        .is_some_and(c_only)
-                    || (name == "result"
-                        && !self.names.program_parameter_types.contains_key(name)
-                        && self
-                            .current_result_interface_type
-                            .as_ref()
-                            .is_some_and(c_only))
-            }
+                crate::kernel::BindingName::Named(_),
+            )) => self
+                .machine_operand_type(expression)
+                .is_some_and(c_only_type),
             SyntaxTerm::ProgramExpression(ProgramExpression::TypedLoad { value_type, .. })
             | SyntaxTerm::MemoryLoad { value_type, .. }
             | SyntaxTerm::CUnary {
@@ -773,7 +671,7 @@ impl Parser {
                 lowered: ProgramExpression::TypedLoad { value_type, .. },
                 ..
             } => {
-                value_type.is_pointer()
+                value_type.is_thin_pointer()
                     || matches!(*value_type, ProgramType::Float32 | ProgramType::Float64)
             }
             SyntaxTerm::ProgramExpression(cast @ ProgramExpression::Cast { .. }) => {
@@ -930,11 +828,42 @@ impl Parser {
         }
     }
 
+    pub(super) fn local_operand_type(&self, name: &str) -> Option<InterfaceType> {
+        self.locals_by_function
+            .get(self.reference_binding_function.as_ref()?)?
+            .types
+            .get(name)
+            .copied()
+    }
+
+    pub(super) fn named_operand_type(&self, name: &str) -> Option<InterfaceType> {
+        if let Some(field) = self.names.arm_binding_types.get(name) {
+            return match field {
+                AlgebraicFieldType::C { interface_type, .. } => Some(*interface_type),
+                _ => None,
+            };
+        }
+        if let Some(binding) = self.let_operands.get(name) {
+            return binding.ty;
+        }
+        self.names
+            .program_parameter_types
+            .get(name)
+            .or_else(|| self.names.spec_types.get(name))
+            .copied()
+            .or_else(|| {
+                (name == "result")
+                    .then_some(self.current_result_interface_type)
+                    .flatten()
+            })
+            .or_else(|| self.local_operand_type(name))
+    }
+
     /// The machine type of an arithmetic operand, where its spelling shows
     /// it: a parameter, `result`, a suffixed constant, a load or a cast.
-    fn machine_operand_type(&self, operand: &SyntaxTerm) -> Option<InterfaceType> {
+    pub(super) fn machine_operand_type(&self, operand: &SyntaxTerm) -> Option<InterfaceType> {
         if let Some(id) = operand.generated_binder() {
-            return self.let_operands.machine_types.get(&id).copied();
+            return self.let_operands.get(&id)?.ty;
         }
 
         match operand {
@@ -943,22 +872,16 @@ impl Parser {
             | SyntaxTerm::At {
                 expression: inner, ..
             } => self.machine_operand_type(inner),
+            SyntaxTerm::Index(base, _) => self.machine_operand_type(base)?.subscript_type(),
             SyntaxTerm::Binding(name)
             | SyntaxTerm::ProgramBinding(name)
             | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(name),
-            )) => self
-                .names
-                .program_parameter_types
-                .get(name)
-                .or_else(|| self.spec_parameter_types.get(name))
-                .or_else(|| self.let_operands.machine_types.get(name))
-                .copied()
-                .or_else(|| {
-                    (name == "result")
-                        .then_some(self.current_result_interface_type)
-                        .flatten()
-                }),
+            )) => self.named_operand_type(name),
+            SyntaxTerm::CUnary {
+                op: CUnaryOp::Load,
+                operand,
+            } => self.machine_operand_type(operand)?.pointee(),
             SyntaxTerm::CUnary {
                 op:
                     CUnaryOp::Cast(CastShape {
@@ -967,19 +890,15 @@ impl Parser {
                     })
                     | CUnaryOp::TypedLoad(TypedLoadShape { value_type, .. }),
                 ..
-            } => Some(crate::surface::generics::interface_type_from_program_type(
-                *value_type,
-            )),
+            } => Some(InterfaceType::from(*value_type)),
             SyntaxTerm::CUnary { .. } => None,
             SyntaxTerm::ProgramExpression(lowered) => {
                 match lowered {
-                    ProgramExpression::Variable(name) if name.named().is_none() => name
-                        .program_type()
-                        .map(crate::surface::generics::interface_type_from_program_type),
+                    ProgramExpression::Variable(name) if name.named().is_none() => {
+                        name.program_type().map(InterfaceType::from)
+                    }
                     ProgramExpression::Value(value) => {
-                        Some(crate::surface::generics::interface_type_from_program_type(
-                            value.program_type(),
-                        ))
+                        Some(InterfaceType::from(value.program_type()))
                     }
                     // A Rust slice's length is a `usize`.
                     ProgramExpression::SliceLength(_) => Some(InterfaceType::UInt64(
@@ -989,9 +908,7 @@ impl Parser {
                     | ProgramExpression::Cast {
                         target_type: value_type,
                         ..
-                    } => Some(crate::surface::generics::interface_type_from_program_type(
-                        *value_type,
-                    )),
+                    } => Some(InterfaceType::from(*value_type)),
                     _ => None,
                 }
             }
@@ -999,9 +916,7 @@ impl Parser {
                 lowered: ProgramExpression::TypedLoad { value_type, .. },
                 ..
             }
-            | SyntaxTerm::MemoryLoad { value_type, .. } => Some(
-                crate::surface::generics::interface_type_from_program_type(*value_type),
-            ),
+            | SyntaxTerm::MemoryLoad { value_type, .. } => Some(InterfaceType::from(*value_type)),
             _ => None,
         }
     }

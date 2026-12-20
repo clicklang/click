@@ -64,9 +64,9 @@ fn store_byte(
         pointer: ProgramExpression::value(ProgramValue::typed_pointer(
             word(offset),
             if value_type == ProgramType::Int8 {
-                ProgramType::Int8Pointer
+                ProgramType::Int8.ptr()
             } else {
-                ProgramType::UInt8Pointer
+                ProgramType::UInt8.ptr()
             },
         )),
         value: ProgramExpression::value(byte),
@@ -549,7 +549,7 @@ fn pointer_cells_have_no_byte_view() {
     );
     let memory = SymbolicMemory::new().store(
         word(0),
-        ProgramValue::typed_pointer(target, ProgramType::Int32Pointer),
+        ProgramValue::typed_pointer(target, ProgramType::Int32.ptr()),
     );
     for offset in [0, 1, 7] {
         assert_eq!(
@@ -628,7 +628,7 @@ fn a_32_bit_read_of_the_other_signedness_is_the_sign_cast_of_the_word() {
     );
     assert_eq!(LoadKind::of_type(ProgramType::Int32), Some(LoadKind::Int32));
     assert_eq!(
-        LoadKind::of_type(ProgramType::Int32Pointer),
+        LoadKind::of_type(ProgramType::Int32.ptr()),
         Some(LoadKind::Int32)
     );
 }

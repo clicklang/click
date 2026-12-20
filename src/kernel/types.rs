@@ -24,10 +24,7 @@ pub use fields::{ResourceFieldSchema, ResourceFieldType};
 pub use function::{PureFunctionSignature, SpecPureCall};
 pub use machine::{MachineIntegerType, MachineIntegerWidth};
 pub use names::TypeParameterName;
-pub use program::{
-    ArrayCell, KernelFloatType, NumericType, Pointee, PointerArrayElement, ProgramType,
-    ScalarPointee, SliceElement,
-};
+pub use program::{KernelFloatType, NumericType, ProgramType};
 
 #[cfg(test)]
 mod tests {
@@ -36,19 +33,19 @@ mod tests {
 
     #[test]
     fn numeric_types_decompose_one_layer_at_a_time() {
-        for (scalar, array) in [
-            (P::Int8, P::Array(ArrayCell::Int8, 7)),
-            (P::UInt8, P::Array(ArrayCell::UInt8, 7)),
-            (P::Int16, P::Array(ArrayCell::Int16, 7)),
-            (P::UInt16, P::Array(ArrayCell::UInt16, 7)),
-            (P::Int32, P::Array(ArrayCell::Int32, 7)),
-            (P::UInt32, P::Array(ArrayCell::UInt32, 7)),
-            (P::Int64, P::Array(ArrayCell::Int64, 7)),
-            (P::UInt64, P::Array(ArrayCell::UInt64, 7)),
-            (P::Int128, P::Array(ArrayCell::Int128, 7)),
-            (P::UInt128, P::Array(ArrayCell::UInt128, 7)),
-            (P::Float32, P::Array(ArrayCell::Float32, 7)),
-            (P::Float64, P::Array(ArrayCell::Float64, 7)),
+        for scalar in [
+            P::Int8,
+            P::UInt8,
+            P::Int16,
+            P::UInt16,
+            P::Int32,
+            P::UInt32,
+            P::Int64,
+            P::UInt64,
+            P::Int128,
+            P::UInt128,
+            P::Float32,
+            P::Float64,
         ] {
             let integer = MachineIntegerType::from_program_type(scalar);
             let float = KernelFloatType::from_program_type(scalar);
@@ -59,20 +56,18 @@ mod tests {
                     .or_else(|| float.map(KernelFloatType::program_type)),
                 Some(scalar)
             );
-            let pointer = scalar.pointer_to().unwrap();
+            let pointer = scalar.ptr();
+            let array = scalar.array(7);
             assert_eq!(pointer.pointee_type(), Some(scalar));
-            assert_eq!(pointer.pointer_to().unwrap().pointee_type(), Some(pointer));
-            assert_eq!(array.array_elements(), Some((scalar, 7)));
-            assert_eq!(
-                P::Array(ArrayCell::from_program_type(scalar).unwrap(), 7),
-                array
-            );
+            assert_eq!(pointer.ptr().pointee_type(), Some(pointer));
+            assert_eq!(pointer.ptr().ptr().pointee(), Some(pointer.ptr()));
+            assert_eq!(array.array_parts(), Some((scalar, 7)));
             assert_eq!(array.byte_width(), scalar.byte_width() * 7);
-            let slice = SliceElement::of_thin_pointer_type(pointer).unwrap();
-            assert_eq!(slice.thin_pointer_type(), pointer);
-            assert_eq!(pointer.pointer_to().unwrap().pointer_to(), None);
+            let slice = scalar.slice().ptr();
+            assert_eq!(slice.slice_data_type(), pointer);
+            assert_eq!(pointer.widened(), Some(slice));
             assert_eq!(array.pointee_type(), None);
-            for compound in [pointer, array] {
+            for compound in [pointer, array, slice] {
                 assert_eq!(MachineIntegerType::from_program_type(compound), None);
                 assert_eq!(KernelFloatType::from_program_type(compound), None);
             }
@@ -80,94 +75,32 @@ mod tests {
     }
 
     #[test]
-    fn pointer_shape_does_not_grant_a_pointee() {
-        let signature = CallbackSignature::UNSPECIFIED;
-        let P::PointerTo(target) = P::VoidPointer else {
-            unreachable!()
-        };
-        assert_eq!(target.program_type(), P::Void);
-        assert_eq!(P::VoidPointerPointer.pointee_type(), Some(P::VoidPointer));
-        let strings = P::SlicePointer(SliceElement::Str);
-        assert_ne!(strings, P::SlicePointer(SliceElement::UInt8));
-        for ty in [
-            P::VoidPointer,
-            P::OpaquePointer,
-            P::FunctionPointer(signature),
-            strings,
-        ] {
-            assert_eq!(ty.pointee_type(), None);
+    fn pointer_formation_does_not_grant_an_object_access() {
+        let function = P::Function(CallbackSignature::UNSPECIFIED);
+        for target in [P::Void, P::Opaque, function, P::Str, P::UInt8.slice()] {
+            assert_eq!(target.ptr().pointee(), Some(target));
+            assert_eq!(target.ptr().pointee_type(), None);
+            assert_eq!(target.ptr().ptr().pointee_type(), Some(target.ptr()));
         }
-        for unsupported in [
-            P::Void,
-            P::Bool,
-            P::OpaquePointer,
-            strings,
-            P::Array(ArrayCell::Int32, 2),
-            P::Int32PointerPointer,
-            P::FunctionPointer(signature),
-        ] {
-            assert_eq!(unsupported.pointer_to(), None);
-        }
-        assert_eq!(P::VoidPointer.pointer_to(), Some(P::VoidPointerPointer));
-        let name = TypeParameterName::intern("T");
-        assert_eq!(
-            P::Parameter(name).pointer_to(),
-            Some(P::PointerTo(Pointee::Parameter(name)))
-        );
-        assert_eq!(P::PointerTo(Pointee::Parameter(name)).pointer_to(), None);
-        assert_eq!(
-            P::PointerTo(Pointee::Parameter(name)).pointee_type(),
-            Some(P::Parameter(name))
-        );
+        let param = P::Parameter(TypeParameterName::intern("T"));
+        assert_eq!(param.ptr().pointee_type(), Some(param));
+        assert_ne!(P::Str.ptr(), P::UInt8.slice().ptr());
+        assert_eq!(P::Str.ptr().slice_data_type(), P::UInt8.ptr());
+        assert_eq!(P::Void.ptr().widened(), None);
     }
 
     #[test]
-    fn array_formation_preserves_length_and_saturates_layout_only() {
-        for cell in [
-            ArrayCell::UInt8,
-            ArrayCell::Int128,
-            ArrayCell::Pointer(PointerArrayElement::Void),
-        ] {
-            assert_eq!(P::Array(cell, 0).byte_width(), 0);
-            let array = P::Array(cell, u32::MAX);
+    fn array_formation_preserves_length_even_when_the_layout_overflows() {
+        for cell in [P::UInt8, P::Int128, P::Void.ptr(), P::Str.ptr(), P::Bool] {
+            assert_eq!(cell.array(0).checked_byte_width(), Some(0));
+            let array = cell.array(u32::MAX);
+            assert_eq!(array.array_parts(), Some((cell, u32::MAX)));
             assert_eq!(
-                array.array_elements(),
-                Some((cell.program_type(), u32::MAX))
+                array.checked_byte_width(),
+                cell.byte_width().checked_mul(u32::MAX)
             );
-            assert_eq!(array.byte_width(), u32::MAX);
-        }
-        for ty in [
-            P::Bool,
-            P::Void,
-            P::OpaquePointer,
-            P::Int32PointerPointer,
-            P::Parameter(TypeParameterName::intern("A")),
-            P::SlicePointer(SliceElement::Str),
-        ] {
-            assert_eq!(ArrayCell::from_program_type(ty), None);
-        }
-        assert_eq!(SliceElement::Str.thin_pointer_type(), P::UInt8Pointer);
-        assert_eq!(
-            SliceElement::of_thin_pointer_type(P::UInt8Pointer),
-            Some(SliceElement::UInt8)
-        );
-        assert_eq!(SliceElement::of_thin_pointer_type(P::VoidPointer), None);
-    }
-
-    #[test]
-    fn pointer_arrays_preserve_spelling_and_cell_access() {
-        use PointerArrayElement as E;
-        for (plain, explicit, cell) in [
-            (E::SignedPlainChar, E::Int8, P::Int8Pointer),
-            (E::UnsignedPlainChar, E::UInt8, P::UInt8Pointer),
-        ] {
-            let a = P::Array(ArrayCell::Pointer(plain), 3);
-            let b = P::Array(ArrayCell::Pointer(explicit), 3);
-            assert_ne!(a, b);
-            assert_eq!(a.array_elements(), b.array_elements());
-            assert_eq!(a.array_elements(), Some((cell, 3)));
-            assert_eq!(a.pointee_type(), Some(cell));
-            assert!(a.is_pointer());
+            assert!(!array.is_pointer());
+            assert_eq!(array.subscript_type(), Some(cell));
         }
     }
 }

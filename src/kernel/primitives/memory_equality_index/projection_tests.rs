@@ -87,7 +87,7 @@ fn fixture() -> (
 ) {
     let at = |id| Address::symbolic(Variable(id));
     let (slot, middle, alias, target) = (at(881_000), at(881_001), at(881_002), at(881_003));
-    let typed = |pointer| ProgramValue::typed_pointer(pointer, ProgramType::Int32Pointer);
+    let typed = |pointer| ProgramValue::typed_pointer(pointer, ProgramType::Int32.ptr());
     let head = ResourceFact::view_composite(
         "dependent_projection".into(),
         vec![
@@ -99,9 +99,9 @@ fn fixture() -> (
     let definition = CompositeResourceDefinition::new(
         "dependent_projection",
         vec![
-            program_parameter("slot", ProgramType::Int32Pointer),
-            program_parameter("alias", ProgramType::Int32Pointer),
-            program_parameter("target", ProgramType::Int32Pointer),
+            program_parameter("slot", ProgramType::Int32.ptr()),
+            program_parameter("alias", ProgramType::Int32.ptr()),
+            program_parameter("target", ProgramType::Int32.ptr()),
         ],
         None,
         false,
@@ -427,7 +427,7 @@ fn checked_composite_projection_keeps_the_point_of_a_bound_read() {
     let _session = VerificationSession::enter();
     let slot = SymbolicMemory::global_pointer("projection_bound");
     let target = Address::symbolic(Variable(881_010));
-    let typed = |pointer| ProgramValue::typed_pointer(pointer, ProgramType::Int32Pointer);
+    let typed = |pointer| ProgramValue::typed_pointer(pointer, ProgramType::Int32.ptr());
     let head = ResourceFact::view_composite(
         "point_projection".into(),
         vec![typed(slot.clone()), typed(target)],
@@ -435,8 +435,8 @@ fn checked_composite_projection_keeps_the_point_of_a_bound_read() {
     let definition = CompositeResourceDefinition::new(
         "point_projection",
         vec![
-            program_parameter("slot", ProgramType::Int32Pointer),
-            program_parameter("target", ProgramType::Int32Pointer),
+            program_parameter("slot", ProgramType::Int32.ptr()),
+            program_parameter("target", ProgramType::Int32.ptr()),
         ],
         None,
         false,

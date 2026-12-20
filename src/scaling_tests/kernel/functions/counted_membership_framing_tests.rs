@@ -14,7 +14,7 @@ fn independent_body_expansion_indexes_definitions_and_walks_depth_once() {
     let ordinary = |name: String, next: Option<String>| {
         CompositeResourceDefinition::new(
             name,
-            vec![program_parameter("p", ProgramType::Int32Pointer)],
+            vec![program_parameter("p", ProgramType::Int32.ptr())],
             None,
             false,
             next.into_iter()
@@ -23,7 +23,7 @@ fn independent_body_expansion_indexes_definitions_and_walks_depth_once() {
                         ResourceAccessMode::Own,
                         next,
                         vec![crate::kernel::program_expression::variable("p")],
-                        vec![ProgramType::Int32Pointer],
+                        vec![ProgramType::Int32.ptr()],
                     )
                 })
                 .collect(),
@@ -33,7 +33,7 @@ fn independent_body_expansion_indexes_definitions_and_walks_depth_once() {
     let population = || {
         CompositeResourceDefinition::authority_control(
             "z-count",
-            vec![program_parameter("p", ProgramType::Int32Pointer)],
+            vec![program_parameter("p", ProgramType::Int32.ptr())],
             None,
             vec![ResourceSpec::owned_memory(MemorySegment::new(
                 crate::kernel::program_expression::variable("p"),
@@ -46,7 +46,7 @@ fn independent_body_expansion_indexes_definitions_and_walks_depth_once() {
     let root = |name: &str| {
         ResourceContext::new().unchecked_with_fact(ResourceFact::own_composite(
             name.into(),
-            vec![ProgramValue::pointer(pointer.clone())],
+            vec![crate::kernel::test_terms::int32_pointer(pointer.clone())],
         ))
     };
     let mut depth_samples = Vec::new();
@@ -120,7 +120,7 @@ fn a_call_keeps_argument_direct_composites_in_work_independent_of_their_number()
         let residual = (0..size).fold(ResourceContext::new(), |residual, index| {
             residual.unchecked_with_fact(ResourceFact::own_composite(
                 "boxed".into(),
-                vec![ProgramValue::pointer(object(index))],
+                vec![crate::kernel::test_terms::int32_pointer(object(index))],
             ))
         });
         let memory = SymbolicMemory::new();
@@ -159,7 +159,7 @@ fn kept_call_reads_do_not_scan_same_block_owners_or_aliases() {
         let residual = (0..size).fold(ResourceContext::new(), |residual, index| {
             residual.unchecked_with_fact(ResourceFact::own_composite(
                 "boxed".into(),
-                vec![ProgramValue::pointer(argument(index))],
+                vec![crate::kernel::test_terms::int32_pointer(argument(index))],
             ))
         });
         let missing = argument(1_000);
@@ -217,7 +217,7 @@ fn a_transferred_flat_cell_does_not_open_unrelated_kept_composites() {
         let residual = (0..size).fold(ResourceContext::new(), |resources, index| {
             resources.unchecked_with_fact(ResourceFact::own_composite(
                 "boxed".into(),
-                vec![ProgramValue::pointer(object(index))],
+                vec![crate::kernel::test_terms::int32_pointer(object(index))],
             ))
         });
         let cell = object(size + 1);
@@ -268,8 +268,10 @@ fn call_frame_preparation_ignores_unrelated_retained_instances() {
                     InstanceId::from_variable(Variable(8_600_000 + index)),
                     "boxed".into(),
                     vec![
-                        ProgramValue::pointer(Address::symbolic(Variable(8_610_000 + index)))
-                            .into(),
+                        crate::kernel::test_terms::int32_pointer(Address::symbolic(Variable(
+                            8_610_000 + index,
+                        )))
+                        .into(),
                     ]
                     .into(),
                     schema.clone(),
@@ -326,14 +328,14 @@ fn call_frame_preparation_must_not_open_unrelated_composites() {
                     ResourceAccessMode::Own,
                     "boxed".into(),
                     vec![crate::kernel::program_expression::variable("p")],
-                    vec![ProgramType::Int32Pointer],
+                    vec![ProgramType::Int32.ptr()],
                 )]
             };
             let wrapper = CompositeResourceDefinition::new(
                 "wrapper",
                 vec![
-                    program_parameter("p", ProgramType::Int32Pointer),
-                    program_parameter("length", ProgramType::Int32Pointer),
+                    program_parameter("p", ProgramType::Int32.ptr()),
+                    program_parameter("length", ProgramType::Int32.ptr()),
                 ],
                 None,
                 false,
@@ -348,8 +350,8 @@ fn call_frame_preparation_must_not_open_unrelated_composites() {
                 residual = residual.unchecked_with_fact(ResourceFact::own_composite(
                     "wrapper".into(),
                     vec![
-                        ProgramValue::pointer(object(index)),
-                        ProgramValue::pointer(object(1_000 + index)),
+                        crate::kernel::test_terms::int32_pointer(object(index)),
+                        crate::kernel::test_terms::int32_pointer(object(1_000 + index)),
                     ],
                 ));
                 memory = memory.store(object(1_000 + index), int32(1));

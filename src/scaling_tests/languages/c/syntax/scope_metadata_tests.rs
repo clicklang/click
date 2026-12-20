@@ -53,20 +53,17 @@ fn memory_library_argument_adaptation_ignores_unrelated_declarations() {
 #[test]
 fn explicit_embedded_layout_work_tracks_materialized_leaves() {
     for size in [8u32, 32, 128, 256] {
+        let types = (0..size)
+            .map(|index| InterfaceType::struct_type(&format!("R{index}")))
+            .collect::<Vec<_>>();
         let (layouts, work) = crate::instrumentation::measure_deterministic_work(|| {
             let mut layouts = BTreeMap::new();
             for index in 0..size {
-                let mut fields = vec![("stamp".into(), InterfaceType::Int32, None, index * 4, 4)];
+                let mut fields = vec![("stamp".into(), InterfaceType::Int32, index * 4, 4)];
                 if index != 0 {
                     fields.insert(
                         0,
-                        (
-                            "state".into(),
-                            InterfaceType::Int32,
-                            Some(format!("R{}", index - 1)),
-                            0,
-                            index * 4,
-                        ),
+                        ("state".into(), types[(index - 1) as usize], 0, index * 4),
                     );
                 }
                 let layout = RecordLayout::from_explicit_fields_with_structs(
@@ -91,6 +88,7 @@ fn explicit_embedded_layout_work_tracks_materialized_leaves() {
         // every later record. Its work is linear in these explicit inputs.
         let leaves = size * (size - 1) / 2;
         let declared_fields = 2 * size - 1;
+        // One canonical tag lookup per embedded record declaration.
         assert_eq!(work, (leaves + declared_fields) as usize);
     }
 }

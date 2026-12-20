@@ -146,11 +146,6 @@ pub(super) struct TheoremApplicationContext<'a> {
     pub(super) result: Option<FixedStateResult<'a>>,
     pub(super) recorded_states: &'a RecordedStates,
     pub(super) integer_values: &'a PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
-    /// Physical pointee widths for C parameters in the caller's scope.  A
-    /// theorem application may rename such a parameter, so the application
-    /// binding maps this by argument expression before lowering the callee's
-    /// propositions.
-    pub(super) pointer_element_widths: BTreeMap<String, u32>,
 }
 
 /// Adds a cited range premise's span guards to an explicit evidence list.
@@ -273,12 +268,6 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
     };
     let pre_state = bind(context.pre_state);
     let post_state = bind(context.post_state);
-    let pointer_element_widths = theorem_application_pointer_element_widths(
-        &theorem,
-        application,
-        context,
-        spec_definitions,
-    );
     let bound_array_memories =
         theorem_application_bound_array_memories(&theorem, application, &array_refs);
     let resource_bindings = theorem_resource_argument_bindings(
@@ -348,7 +337,6 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
                 FixedStateLoweringOptions {
                     algebraic_values: Some(context.algebraic_values),
                     integer_values: Some(context.integer_values),
-                    pointer_element_widths: context.pointer_element_widths.clone(),
                     ..Default::default()
                 },
             );
@@ -365,7 +353,6 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
                 integer_values: Some(&integer_values),
                 resource_values: Some(&resource_bindings),
                 bound_array_memories: Some(&bound_array_memories),
-                pointer_element_widths: pointer_element_widths.clone(),
                 ..Default::default()
             },
         )
@@ -556,7 +543,6 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
                     integer_values: Some(&integer_values),
                     resource_values: Some(&resource_bindings),
                     bound_array_memories: Some(&bound_array_memories),
-                    pointer_element_widths: pointer_element_widths.clone(),
                     ..Default::default()
                 },
             )
@@ -954,14 +940,18 @@ fn instantiate_generic_theorem_application_definition(
     if definition.type_parameters().is_empty() {
         return generics::instantiate_theorem_statement(definition, &BTreeMap::new());
     }
-    // An `Integer` parameter decides no type argument, and its argument,
-    // a loop's `iterations` for one, is no C expression to read a type from.
+    // Fixed Integer and Resource parameters cannot bind a type variable.
+    // Their arguments (such as iterations and memory(p->link)) are checked
+    // in their own domains when binding the instantiated parameters.
     let argument_types = application
         .arguments
         .iter()
         .zip(definition.parameters())
         .map(|(argument, parameter)| {
-            if parameter.click_type() == &ClickType::Integer {
+            if matches!(
+                parameter.click_type(),
+                ClickType::Integer | ClickType::Resource
+            ) {
                 return Ok(None);
             }
             theorem_application_argument_type(argument, assumptions, context, spec_definitions)
@@ -978,10 +968,7 @@ fn instantiate_generic_theorem_application_definition(
         argument_types,
     )?;
     if let Some((index, formats)) = pure_theorems::kernel_law_index_types(definition.name()) {
-        let admitted = match substitution
-            .get(index)
-            .and_then(generics::TypeArgument::value)
-        {
+        let admitted = match substitution.get(index) {
             Some(ClickType::Program(actual)) => formats
                 .iter()
                 .any(|allowed| allowed.to_kernel_type() == actual.to_kernel_type()),
@@ -1019,17 +1006,7 @@ fn instantiate_generic_theorem_application_definition(
             .interface_type()
             .pointee_type()
             .ok_or_else(|| "expected a sized pointer element".to_string())?;
-        let width = match parameter.struct_name().filter(|_| !element.is_pointer()) {
-            Some(name) => spec_definitions
-                .struct_sizes
-                .get(name)
-                .copied()
-                .ok_or_else(|| format!("struct `{name}` has no known layout"))?,
-            None => element.to_kernel_type().byte_width(),
-        };
-        if width == 0 {
-            return Err("separation law requires a nonzero element width".into());
-        }
+        spec_definitions.element_width(element.to_kernel_type())?;
     }
     Ok(concrete)
 }
@@ -1086,14 +1063,7 @@ fn theorem_application_argument_type(
             )?;
             generics::instantiate_click_type(function.return_type(), &substitution)?
         };
-        return Ok(Some(
-            match (return_type.interface_type(), function.return_object_class()) {
-                (Some(interface_type), Some(class)) => {
-                    ClickType::from_object_pointer_class(interface_type, class)
-                }
-                _ => return_type,
-            },
-        ));
+        return Ok(Some(return_type));
     }
     match argument {
         SyntaxTerm::AlgebraicVariable { algebraic_type, .. }
@@ -1339,7 +1309,7 @@ pub(super) fn theorem_argument_bindings<'p>(
                         crate::kernel::AlgebraicValueType::Parameter(name),
                     ) => expected.rigid && expected.name == *name,
                     (
-                        expected @ ClickType::CObjectPointer { interface_type, .. },
+                        expected @ ClickType::Program(interface_type),
                         crate::kernel::AlgebraicValueType::ObjectPointer(actual, class),
                     ) => {
                         interface_type.to_kernel_type() == *actual
@@ -1347,8 +1317,7 @@ pub(super) fn theorem_argument_bindings<'p>(
                     }
                     (
                         ClickType::Program(expected),
-                        crate::kernel::AlgebraicValueType::Program(actual)
-                        | crate::kernel::AlgebraicValueType::ObjectPointer(actual, _),
+                        crate::kernel::AlgebraicValueType::Program(actual),
                     ) => expected.to_kernel_type() == *actual,
                     (
                         ClickType::Algebraic(expected),
@@ -1437,7 +1406,7 @@ pub(super) fn theorem_argument_bindings<'p>(
                 crate::kernel::Address::null(),
                 parameter_type.to_kernel_type(),
             );
-            if let Some(element_type) = click_array_element_type(parameter_type) {
+            if let Some(element_type) = parameter_type.to_kernel_type().subscript_type() {
                 array_refs.insert(
                     parameter.name().to_string(),
                     ClickArrayRef {
@@ -1476,29 +1445,16 @@ pub(super) fn theorem_argument_bindings<'p>(
                 ),
                 spec_definitions,
             )?;
-            let expected_element_type =
-                click_array_element_type(parameter_type).ok_or_else(|| {
+            let expected_element_type = parameter_type
+                .to_kernel_type()
+                .subscript_type()
+                .ok_or_else(|| {
                     format!(
                         "theorem `{}` parameter `{}` is not an array-ref parameter",
                         theorem_name,
                         parameter.name()
                     )
                 })?;
-            if !crate::surface::validation::array_ref_elements_compatible(
-                array_ref.element_type,
-                expected_element_type,
-            ) {
-                return Err(format!(
-                    "theorem `{}` parameter `{}` expects {:?} array elements, got {:?}",
-                    theorem_name,
-                    parameter.name(),
-                    expected_element_type,
-                    array_ref.element_type
-                ));
-            }
-            // An instantiated `T*` supplies a declared stride, not a nominal
-            // original-object requirement. Its concrete body was checked with
-            // declared-only pointer metadata, so binding grants no provenance.
             let value = if let Some(class) = parameter.pointer_object_class()
                 && !generic_pointer_parameters.contains(parameter.name())
             {
@@ -1525,10 +1481,23 @@ pub(super) fn theorem_argument_bindings<'p>(
                     parameter.name()
                 ))?
             } else {
-                ProgramValue::Pointer(
-                    pointer_value.with_type(expected_element_type.pointer_to().unwrap()),
-                )
+                ProgramValue::Pointer(pointer_value.with_type(expected_element_type.ptr()))
             };
+            if !crate::surface::validation::array_ref_elements_compatible(
+                array_ref.element_type,
+                expected_element_type,
+            ) {
+                return Err(format!(
+                    "theorem `{}` parameter `{}` expects {:?} array elements, got {:?}",
+                    theorem_name,
+                    parameter.name(),
+                    expected_element_type,
+                    array_ref.element_type
+                ));
+            }
+            // An instantiated `T*` supplies a declared stride, not a nominal
+            // original-object requirement. Its concrete body was checked with
+            // declared-only pointer metadata, so binding grants no provenance.
             values.insert(parameter.name().to_string(), value);
             array_refs.insert(parameter.name().to_string(), array_ref);
         } else {
@@ -1559,61 +1528,6 @@ pub(super) fn theorem_argument_bindings<'p>(
         }
     }
     Ok((values, array_refs, algebraic_values, integer_values))
-}
-
-pub(super) fn theorem_application_pointer_element_widths(
-    theorem: &TheoremDefinition,
-    application: &TheoremApplication,
-    context: &TheoremApplicationContext<'_>,
-    spec_definitions: SpecDefinitions<'_>,
-) -> BTreeMap<String, u32> {
-    theorem
-        .parameters()
-        .iter()
-        .zip(&application.arguments)
-        .filter_map(|(parameter, argument)| {
-            // A numeric address is still a scalar argument. Importing its
-            // source pointer's stride would make scalar addition look like
-            // pointer arithmetic while lowering the instantiated clause.
-            if !parameter_is_click_array_ref(parameter) {
-                return None;
-            }
-            let declared_width = parameter.struct_name().and_then(|name| {
-                if parameter
-                    .interface_type()
-                    .pointee_type()
-                    .is_some_and(|ty| ty.is_pointer())
-                {
-                    parameter
-                        .interface_type()
-                        .pointee_type()
-                        .map(|ty| ty.to_kernel_type().byte_width())
-                } else {
-                    spec_definitions.struct_sizes.get(name).copied()
-                }
-            });
-            declared_width
-                .or_else(|| {
-                    // A cast may retain the source object's provenance while
-                    // changing the inferred element type. Generic instances
-                    // use that element type's stride, not the source stride.
-                    theorem
-                        .generic_pointer_parameters
-                        .contains(parameter.name())
-                        .then(|| {
-                            parameter
-                                .interface_type()
-                                .pointee_type()
-                                .map(|ty| ty.to_kernel_type().byte_width())
-                        })
-                        .flatten()
-                })
-                .or_else(|| {
-                    pointer_element_width_for_argument(argument, &context.pointer_element_widths)
-                })
-                .map(|width| (parameter.name().to_string(), width))
-        })
-        .collect()
 }
 
 /// The memory each array parameter reads in, for the parameters whose
@@ -1650,78 +1564,6 @@ pub(in crate::surface::proof) fn theorem_application_bound_array_memories(
 /// Read the element width of the expression substituted for a theorem
 /// parameter. A scalar pointer cast supplies its target width even when it
 /// preserves the source object's provenance.
-fn pointer_element_width_for_argument(
-    argument: &SyntaxTerm,
-    known: &BTreeMap<String, u32>,
-) -> Option<u32> {
-    match argument {
-        SyntaxTerm::MemoryLoad { value_type, .. } => {
-            value_type.pointee_type().map(ProgramType::byte_width)
-        }
-        SyntaxTerm::Binding(name) | SyntaxTerm::ProgramBinding(name) => known.get(name).copied(),
-        SyntaxTerm::CUnary { op, .. } => {
-            match crate::surface::lowering::contract_expression_as_program_expression(argument) {
-                Some(expression) => {
-                    pointer_element_width_for_program_expression(&expression, known)
-                }
-                // An operand with no C form: a typed pointer cast states its
-                // element; nothing else here does.
-                None => op.cast().and_then(|shape| {
-                    shape
-                        .pointee_struct
-                        .is_none()
-                        .then(|| shape.target_type.pointee_type())
-                        .flatten()
-                        .map(ProgramType::byte_width)
-                }),
-            }
-        }
-        SyntaxTerm::ProgramExpression(expression)
-        | SyntaxTerm::QualifiedC {
-            lowered: expression,
-            ..
-        }
-        | SyntaxTerm::Field {
-            lowered: expression,
-            ..
-        } => pointer_element_width_for_program_expression(expression, known),
-        SyntaxTerm::Add(left, right) => pointer_element_width_for_argument(left, known)
-            .or_else(|| pointer_element_width_for_argument(right, known)),
-        SyntaxTerm::Subtract(left, _)
-        | SyntaxTerm::Index(left, _)
-        | SyntaxTerm::Old(left)
-        | SyntaxTerm::Negate(left)
-        | SyntaxTerm::BitwiseNot(left) => pointer_element_width_for_argument(left, known),
-        SyntaxTerm::At { expression, .. } => pointer_element_width_for_argument(expression, known),
-        _ => None,
-    }
-}
-
-fn pointer_element_width_for_program_expression(
-    expression: &ProgramExpression,
-    known: &BTreeMap<String, u32>,
-) -> Option<u32> {
-    match expression {
-        ProgramExpression::Variable(name) => name.named_in(known).copied(),
-        ProgramExpression::Add(left, right) => {
-            pointer_element_width_for_program_expression(left, known)
-                .or_else(|| pointer_element_width_for_program_expression(right, known))
-        }
-        ProgramExpression::Cast {
-            target_type,
-            pointee_struct: None,
-            ..
-        } if let Some(pointee) = target_type.pointee_type() => Some(pointee.byte_width()),
-        ProgramExpression::Subtract(left, _)
-        | ProgramExpression::PointerOffsetBytes { pointer: left, .. }
-        | ProgramExpression::Subobject { pointer: left, .. }
-        | ProgramExpression::Cast {
-            expression: left, ..
-        } => pointer_element_width_for_program_expression(left, known),
-        _ => None,
-    }
-}
-
 fn theorem_application_error(
     claim_label: &str,
     path_index: Option<usize>,
@@ -1752,8 +1594,11 @@ mod observed_integer_argument_tests {
             "selected_word".into(),
             Vec::new(),
         );
-        let pointer = Pointer::new(crate::kernel::Address::null(), ProgramType::Int32Pointer)
-            .with_object_class(Some(CAccessClass::Struct(CStructClass::opaque("Record"))));
+        let pointer = Pointer::new(
+            crate::kernel::Address::null(),
+            ProgramType::struct_type("Record").ptr(),
+        )
+        .with_object_class(Some(CAccessClass::Struct(CStructClass::opaque("Record"))));
         let pointer = KernelTerm::shared_pointer_value(pointer.shared().clone());
         let mut values = ProgramValueBindings::new();
         values.insert_retained("word".into(), ExecutionValue::Shared(word.clone()));
@@ -1773,7 +1618,6 @@ mod observed_integer_argument_tests {
             result: None,
             recorded_states: &recorded,
             integer_values: &integers,
-            pointer_element_widths: BTreeMap::new(),
         };
         let predicates = PredicateEnvironment::new(&[]);
         let functions = ClickFunctionEnvironment::new(&[]);
@@ -1785,10 +1629,7 @@ mod observed_integer_argument_tests {
             ),
             (
                 "object".into(),
-                ClickType::CObjectPointer {
-                    interface_type: InterfaceType::Int32Pointer,
-                    struct_name: "Record".into(),
-                },
+                ClickType::Program(InterfaceType::struct_type("Record").ptr()),
             ),
         ]);
         let exports = KernelTermExport::machine_export_count();
@@ -2192,7 +2033,6 @@ theorem nested_count(value: int32) {
             result: Some(FixedStateResult::Native(&result)),
             recorded_states: &retained_states,
             integer_values: &integers,
-            pointer_element_widths: BTreeMap::new(),
         };
         let x = SyntaxTerm::Binding("x".into());
         for (argument, expected) in [
@@ -2452,7 +2292,6 @@ pub(super) fn theorem_resource_argument_bindings(
             FixedStateLoweringOptions {
                 integer_values: Some(context.integer_values),
                 algebraic_values: Some(context.algebraic_values),
-                pointer_element_widths: context.pointer_element_widths.clone(),
                 ..Default::default()
             },
         )?;

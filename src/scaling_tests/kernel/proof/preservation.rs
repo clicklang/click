@@ -193,7 +193,7 @@ fn preservation_uses_selected_observations_without_scanning_the_registry() {
             tests::observe(
                 &memory,
                 &Address::symbolic(Variable(8_410_000 + index)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             );
         }
         let (result, cost) =

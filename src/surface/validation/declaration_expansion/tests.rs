@@ -33,8 +33,7 @@ fn authority_test_scope(
 
 #[test]
 fn negated_resource_fields_receive_their_declared_metadata() {
-    let mut scope =
-        authority_test_scope(ResourceKind::Composite, InterfaceType::Int32Pointer, true);
+    let mut scope = authority_test_scope(ResourceKind::Composite, InterfaceType::Int32.ptr(), true);
     let field_type = ClickType::Program(InterfaceType::Int32);
     scope.definitions.get_mut("reference").unwrap().fields =
         std::sync::Arc::new(BTreeMap::from([("value".into(), (3, field_type.clone()))]));
@@ -80,7 +79,7 @@ fn negated_resource_fields_receive_their_declared_metadata() {
 /// bind keeps theirs, and one the arms give different resources is refused.
 #[test]
 fn alternative_arms_join_the_resources_they_give_an_instance() {
-    let scope = authority_test_scope(ResourceKind::Composite, InterfaceType::Int32Pointer, true);
+    let scope = authority_test_scope(ResourceKind::Composite, InterfaceType::Int32.ptr(), true);
     let (agreed, partial, conflicting) = (
         InstanceId::from_variable(Variable(0)),
         InstanceId::from_variable(Variable(1)),
@@ -160,7 +159,7 @@ fn authority_type_argument_requires_exact_unary_pointer_family() {
     let accepted = expand_resource_type_arguments(
         "authority",
         vec![authority_test_protected(pointer.clone())],
-        &authority_test_scope(ResourceKind::Composite, InterfaceType::Int32Pointer, false),
+        &authority_test_scope(ResourceKind::Composite, InterfaceType::Int32.ptr(), false),
     )
     .expect("exact field-free pointer family");
     assert!(matches!(
@@ -191,7 +190,7 @@ fn authority_type_argument_requires_exact_unary_pointer_family() {
         expand_resource_type_arguments(
             "authority",
             vec![authority_test_protected(pointer.clone())],
-            &authority_test_scope(ResourceKind::Token, InterfaceType::Int32Pointer, false),
+            &authority_test_scope(ResourceKind::Token, InterfaceType::Int32.ptr(), false),
         )
         .is_ok(),
         "abstract token resource families are valid protected types"
@@ -202,7 +201,7 @@ fn authority_type_argument_requires_exact_unary_pointer_family() {
             pointer.clone(),
         ),
         (
-            authority_test_scope(ResourceKind::Composite, InterfaceType::Int32Pointer, false),
+            authority_test_scope(ResourceKind::Composite, InterfaceType::Int32.ptr(), false),
             SyntaxTerm::ResourceWildcard,
         ),
     ] {
@@ -219,7 +218,7 @@ fn authority_type_argument_requires_exact_unary_pointer_family() {
         expand_resource_type_arguments(
             "authority",
             Vec::new(),
-            &authority_test_scope(ResourceKind::Composite, InterfaceType::Int32Pointer, false)
+            &authority_test_scope(ResourceKind::Composite, InterfaceType::Int32.ptr(), false)
         )
         .is_err()
     );
@@ -484,8 +483,7 @@ fn certification_checks_only_the_cited_library_theorem() {
 #[test]
 fn authority_field_schema_and_count_admission_are_independent_of_instance_fields() {
     let pointer = SyntaxTerm::ProgramExpression(ProgramExpression::Variable("p".into()));
-    let mut scope =
-        authority_test_scope(ResourceKind::Composite, InterfaceType::Int32Pointer, true);
+    let mut scope = authority_test_scope(ResourceKind::Composite, InterfaceType::Int32.ptr(), true);
     scope.definitions.get_mut("reference").unwrap().fields =
         std::sync::Arc::new(BTreeMap::from([(
             "serial".into(),
@@ -522,7 +520,7 @@ fn authorization_not_field_presence_selects_countability() {
         for authorized in [false, true] {
             let mut scope = authority_test_scope(
                 ResourceKind::Composite,
-                InterfaceType::Int32Pointer,
+                InterfaceType::Int32.ptr(),
                 has_fields,
             );
             scope.family_rules = true;

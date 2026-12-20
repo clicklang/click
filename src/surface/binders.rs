@@ -611,7 +611,6 @@ impl SyntaxTerm {
             .into(),
         );
         Self::Field {
-            pointee_struct: None,
             base: Box::new(base),
             field,
             field_type: None,

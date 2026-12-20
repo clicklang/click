@@ -56,7 +56,7 @@ fn wide_address_symbolic_arrays_keep_typed_loads_and_bounded_work() {
                     crate::kernel::program_expression::typed_load(
                         crate::kernel::program_expression::typed_pointer_value(
                             at(count - 1),
-                            ty.pointer_to().unwrap(),
+                            ty.ptr(),
                         ),
                         ty,
                     ),
@@ -96,15 +96,12 @@ fn complete_byte_array_address_check_costs_no_work_per_unread_byte() {
     for width in [16, 256, 4096, 65536] {
         let state = normal(
             ExecutionState::new(),
-            program_declare(
-                "bytes",
-                ProgramType::Array(crate::kernel::ArrayCell::UInt8, width),
-            ),
+            program_declare("bytes", ProgramType::UInt8.array(width)),
         );
         let checked = crate::kernel::program_expression::checked_object_address(
             crate::kernel::program_expression::typed_load(
                 crate::kernel::program_expression::variable("bytes"),
-                ProgramType::Array(crate::kernel::ArrayCell::UInt8, width),
+                ProgramType::UInt8.array(width),
             ),
         );
         let (address, work) =
@@ -115,5 +112,28 @@ fn complete_byte_array_address_check_costs_no_work_per_unread_byte() {
     assert!(
         costs.windows(2).all(|pair| pair[1] <= pair[0]),
         "address formation walked unread byte contents: {costs:?}"
+    );
+}
+
+#[test]
+fn checked_record_addresses_keep_their_nominal_pointee_at_constant_cost() {
+    use crate::kernel::program_expression::{checked_record_address, variable};
+
+    let record = ProgramType::struct_type("packet");
+    let mut costs = Vec::new();
+    for width in [1, 16, 256, 4096, 65536] {
+        let state = normal(
+            ExecutionState::new(),
+            program_declare("bytes", ProgramType::UInt8.array(width)),
+        );
+        let checked = checked_record_address(variable("bytes"), record, width);
+        let (address, work) =
+            crate::instrumentation::measure_deterministic_work(|| value(&state, checked));
+        assert_eq!(address.program_type(), record.ptr());
+        costs.push(work);
+    }
+    assert!(
+        costs.windows(2).all(|pair| pair[1] <= pair[0]),
+        "address formation walked unread record contents: {costs:?}"
     );
 }

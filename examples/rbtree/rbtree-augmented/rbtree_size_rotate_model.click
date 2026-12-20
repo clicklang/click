@@ -2155,7 +2155,7 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
 
 // Carries the typed parent and color across insertion's read-only prefix.
 resource sized_rotation_entry_word(node: struct rb_node*) {
-    field up: int32*;
+    field up: struct rb_node*;
     field word: uint64;
     field color: Color;
     owns node->__rb_parent_color;
@@ -2166,7 +2166,7 @@ resource sized_rotation_entry_word(node: struct rb_node*) {
 }
 
 resource sized_rotation_saved_link(slot: struct rb_node**) {
-    field child: int32*;
+    field child: struct rb_node*;
     owns *slot;
     fact *slot == child;
 }

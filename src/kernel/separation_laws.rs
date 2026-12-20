@@ -465,7 +465,7 @@ fn subrange_preserves_the_three_ordered_premises_and_selected_read() {
     let address = Address::symbolic(Variable(8_390_154));
     let base = Pointer::new(
         Address::symbolic(Variable(8_390_155)),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     );
     for (format, kind) in [
         (MachineIntegerType::Int32, LoadKind::Int32),
@@ -518,7 +518,7 @@ fn rebasing_keeps_the_full_unsigned_length_and_the_shifted_base() {
     let _session = crate::kernel::VerificationSession::enter();
     let base = Pointer::new(
         Address::symbolic(Variable(8_390_160)),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     );
     let lo = t::uint64_literal(3);
     let hi = t::uint64_literal(u64::MAX);

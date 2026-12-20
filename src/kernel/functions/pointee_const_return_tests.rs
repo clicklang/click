@@ -2,7 +2,7 @@ use super::*;
 
 fn function(constant: bool) -> ProgramFunction {
     ProgramFunction::new(
-        ProgramType::UInt8Pointer,
+        ProgramType::UInt8.ptr(),
         "text",
         Vec::new(),
         program_return(crate::kernel::program_expression::int32_literal(0)),
@@ -55,7 +55,7 @@ fn pointee_const_return_function_address_cannot_convert_to_mutable_callback() {
                 AddressBase::Function("text".to_string()),
                 AddressOffset::constant(0),
             ),
-            ProgramType::FunctionPointer(CallbackSignature::UNSPECIFIED),
+            ProgramType::Function(CallbackSignature::UNSPECIFIED).ptr(),
         ),
         Some(&environment),
     );
@@ -65,7 +65,7 @@ fn pointee_const_return_function_address_cannot_convert_to_mutable_callback() {
 #[test]
 fn pointee_const_return_string_literal_storage_is_read_only_but_type_is_mutable() {
     let function = ProgramFunction::new(
-        ProgramType::UInt8Pointer,
+        ProgramType::UInt8.ptr(),
         "literal_source",
         Vec::new(),
         program_return(ProgramExpression::StringLiteral(StringLiteralId::new(

@@ -1364,7 +1364,7 @@ impl ConstructedReturnBodies {
         }
         let explicit_witnesses = definition.witnesses.iter().all(|witness| {
             crate::instrumentation::record_deterministic_work(1);
-            witness.program_type().is_pointer()
+            witness.program_type().is_thin_pointer()
         });
         let valid = !definition.has_model_fields()
             && definition.matched.is_none()

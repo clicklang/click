@@ -15,9 +15,6 @@ struct Declared {
     c_parameters: Vec<(&'static str, ProgramType)>,
 }
 
-/// A pointer parameter's declared element: its type and its width.
-type PointerElementDeclaration = (&'static str, ProgramType, u32);
-
 impl Declared {
     fn elaborate(&self, proposition: &SyntaxProposition) -> SurfaceProposition {
         self.run(|elaborator, typing| elaborator.elaborate_proposition(proposition, typing))
@@ -39,15 +36,7 @@ impl Declared {
     }
 
     fn run<T>(&self, elaborate: impl FnOnce(&Elaborator<'_>, &TypingEnvironment<'_>) -> T) -> T {
-        self.run_with_pointer_elements(&[], elaborate)
-    }
-
-    fn run_with_pointer_elements<T>(
-        &self,
-        pointer_elements: &[PointerElementDeclaration],
-        elaborate: impl FnOnce(&Elaborator<'_>, &TypingEnvironment<'_>) -> T,
-    ) -> T {
-        self.run_in(pointer_elements, None, elaborate)
+        self.run_in(None, elaborate)
     }
 
     /// Elaborate in the scope a clause lowered in `context` is written in,
@@ -57,12 +46,11 @@ impl Declared {
         context: &SpecElaborationContext,
         elaborate: impl FnOnce(&Elaborator<'_>, &TypingEnvironment<'_>) -> T,
     ) -> T {
-        self.run_in(&[], Some(context), elaborate)
+        self.run_in(Some(context), elaborate)
     }
 
     fn run_in<T>(
         &self,
-        pointer_elements: &[PointerElementDeclaration],
         context: Option<&SpecElaborationContext>,
         elaborate: impl FnOnce(&Elaborator<'_>, &TypingEnvironment<'_>) -> T,
     ) -> T {
@@ -82,23 +70,9 @@ impl Declared {
                         .map(|(name, ty)| (name.to_string(), *ty))
                         .collect(),
                 ),
-                pointer_element_types: Arc::new(
-                    pointer_elements
-                        .iter()
-                        .map(|(name, element, _)| (name.to_string(), *element))
-                        .collect(),
-                ),
-                parameter_pointer_element_widths: Arc::new(
-                    pointer_elements
-                        .iter()
-                        .map(|(name, _, width)| (name.to_string(), *width))
-                        .collect(),
-                ),
-                spelled_local_types: Default::default(),
+                local_types: Default::default(),
                 aggregate_parameters: Default::default(),
                 statement_declarations: None,
-                parameter_pointer_structs: Default::default(),
-                result_pointer_struct: None,
                 click_parameter_types: Default::default(),
             },
             definitions: SpecDefinitions::new(&predicates, &functions),
@@ -320,7 +294,7 @@ fn a_step_through_an_untyped_pointer_parameter_is_refused_with_its_reason() {
     // lowering reports where it reaches it.
     let declared = Declared {
         binders: vec![],
-        c_parameters: vec![("p", ProgramType::OpaquePointer)],
+        c_parameters: vec![("p", ProgramType::Opaque.ptr())],
     };
     let step = SyntaxTerm::Subtract(Box::new(c_variable("p")), Box::new(literal("1")));
     let Ok(SurfaceProposition::Comparison { kind, left, .. }) =
@@ -341,20 +315,12 @@ fn a_step_of_a_pointer_parameter_is_a_pointer_step_by_its_declared_element_width
     // element, decided by elaboration from the declaration with no lowerer.
     let declared = Declared {
         binders: vec![],
-        c_parameters: vec![("p", ProgramType::Int32Pointer)],
+        c_parameters: vec![("p", ProgramType::Int32.ptr())],
     };
     let step = SyntaxTerm::Add(Box::new(c_variable("p")), Box::new(literal("1")));
-    let surface = declared.run_with_pointer_elements(
-        &[("p", ProgramType::Int32, 4)],
-        |elaborator, typing| {
-            elaborator.elaborate_comparison(
-                &step,
-                ComparisonOperator::Equal,
-                &c_variable("p"),
-                typing,
-            )
-        },
-    );
+    let surface = declared.run(|elaborator, typing| {
+        elaborator.elaborate_comparison(&step, ComparisonOperator::Equal, &c_variable("p"), typing)
+    });
     let Ok(SurfaceProposition::Comparison { kind, left, .. }) = surface else {
         panic!("a pointer comparison elaborates to a comparison");
     };
@@ -364,7 +330,7 @@ fn a_step_of_a_pointer_parameter_is_a_pointer_step_by_its_declared_element_width
         SurfaceTerm::PointerStep {
             pointer: Box::new(SurfaceTerm::Name {
                 name: "p".into(),
-                ty: LeafType::Program(ProgramType::Int32Pointer),
+                ty: LeafType::Program(ProgramType::Int32.ptr()),
             }),
             elements: Box::new(program_literal("1", ProgramType::Int32)),
             element_width: 4,
@@ -565,20 +531,12 @@ fn an_element_of_a_pointer_parameter_is_read_at_its_declared_element_type() {
     // decided by elaboration from the declaration with no lowerer.
     let declared = Declared {
         binders: vec![],
-        c_parameters: vec![("p", ProgramType::Int32Pointer)],
+        c_parameters: vec![("p", ProgramType::Int32.ptr())],
     };
     let element = SyntaxTerm::Index(Box::new(c_variable("p")), Box::new(literal("1")));
-    let surface = declared.run_with_pointer_elements(
-        &[("p", ProgramType::Int32, 4)],
-        |elaborator, typing| {
-            elaborator.elaborate_comparison(
-                &element,
-                ComparisonOperator::Equal,
-                &literal("3"),
-                typing,
-            )
-        },
-    );
+    let surface = declared.run(|elaborator, typing| {
+        elaborator.elaborate_comparison(&element, ComparisonOperator::Equal, &literal("3"), typing)
+    });
     let Ok(SurfaceProposition::Comparison { kind, left, .. }) = surface else {
         panic!("an element comparison elaborates to a comparison");
     };
@@ -599,23 +557,15 @@ fn an_element_of_an_entry_array_is_read_from_the_entry_array() {
     // `p`'s declaration gives, and the index `i` in the current state.
     let declared = Declared {
         binders: vec![],
-        c_parameters: vec![("p", ProgramType::Int32Pointer), ("i", ProgramType::Int32)],
+        c_parameters: vec![("p", ProgramType::Int32.ptr()), ("i", ProgramType::Int32)],
     };
     let element = SyntaxTerm::Index(
         Box::new(SyntaxTerm::Old(Box::new(c_variable("p")))),
         Box::new(c_variable("i")),
     );
-    let surface = declared.run_with_pointer_elements(
-        &[("p", ProgramType::Int32, 4)],
-        |elaborator, typing| {
-            elaborator.elaborate_comparison(
-                &element,
-                ComparisonOperator::Equal,
-                &literal("3"),
-                typing,
-            )
-        },
-    );
+    let surface = declared.run(|elaborator, typing| {
+        elaborator.elaborate_comparison(&element, ComparisonOperator::Equal, &literal("3"), typing)
+    });
     let Ok(SurfaceProposition::Comparison { left, .. }) = surface else {
         panic!("an element comparison elaborates to a comparison");
     };
@@ -639,7 +589,7 @@ fn an_element_of_a_stepped_array_steps_by_its_declared_element() {
     // `(p + 1)[0] == 3`: the array is `p` moved by one `int32` element.
     let declared = Declared {
         binders: vec![],
-        c_parameters: vec![("p", ProgramType::Int32Pointer)],
+        c_parameters: vec![("p", ProgramType::Int32.ptr())],
     };
     let element = SyntaxTerm::Index(
         Box::new(SyntaxTerm::Add(
@@ -648,17 +598,9 @@ fn an_element_of_a_stepped_array_steps_by_its_declared_element() {
         )),
         Box::new(literal("0")),
     );
-    let surface = declared.run_with_pointer_elements(
-        &[("p", ProgramType::Int32, 4)],
-        |elaborator, typing| {
-            elaborator.elaborate_comparison(
-                &element,
-                ComparisonOperator::Equal,
-                &literal("3"),
-                typing,
-            )
-        },
-    );
+    let surface = declared.run(|elaborator, typing| {
+        elaborator.elaborate_comparison(&element, ComparisonOperator::Equal, &literal("3"), typing)
+    });
     let Ok(SurfaceProposition::Comparison { left, .. }) = surface else {
         panic!("an element comparison elaborates to a comparison");
     };
@@ -682,15 +624,13 @@ fn a_definedness_proposition_elaborates_its_native_operand() {
     // native comparison's operand is.
     let declared = Declared {
         binders: vec![],
-        c_parameters: vec![("p", ProgramType::Int32Pointer)],
+        c_parameters: vec![("p", ProgramType::Int32.ptr())],
     };
     let proposition = SyntaxProposition::Defined {
         expression: SyntaxTerm::Index(Box::new(c_variable("p")), Box::new(literal("1"))),
     };
-    let surface = declared
-        .run_with_pointer_elements(&[("p", ProgramType::Int32, 4)], |elaborator, typing| {
-            elaborator.elaborate_clause(&proposition, typing)
-        });
+    let surface =
+        declared.run(|elaborator, typing| elaborator.elaborate_clause(&proposition, typing));
     assert_eq!(
         surface,
         SurfaceProposition::Defined {
@@ -709,11 +649,10 @@ fn a_field_of_a_pointer_parameter_is_the_read_the_front_end_resolved() {
     // types the field read as the load the front end resolved.
     let declared = Declared {
         binders: vec![],
-        c_parameters: vec![("pool", ProgramType::Int32Pointer)],
+        c_parameters: vec![("pool", ProgramType::Int32.ptr())],
     };
     let read = ProgramExpression::Load(Box::new(ProgramExpression::Variable("pool".into())));
     let field = SyntaxTerm::Field {
-        pointee_struct: None,
         base: Box::new(c_variable("pool")),
         field: "capacity".into(),
         field_type: None,
@@ -747,7 +686,6 @@ fn a_field_of_a_type_parameter_value_is_the_read_the_front_end_resolved() {
     };
     let read = ProgramExpression::Load(Box::new(ProgramExpression::Variable("x".into())));
     let field = SyntaxTerm::Field {
-        pointee_struct: None,
         base: Box::new(c_variable("x")),
         field: "value".into(),
         field_type: None,
@@ -1082,13 +1020,12 @@ fn a_program_binding_is_typed_beside_a_click_integer_of_its_spelling() {
 fn a_c_pointer_local_steps_by_its_declared_struct_in_every_scope() {
     let owner = crate::kernel::LocalFunctionId::new(None, "erase".into());
     let parent = crate::kernel::LocalBindingId::new(owner, false, 2, Some("parent".into()));
-    parent.initialize_program_type(ProgramType::Int32Pointer);
-    parent.initialize_struct_name("rb_node");
+    parent.initialize_program_type(ProgramType::struct_type("rb_node").ptr());
     let name = crate::kernel::BindingName::Local(parent);
-    let expected = Some(crate::surface::PointerElement::Struct("rb_node".into()));
+    let expected = Some(ProgramType::struct_type("rb_node").ptr());
     let context = SpecElaborationContext::default();
     assert_eq!(
-        typing_environment::TypeScope::bound_pointer_element(&context, &name),
+        typing_environment::TypeScope::bound_pointer_type(&context, &name),
         expected
     );
     let declared = Declared {
@@ -1096,7 +1033,7 @@ fn a_c_pointer_local_steps_by_its_declared_struct_in_every_scope() {
         c_parameters: vec![],
     };
     declared.run_in_context(&context, |_, typing| {
-        assert_eq!(typing.bound_pointer_element(&name), expected);
+        assert_eq!(typing.bound_pointer_type(&name), expected);
     });
 }
 
@@ -1107,8 +1044,7 @@ fn a_c_pointer_local_steps_by_its_declared_struct_in_every_scope() {
 fn a_struct_pointer_steps_by_its_layout_or_refuses() {
     let owner = crate::kernel::LocalFunctionId::new(None, "insert".into());
     let gparent = crate::kernel::LocalBindingId::new(owner, false, 3, Some("gparent".into()));
-    gparent.initialize_program_type(ProgramType::Int32Pointer);
-    gparent.initialize_struct_name("rb_node");
+    gparent.initialize_program_type(ProgramType::struct_type("rb_node").ptr());
     let pointer = ProgramExpression::Variable(crate::kernel::BindingName::Local(gparent));
     let declared = Declared {
         binders: vec![],
@@ -1125,7 +1061,7 @@ fn a_struct_pointer_steps_by_its_layout_or_refuses() {
         );
         let predicates = PredicateEnvironment::new(&[]);
         let functions = ClickFunctionEnvironment::new(&[]);
-        let sizes = BTreeMap::from([("rb_node".to_string(), 24)]);
+        let sizes = BTreeMap::from([(ProgramType::struct_type("rb_node"), 24)]);
         let laid_out = Elaborator {
             declarations: elaborator.declarations.clone(),
             definitions: SpecDefinitions::of_file(&predicates, &functions, &sizes),
@@ -1219,8 +1155,6 @@ fn an_element_of_a_predicate_array_parameter_is_read_from_the_bound_array() {
     let parameter = |name: &str, click_type| FunctionParameter {
         click_type,
         name: name.to_owned(),
-        struct_name: None,
-        function_pointer_signature: None,
         constant: false,
         pointee_constant: false,
         reference: false,
@@ -1228,7 +1162,7 @@ fn an_element_of_a_predicate_array_parameter_is_read_from_the_bound_array() {
     let parameters = [
         parameter(
             "data",
-            ClickType::Program(crate::languages::interface::InterfaceType::Int32Pointer),
+            ClickType::Program(crate::languages::interface::InterfaceType::Int32.ptr()),
         ),
         parameter(
             "length",

@@ -441,7 +441,7 @@ fn specification_subobject_keeps_the_read_while_changing_its_bounds() {
     let _session = crate::kernel::VerificationSession::enter();
     let pointer = Pointer::new(
         Address::symbolic(Variable(999988)),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     )
     .with_bounds_owner(Some(Address::symbolic(Variable(999989))));
     let cell = Address::symbolic(Variable(999990));
@@ -519,17 +519,14 @@ fn pointer_lowering_keeps_producers_and_complete_metadata() {
     let class = crate::kernel::effective_type::CAccessClass::Scalar(
         crate::kernel::effective_type::CScalarClass::Int,
     );
-    let source = Pointer::new(
-        Address::symbolic(Variable(999982)),
-        ProgramType::VoidPointer,
-    )
-    .with_address(Address::symbolic(Variable(999981)))
-    .with_bounds_owner(Some(Address::symbolic(Variable(999983))))
-    .with_bounds(Some(SubobjectBounds::new(
-        Address::symbolic(Variable(999984)),
-        &crate::kernel::test_terms::int32_var(Variable(999985)),
-    )))
-    .with_object_type_evidence(Some(ObjectTypeEvidence::parameter(class, 3, 999986, false)));
+    let source = Pointer::new(Address::symbolic(Variable(999982)), ProgramType::Void.ptr())
+        .with_address(Address::symbolic(Variable(999981)))
+        .with_bounds_owner(Some(Address::symbolic(Variable(999983))))
+        .with_bounds(Some(SubobjectBounds::new(
+            Address::symbolic(Variable(999984)),
+            &crate::kernel::test_terms::int32_var(Variable(999985)),
+        )))
+        .with_object_type_evidence(Some(ObjectTypeEvidence::parameter(class, 3, 999986, false)));
     let payload = source.shared().clone();
     let memory = intern_memory(SymbolicMemory::new());
     let address = (SymbolicMemory::global_pointer("pointer-slot"))
@@ -644,9 +641,9 @@ fn pointer_lowering_keeps_producers_and_complete_metadata() {
 fn explicit_pointer_cast_lowering_keeps_native_bounds_rules() {
     let _session = crate::kernel::VerificationSession::enter();
     for (source, target, keeps_bounds) in [
-        (ProgramType::VoidPointer, ProgramType::VoidPointer, true),
-        (ProgramType::Int32Pointer, ProgramType::UInt8Pointer, false),
-        (ProgramType::Int8Pointer, ProgramType::UInt8Pointer, true),
+        (ProgramType::Void.ptr(), ProgramType::Void.ptr(), true),
+        (ProgramType::Int32.ptr(), ProgramType::UInt8.ptr(), false),
+        (ProgramType::Int8.ptr(), ProgramType::UInt8.ptr(), true),
     ] {
         let pointer = Pointer::new(Address::symbolic(Variable(999940)), source).with_bounds(Some(
             SubobjectBounds::constant(Address::symbolic(Variable(999940)), 4),
@@ -792,7 +789,7 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
     };
     let pointer = Pointer::new(
         Address::symbolic(Variable(999961)),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     );
     let arguments = vec![
         SpecPureFunctionArgument::Value(sum(MachineIntegerType::UInt32)),
@@ -1045,7 +1042,7 @@ fn nested_boolean_call_keeps_its_root_beside_an_opaque_array_reference() {
     .unwrap();
     check(&rewritten, int32(7));
 
-    let typed = |address| ProgramValue::typed_pointer(address, ProgramType::UInt8Pointer);
+    let typed = |address| ProgramValue::typed_pointer(address, ProgramType::UInt8.ptr());
     let array_call = evaluate(&outer(typed(Address::symbolic(variable))));
     let replacement = Address::symbolic(Variable(999969));
     let mapped = crate::kernel::reasoning::substitute_pointer_variable_in_common_condition(

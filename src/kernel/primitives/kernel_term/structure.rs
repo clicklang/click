@@ -386,7 +386,10 @@ fn pointer_declaration_name(value: &SharedPointer) -> Option<Variable> {
         AddressBase::FunctionSymbolic(name)
             if p.provenance.is_null()
                 && matches!(p.array, Array::Allocation)
-                && matches!(p.program_type, ProgramType::FunctionPointer(_))
+                && matches!(
+                    p.program_type,
+                    ProgramType::Pointer(interned!(ProgramType::Function(_)))
+                )
                 && value.element_count_root().is_none() =>
         {
             Some(*name)

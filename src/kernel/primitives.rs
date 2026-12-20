@@ -8,12 +8,11 @@ use super::reasoning::{
     pointers_proven_equal_for_memory_resolution, resource_context_has_read,
 };
 pub use super::types::{
-    AlgebraicSchemas, AlgebraicType, AlgebraicValueType, AlgebraicVariantType, ArrayCell,
-    CallbackParts, CallbackSignature, DatatypeDeclaration, DatatypeDeclarations, DatatypeField,
-    FieldForm, KernelFloatType, KernelType, MachineIntegerType, MachineIntegerWidth, NumericType,
-    Pointee, PointerArrayElement, PointerDomain, ProgramType, PureFunctionSignature,
-    ResourceFieldSchema, ResourceFieldType, ScalarPointee, SequenceType, SliceElement, Sort,
-    SpecPureCall, TypeApplication, TypeParameterName,
+    AlgebraicSchemas, AlgebraicType, AlgebraicValueType, AlgebraicVariantType, CallbackParts,
+    CallbackSignature, DatatypeDeclaration, DatatypeDeclarations, DatatypeField, FieldForm,
+    KernelFloatType, KernelType, MachineIntegerType, MachineIntegerWidth, NumericType,
+    PointerDomain, ProgramType, PureFunctionSignature, ResourceFieldSchema, ResourceFieldType,
+    SequenceType, Sort, SpecPureCall, TypeApplication, TypeParameterName,
 };
 use super::{ExecutionFacts, ExecutionValue, StoredExecutionValue, StoredMemoryValue};
 use crate::persistent::{PersistentMap, PersistentSet};
@@ -1109,8 +1108,8 @@ impl LoadKind {
             ProgramType::UInt128 => Self::UInt128,
             ProgramType::Float32 => Self::Float32,
             ProgramType::Float64 => Self::Float64,
-            _ if value_type.array_elements().is_some() => return None,
-            _ if value_type.is_pointer() => Self::Int32,
+            ProgramType::Void | ProgramType::Array(..) => return None,
+            _ if value_type.is_thin_pointer() => Self::Int32,
             _ => return None,
         })
     }
@@ -1923,10 +1922,9 @@ impl PointerLoadCategory {
     /// `None` for a type that is no single pointer cell.
     pub fn of_type(value_type: ProgramType) -> Option<Self> {
         match value_type {
-            ProgramType::FunctionPointer(_) => Some(Self::Function),
+            ProgramType::Pointer(interned!(ProgramType::Function(_))) => Some(Self::Function),
             // An array of pointers is an aggregate, not one pointer cell.
-            ProgramType::Array(crate::kernel::ArrayCell::Pointer(_), _) => None,
-            value_type if value_type.is_pointer() => Some(Self::Object),
+            value_type if value_type.is_thin_pointer() => Some(Self::Object),
             _ => None,
         }
     }
@@ -1997,7 +1995,7 @@ impl SubobjectBounds {
     pub(crate) fn coverage_fact(&self, range: &MemoryRange) -> Proposition {
         let pointer = |pointer: Address| {
             Term::ProgramValue(
-                ProgramValue::Pointer(Pointer::new(pointer, ProgramType::VoidPointer)).into(),
+                ProgramValue::Pointer(Pointer::new(pointer, ProgramType::Void.ptr())).into(),
             )
         };
         let width = range.element_width();
@@ -2103,17 +2101,10 @@ impl SubobjectBounds {
 
 impl Pointer {
     pub fn new(pointer: Address, program_type: ProgramType) -> Self {
-        assert!(
-            !program_type.is_slice_pointer(),
-            "internal error: a slice pointer is built with its element count \
-             (`Pointer::with_element_count`), not as a thin pointer"
-        );
-        assert!(
-            program_type.is_pointer(),
-            "C pointer values require a pointer type"
-        );
-        let is_function =
-            matches!(program_type, ProgramType::FunctionPointer(_)) || pointer.base.is_function();
+        let is_function = matches!(
+            program_type,
+            ProgramType::Pointer(interned!(ProgramType::Function(_)))
+        ) || pointer.base.is_function();
         let known_root = is_function
             || matches!(
                 pointer.base,
@@ -2170,16 +2161,17 @@ impl Pointer {
         cell: &Address,
         slice_type: ProgramType,
     ) -> Self {
-        let ProgramType::SlicePointer(element) = slice_type else {
-            panic!("internal error: a slice read at the thin type `{slice_type:?}`");
-        };
+        assert!(
+            slice_type.is_slice_pointer(),
+            "internal error: a slice read at the thin type `{slice_type:?}`"
+        );
         let read = KernelMemoryRead::at(point, cell).written_read(LoadKind::SliceCount);
         let data = Address::new(
             read.borrowed_identity().0.slice_data_base(),
             AddressOffset::constant(0),
         );
         let count = read.producer(MachineIntegerType::UInt64);
-        Self::new(data, element.thin_pointer_type())
+        Self::new(data, slice_type.slice_data_type())
             .with_element_count(count)
             .with_type(slice_type)
     }
@@ -2216,8 +2208,10 @@ impl Pointer {
         cell: &Address,
     ) -> Self {
         let value = Self::new(pointer, program_type);
-        if matches!(program_type, ProgramType::FunctionPointer(_))
-            || value.address().base.is_function()
+        if matches!(
+            program_type,
+            ProgramType::Pointer(interned!(ProgramType::Function(_)))
+        ) || value.address().base.is_function()
         {
             return value;
         }
@@ -2238,7 +2232,10 @@ impl Pointer {
         // it: the category and pointee type are the term's.
         let address = Load::at(point, cell).address();
         let value = Self::new(address.clone(), program_type);
-        if matches!(program_type, ProgramType::FunctionPointer(_)) {
+        if matches!(
+            program_type,
+            ProgramType::Pointer(interned!(ProgramType::Function(_)))
+        ) {
             return value;
         }
         value
@@ -3293,6 +3290,25 @@ pub enum IntegerCastMode {
     ResultConversion,
 }
 
+/// Storage that a checked address must cover. A nominal record's size
+/// comes from the declaring compilation unit. Carry it on the check so
+/// the lvalue and its address keep the record type and original bounds.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub enum ObjectExtent {
+    FromType,
+    Record(u32),
+}
+
+impl ObjectExtent {
+    pub(super) fn byte_width(self, ty: ProgramType) -> Option<u32> {
+        match self {
+            Self::FromType => ty.checked_byte_width(),
+            Self::Record(bytes) => ty.record_name().map(|_| bytes),
+        }
+        .filter(|bytes| *bytes > 0)
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum ProgramExpression {
     /// A literal object installed for this function, never a program local.
@@ -3304,14 +3320,8 @@ pub enum ProgramExpression {
         expression: Box<ProgramExpression>,
         target_type: ProgramType,
         integer_mode: IntegerCastMode,
-        /// The struct tag of a pointer cast target, as the source spelled it.
-        /// Evaluation ignores it: a struct pointer is a kernel `Int32Pointer`
-        /// and the layout lives with the field accesses. It is kept so a
-        /// contract cast prints back as `(struct name *)` and so the parser
-        /// resolves `->field` through the cast result.
-        pointee_struct: Option<String>,
-        /// `sizeof` the struct `pointee_struct` names, when the cast's
-        /// producer has its layout. A pointer to a struct's initial member,
+        /// The layout size of the directly referenced record, when known.
+        /// A pointer to a struct's initial member,
         /// converted to the struct's type, points to the struct (C11
         /// 6.7.2.1p15), so the result's array object is that struct's bytes.
         pointee_struct_size: Option<u32>,
@@ -3346,7 +3356,7 @@ pub enum ProgramExpression {
     /// Form an address only after checking that the complete lvalue denotes
     /// live storage. Unlike C's &* cancellation, this excludes one-past and
     /// expired addresses. It performs no load and grants no access authority.
-    CheckedObjectAddress(Box<ProgramExpression>),
+    CheckedObjectAddress(ObjectExtent, Box<ProgramExpression>),
     /// The address `bytes` into the object `pointer` designates: a member's
     /// offset, a number or a symbolic layout's `offsetof` term.
     PointerOffsetBytes {
@@ -3786,7 +3796,7 @@ pub struct SpecObjectAddress {
     pub pointee_constant: bool,
     pub access_class: Option<crate::kernel::effective_type::CAccessClass>,
     pub source: ExpressionLoadSource,
-    pub checked: bool,
+    pub checked_extent: Option<ObjectExtent>,
 }
 
 impl SpecObjectAddress {
@@ -3800,7 +3810,7 @@ impl SpecObjectAddress {
             pointee_constant: self.pointee_constant,
             access_class: self.access_class.clone(),
             source: self.source.clone(),
-            checked: self.checked,
+            checked_extent: self.checked_extent,
         }
     }
 
@@ -3829,8 +3839,8 @@ impl SpecObjectAddress {
             access_class: self.access_class.clone(),
             source: self.source.clone(),
         });
-        if self.checked {
-            ProgramExpression::CheckedObjectAddress(target)
+        if let Some(extent) = self.checked_extent {
+            ProgramExpression::CheckedObjectAddress(extent, target)
         } else {
             ProgramExpression::AddressOf(target)
         }
@@ -5039,7 +5049,7 @@ impl PureFunctionArgument {
                 pointer,
                 element_type,
                 ..
-            } => pointer.program_type().is_pointer() && *element_type != ProgramType::Void,
+            } => pointer.program_type().is_thin_pointer() && *element_type != ProgramType::Void,
         }
     }
 }
@@ -5857,8 +5867,7 @@ pub struct Global {
 pub struct GlobalArray {
     pub(super) source_name: String,
     pub(super) kernel_name: BindingDeclaration,
-    pub(super) element_type: ProgramType,
-    pub(super) length: u32,
+    pub(super) program_type: ProgramType,
     pub(super) initial_values: ArrayContents,
     pub(super) constant: bool,
     /// The object's strict-aliasing class (`design/effective-types.md`),
@@ -5913,8 +5922,7 @@ pub struct StaticLocal {
 pub struct StaticArray {
     pub(super) source_name: String,
     pub(super) kernel_name: BindingDeclaration,
-    pub(super) element_type: ProgramType,
-    pub(super) length: u32,
+    pub(super) program_type: ProgramType,
     pub(super) initial_values: ArrayContents,
     pub(super) constant: bool,
 }
@@ -6168,11 +6176,6 @@ pub struct AggregateField {
     /// A number, or in a symbolic layout the field's `offsetof` term.
     pub(super) offset: LayoutOffset,
     pub(super) program_type: ProgramType,
-    /// The source dimensions of an array field with more than one, outermost
-    /// first. `program_type` holds such a field as one flat array; nothing reasons
-    /// from the shape, which only lets a proof term about an element be
-    /// spelled with the subscripts the source declares.
-    pub(super) array_shape: Option<Vec<u32>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
@@ -6251,18 +6254,13 @@ impl AggregateField {
             name: name.into(),
             offset: offset.into(),
             program_type,
-            array_shape: None,
         }
     }
 
-    /// Records the source dimensions of a multidimensional array field.
-    pub fn with_array_shape(mut self, shape: Option<&[u32]>) -> Self {
-        self.array_shape = shape.filter(|shape| shape.len() > 1).map(<[u32]>::to_vec);
-        self
-    }
-
-    pub fn array_shape(&self) -> Option<&[u32]> {
-        self.array_shape.as_deref()
+    pub fn array_shape(&self) -> Option<Vec<u32>> {
+        self.program_type
+            .array_shape()
+            .filter(|shape| shape.len() > 1)
     }
 
     pub fn name(&self) -> &str {
@@ -6316,6 +6314,9 @@ pub type BitFieldBytes = Arc<[(u32, std::num::NonZeroU8)]>;
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct AggregateLayout {
+    /// Nominal record, fixed array or held scalar. A layout with no source
+    /// type describes opaque storage, e.g. a raw kernel allocation.
+    pub(super) program_type: ProgramType,
     /// The declared bits copied by an assignment of a local C bit-field
     /// record. Padding is outside the assigned value.
     pub(super) bit_field_bytes: Option<BitFieldBytes>,
@@ -6324,13 +6325,40 @@ pub struct AggregateLayout {
     pub(super) alignment_bytes: u32,
     pub(super) fields: Vec<AggregateField>,
     pub(super) unions: Vec<AggregateUnion>,
-    /// The one value the object holds, for a local that keeps a value of a
-    /// type with no fields in memory: a borrowed Rust enum local. The
-    /// local's name reads that value.
-    pub(super) value_type: Option<ProgramType>,
 }
 
 impl AggregateLayout {
+    pub fn with_record(mut self, record: Option<ProgramType>) -> Self {
+        if let Some(ty) = record {
+            assert!(ty.record_name().is_some());
+            self.program_type = ty;
+        }
+        self
+    }
+
+    pub fn program_type(&self) -> ProgramType {
+        self.program_type
+    }
+
+    pub fn record_type(&self) -> Option<ProgramType> {
+        self.program_type.record_name().map(|_| self.program_type)
+    }
+
+    pub fn address_type(&self) -> ProgramType {
+        self.program_type.ptr()
+    }
+
+    pub fn array(element: ProgramType, length: u32, fields: Vec<AggregateField>) -> Self {
+        let size = element
+            .byte_width()
+            .checked_mul(length)
+            .expect("validated array byte size");
+        Self {
+            program_type: element.array(length),
+            ..Self::new(size, element.abi_alignment(), fields)
+        }
+    }
+
     pub fn new(
         size: impl Into<LayoutSize>,
         alignment_bytes: u32,
@@ -6342,7 +6370,7 @@ impl AggregateLayout {
             alignment_bytes,
             fields,
             unions: Vec::new(),
-            value_type: None,
+            program_type: ProgramType::Opaque,
             bit_field_bytes: None,
         }
     }
@@ -6352,20 +6380,20 @@ impl AggregateLayout {
         self
     }
 
-    /// The layout of an object that holds one value of `value_type`, a type
-    /// with no fields such as a Rust enum's: its size and alignment are the
-    /// value's width.
+    /// Storage for one value, such as a Rust enum or a wide pointer.
+    /// A wide pointer occupies two words aligned to a single word.
     pub fn holding_value(value_type: ProgramType) -> Self {
         let width = value_type.byte_width();
         Self {
-            value_type: Some(value_type),
-            ..Self::new(width, width, Vec::new())
+            program_type: value_type,
+            ..Self::new(width, value_type.abi_alignment(), Vec::new())
         }
     }
 
     /// The type of the one value the object holds, when it holds one.
     pub fn value_type(&self) -> Option<ProgramType> {
-        self.value_type
+        (!self.program_type.is_aggregate() && self.program_type != ProgramType::Opaque)
+            .then_some(self.program_type)
     }
 
     pub fn with_unions(
@@ -6380,7 +6408,7 @@ impl AggregateLayout {
             alignment_bytes,
             fields,
             unions,
-            value_type: None,
+            program_type: ProgramType::Opaque,
             bit_field_bytes: None,
         }
     }
@@ -6628,11 +6656,11 @@ impl Ord for AddressTakenLocals {
 impl ProgramFunction {
     /// The locals whose address the body takes.
     pub(crate) fn address_taken_locals(&self) -> &BTreeSet<BindingName> {
-        self.address_taken_locals.0.get_or_init(|| {
-            let mut names = BTreeSet::new();
-            crate::kernel::loops::collect_address_taken_locals(&self.body, &mut names);
-            names
-        })
+        // Entry storage is needed for `&p`. An address such as `&p[i]`
+        // names the element, even though it mentions both `p` and `i`.
+        self.address_taken_locals
+            .0
+            .get_or_init(|| crate::kernel::termination::address_taken_locals(&self.body))
     }
 }
 
@@ -7394,7 +7422,7 @@ pub struct RepresentationCopyEffect {
     pub destination_argument: usize,
     /// Argument position of the source byte pointer (`uint8[]`).
     pub source_argument: usize,
-    /// Argument position of the runtime byte count (`int32`).
+    /// Argument position of the runtime byte count (`uint64` in the library contract).
     pub bytes_argument: usize,
 }
 
@@ -8810,14 +8838,9 @@ pub(super) enum LocalBinding {
         pointee_constant: bool,
     },
     ArrayObject {
-        element_type: ProgramType,
-        length: u32,
+        program_type: ProgramType,
         slot: Address,
         constant: bool,
-        /// Set when the array's elements are structs: `element_type` is
-        /// then a byte, the binding names their storage, and an index into
-        /// the declared array names a whole struct.
-        struct_elements: bool,
     },
     AggregateObject {
         layout: AggregateLayout,

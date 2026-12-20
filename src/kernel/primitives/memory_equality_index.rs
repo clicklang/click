@@ -189,19 +189,9 @@ fn start_access_span(fact: &ResourceFact) -> Option<u64> {
     })
 }
 
-// Whole-cell candidates carry their own authorized read footprints. The existing int32-slot interpretation of pointer reads is special:
-// eight bytes may read one logical four-byte element, including an interior
-// element of a longer range. Those partial reads retain the range checker.
-fn exact_access_sizes(fact: &ResourceFact) -> Vec<u32> {
-    let Some(span) = read_span(fact).and_then(|span| u32::try_from(span).ok()) else {
-        return Vec::new();
-    };
-    let width = fact.memory_range().expect("memory span").element_width();
-    match (span, width) {
-        (8, 4) => Vec::new(),
-        (4, 4) => vec![4, 8],
-        _ => vec![span],
-    }
+// An exact candidate must cover the entire physical access.
+fn exact_access_size(fact: &ResourceFact) -> Option<u32> {
+    u32::try_from(read_span(fact)?).ok()
 }
 
 #[derive(Clone, Debug, Default)]
@@ -684,21 +674,20 @@ impl AddressPoints {
                 }
             }
         }
-        let sizes = exact_access_sizes(fact);
-        for access in
-            std::iter::once(&mut bucket.reads).chain(fact.is_own().then_some(&mut bucket.writes))
-        {
-            for bytes in &sizes {
-                let entries = access.get(bytes).cloned().unwrap_or_default();
+        if let Some(bytes) = exact_access_size(fact) {
+            for access in std::iter::once(&mut bucket.reads)
+                .chain(fact.is_own().then_some(&mut bucket.writes))
+            {
+                let entries = access.get(&bytes).cloned().unwrap_or_default();
                 let entries = if insert {
                     entries.with_value(entry)
                 } else {
                     entries.without_value(&entry)
                 };
                 if entries.is_empty() {
-                    access.remove(bytes);
+                    access.remove(&bytes);
                 } else {
-                    access.insert(*bytes, entries);
+                    access.insert(bytes, entries);
                 }
             }
         }
@@ -822,9 +811,7 @@ impl MemoryAccessCandidates {
                             return None;
                         }
                         let offset = query.offset.constant_difference(&base.offset)?;
-                        let bytes = i128::from(
-                            crate::kernel::assumptions::read_candidate_byte_width(bytes),
-                        );
+                        let bytes = i128::from(bytes);
                         Some(start <= offset && offset.checked_add(bytes)? <= end)
                     };
                     in_span() != Some(false)
@@ -2638,7 +2625,7 @@ impl ResourceContext {
                 } else {
                     &bucket.read_capacities
                 };
-                let bytes = u64::from(crate::kernel::assumptions::read_candidate_byte_width(bytes));
+                let bytes = u64::from(bytes);
                 if let Some(entries) = capacities.get(&bytes).or_else(|| {
                     capacities
                         .get_greater_than(&bytes)
@@ -2721,7 +2708,7 @@ impl ResourceContext {
         }
         let mut base = pointer.clone();
         let mut displacement = 0_i128;
-        let bytes = i128::from(crate::kernel::assumptions::read_candidate_byte_width(bytes));
+        let bytes = i128::from(bytes);
         loop {
             if let Some(entries) = index.symbolic.relative_byte_entries(
                 &base,
@@ -2924,8 +2911,7 @@ impl ResourceContext {
             && graph.affine_addresses_complete(&point.representative)
             && bucket.read_intervals.len() == bucket.memory_count;
         let start = point.offset.checked_add(&bucket.origin)?;
-        let candidate_bytes = crate::kernel::assumptions::read_candidate_byte_width(bytes);
-        let end = start.checked_add(&AffineOffset::constant(i128::from(candidate_bytes)))?;
+        let end = start.checked_add(&AffineOffset::constant(i128::from(bytes)))?;
         let intervals = if owned {
             &bucket.write_intervals
         } else {
@@ -3541,21 +3527,44 @@ mod tests {
     }
 
     #[test]
-    fn pointer_slot_candidates_preserve_the_checked_logical_width_rule() {
+    fn permission_requires_all_bytes_of_a_pointer_sized_access() {
         let base = Address::symbolic(Variable(851_015));
         let facts = PureFactContext::new();
         let slot = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
             crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 1),
         ));
-        assert!(slot.permits_memory_read(&base, C_POINTER_BYTE_WIDTH, &facts));
-        assert!(!slot.permits_memory_read(&base, 16, &facts));
+        assert!(slot.permits_memory_read(&base, 4, &facts));
+        assert!(!slot.permits_memory_read(&base, C_POINTER_BYTE_WIDTH, &facts));
         assert!(
             slot.memory_write_range(&base, C_POINTER_BYTE_WIDTH, &facts)
-                .is_some()
+                .is_none()
         );
-        assert!(slot.memory_write_range(&base, 16, &facts).is_none());
-        // Candidate selection is an overapproximation. The logical rule does
-        // not authorize a pointer read from a four-byte, byte-indexed view.
+        // A pointer occupies one pointer cell or two adjacent int32 cells.
+        for width in [4, C_POINTER_BYTE_WIDTH] {
+            let range = MemoryRange::new_with_element_width(
+                base.clone(),
+                &crate::kernel::test_terms::int32_literal(0u32),
+                &crate::kernel::test_terms::int32_literal(C_POINTER_BYTE_WIDTH / width),
+                width,
+            );
+            let cells = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(range));
+            assert!(cells.permits_memory_read(&base, C_POINTER_BYTE_WIDTH, &facts));
+            assert!(
+                cells
+                    .memory_write_range(&base, C_POINTER_BYTE_WIDTH, &facts)
+                    .is_some()
+            );
+            assert!(!cells.permits_memory_read(
+                &base.offset_by_bytes(4),
+                C_POINTER_BYTE_WIDTH,
+                &facts
+            ));
+            assert!(
+                cells
+                    .memory_write_range(&base.offset_by_bytes(4), C_POINTER_BYTE_WIDTH, &facts)
+                    .is_none()
+            );
+        }
         let bytes = ResourceContext::new().unchecked_with_fact(view(&base, 0, 4));
         assert!(!bytes.permits_memory_read(&base, C_POINTER_BYTE_WIDTH, &facts));
         let byte_owner = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(

@@ -8,11 +8,11 @@ fn entry_state() -> ExecutionState {
         "copy",
         vec![program_parameter_with_aggregate_layout(
             "input",
-            ProgramType::VoidPointer,
+            ProgramType::Void.ptr(),
             AggregateLayout::new(
                 8,
                 8,
-                vec![AggregateField::new("data", 0, ProgramType::Int32Pointer)],
+                vec![AggregateField::new("data", 0, ProgramType::Int32.ptr())],
             ),
         )],
         program_return(program_void_value()),
@@ -44,7 +44,6 @@ fn lower_name(
         &retained_states,
         SpecDefinitions::new(&predicates, &functions),
         BTreeSet::new(),
-        BTreeMap::new(),
     );
     lowerer.lower_program_binding_to_spec(
         name,
@@ -68,7 +67,7 @@ fn old_aggregate_binding_uses_only_the_selected_entry_place() {
                 .aggregate_object_pointer("input")
                 .unwrap()
                 .clone(),
-            ProgramType::UInt8Pointer
+            ProgramType::UInt8.ptr()
         ))
     );
     assert!(lower_name(&state, "later_local", true).is_err());
@@ -83,7 +82,7 @@ fn lower_recorded_input(state: &ExecutionState) -> (SpecExpression, usize) {
     retained_states.insert(point.clone(), state.clone());
     let caller_image = ProgramValue::typed_pointer(
         crate::kernel::Address::symbolic(Variable(71_001)),
-        ProgramType::UInt8Pointer,
+        ProgramType::UInt8.ptr(),
     );
     let (mut lowerer, context) = fixed_state_elaboration(
         BTreeMap::new(),
@@ -95,7 +94,6 @@ fn lower_recorded_input(state: &ExecutionState) -> (SpecExpression, usize) {
         &retained_states,
         SpecDefinitions::new(&predicates, &functions),
         BTreeSet::new(),
-        BTreeMap::new(),
     );
     lowerer.capture_referenced_names = Some(Arc::new(BTreeSet::from(["input".into()])));
     // Build the retained environment once; measure only selected-point lookup
@@ -123,7 +121,7 @@ fn a_recorded_aggregate_place_overrides_the_caller_image() {
                 .aggregate_object_pointer("input")
                 .unwrap()
                 .clone(),
-            ProgramType::UInt8Pointer,
+            ProgramType::UInt8.ptr(),
         ))
     );
 }

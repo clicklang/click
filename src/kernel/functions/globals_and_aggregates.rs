@@ -1,34 +1,27 @@
 //! Program storage at function entry and aggregate values: static and global initialization, symbolic materialization of arrays and aggregate fields, zero initialization, and checked aggregate copies.
 
 use super::*;
-use crate::kernel::ArrayCell;
 
 fn bind_array_object(
     state: &mut ExecutionState,
     kernel_name: &BindingName,
     source_name: &str,
-    element_type: ProgramType,
-    length: u32,
+    program_type: ProgramType,
     slot: Address,
     constant: bool,
-    struct_elements: bool,
 ) {
     state.locals.set_array_object_at_with_constant(
         kernel_name.clone(),
-        element_type,
-        length,
+        program_type,
         slot.clone(),
         constant,
-        struct_elements,
     );
     if kernel_name.named() != Some(source_name) && !state.locals.contains_name(source_name) {
         state.locals.set_array_object_at_with_constant(
             source_name.to_string(),
-            element_type,
-            length,
+            program_type,
             slot,
             constant,
-            struct_elements,
         );
     }
 }
@@ -127,7 +120,8 @@ fn install_static_object(
         "global"
     };
     let bytes = match contents {
-        Array(element, values) => {
+        Array(ty, values) => {
+            let element = ty.array_leaf_type().expect("validated array");
             register_block_alignment(&slot.base, element.abi_alignment());
             values
                 .length()
@@ -159,7 +153,12 @@ fn install_static_object(
         if initialize || constant {
             let memory = state.memory().clone();
             let initialized = match contents {
-                Array(element, values) => store_array_contents(memory, &slot, element, values),
+                Array(ty, values) => store_array_contents(
+                    memory,
+                    &slot,
+                    ty.array_leaf_type().expect("validated array"),
+                    values,
+                ),
                 Aggregate(layout, initializers) => {
                     stage_static_storage(
                         zero_aggregate_fields(memory, &slot, layout),
@@ -185,25 +184,14 @@ fn install_static_object(
         return;
     }
     match contents {
-        Array(element, values) => bind_array_object(
+        Array(ty, _) => bind_array_object(state, kernel_name, source_name, ty, slot, constant),
+        AggregateArray(layout, length, _) => bind_array_object(
             state,
             kernel_name,
             source_name,
-            element,
-            values.length(),
+            layout.program_type().array(length),
             slot,
             constant,
-            false,
-        ),
-        AggregateArray(..) => bind_array_object(
-            state,
-            kernel_name,
-            source_name,
-            ProgramType::UInt8,
-            bytes,
-            slot,
-            constant,
-            true,
         ),
         Aggregate(layout, _) => {
             state.locals.set_aggregate_object_at_with_constant(
@@ -266,10 +254,7 @@ fn initialize_program_function_globals_with(
         }
         let value = ExecutionValue::from(ProgramValue::typed_pointer(
             slot.clone(),
-            literal
-                .element_type()
-                .pointer_to()
-                .expect("character pointer"),
+            literal.element_type().ptr(),
         ))
         .retain_pointer_result();
         Arc::make_mut(&mut state.literal_values).insert(literal.identity().clone(), value.into());
@@ -357,7 +342,7 @@ fn initialize_program_function_globals_with(
                 kernel_name: object.kernel_name(),
                 source_name: object.name(),
                 constant: object.is_constant(),
-                contents: StaticContents::Array(object.element_type(), object.initial_values()),
+                contents: StaticContents::Array(object.program_type(), object.initial_values()),
             },
         );
     }
@@ -471,7 +456,7 @@ fn initialize_program_function_globals_with(
                 kernel_name: object.kernel_name(),
                 source_name: object.source_name(),
                 constant: object.is_constant(),
-                contents: StaticContents::Array(object.element_type(), object.initial_values()),
+                contents: StaticContents::Array(object.program_type(), object.initial_values()),
             },
         );
     }
@@ -570,53 +555,19 @@ pub(super) fn aggregate_zero_fields(
 ) -> Vec<(u32, u32, u32, ProgramValue)> {
     let mut zero_fields = Vec::with_capacity(layout.fields().len());
     for field in layout.fields() {
-        let ty = field.program_type();
-        // These inline arrays have no modeled zero, even though their
-        // element types have scalar zeros.
-        if matches!(
-            ty,
-            ProgramType::Array(ArrayCell::Int16, _)
-                | ProgramType::Array(ArrayCell::UInt16, _)
-                | ProgramType::Array(ArrayCell::UInt32, _)
-        ) {
-            continue;
-        }
-        let (element_type, element_count) = ty.array_elements().unwrap_or((ty, 1));
-        let zero = if let Some(integer) = MachineIntegerType::from_program_type(element_type) {
-            integer
+        let (element_type, element_count) = field
+            .program_type()
+            .flat_array_parts()
+            .unwrap_or((field.program_type(), 1));
+        let zero = match element_type {
+            ProgramType::Bool => ProgramValue::bool_constant(false),
+            ProgramType::Number(NumericType::Integer(integer)) => integer
                 .constant_value(MachineIntegerConstant::from_term_bits(integer, 0))
-                .expect("zero has the element format")
-        } else {
-            match ty {
-                ProgramType::Float32 | ProgramType::Array(ArrayCell::Float32, _) => {
-                    crate::kernel::float32(crate::kernel::FloatWord::int32_bits(0))
-                }
-                ProgramType::Float64 | ProgramType::Array(ArrayCell::Float64, _) => {
-                    crate::kernel::float64(crate::kernel::FloatWord::uint64_bits(0))
-                }
-                // Every pointer array uses its element's typed null. Only
-                // the listed scalar pointer fields have modeled cells.
-                ProgramType::Array(ArrayCell::Pointer(_), _)
-                | ProgramType::Int128Pointer
-                | ProgramType::UInt128Pointer
-                | ProgramType::Int128PointerPointer
-                | ProgramType::UInt128PointerPointer
-                | ProgramType::Int32Pointer
-                | ProgramType::UInt8Pointer
-                | ProgramType::UInt32Pointer
-                | ProgramType::Int8Pointer
-                | ProgramType::Float32Pointer
-                | ProgramType::Float64Pointer
-                | ProgramType::Int32PointerPointer
-                | ProgramType::UInt8PointerPointer
-                | ProgramType::Int8PointerPointer
-                | ProgramType::Float32PointerPointer
-                | ProgramType::Float64PointerPointer
-                | ProgramType::FunctionPointer(_) => {
-                    ProgramValue::typed_pointer(Address::null(), element_type)
-                }
-                _ => continue,
-            }
+                .expect("zero has the element format"),
+            ProgramType::Float32 => float32(crate::kernel::FloatWord::int32_bits(0)),
+            ProgramType::Float64 => float64(crate::kernel::FloatWord::uint64_bits(0)),
+            ty if ty.is_thin_pointer() => ProgramValue::typed_pointer(Address::null(), ty),
+            _ => continue,
         };
         zero_fields.push((
             field.offset_bytes(),
@@ -672,14 +623,7 @@ pub(super) fn zero_union_member_value(program_type: ProgramType) -> Option<Progr
     Some(match program_type {
         ProgramType::Int32 => int32(0),
         ProgramType::UInt8 => uint8(0),
-        ProgramType::Int32Pointer
-        | ProgramType::UInt8Pointer
-        | ProgramType::UInt32Pointer
-        | ProgramType::Int32PointerPointer
-        | ProgramType::UInt8PointerPointer
-        | ProgramType::FunctionPointer(_) => {
-            ProgramValue::typed_pointer(Address::null(), program_type)
-        }
+        ProgramType::Pointer(_) => ProgramValue::typed_pointer(Address::null(), program_type),
         _ => return None,
     })
 }
@@ -864,26 +808,8 @@ pub(super) fn aggregate_argument_read_refusal(
 
 /// The concrete field cells shared by copy and its uninitialized-read check.
 fn aggregate_copy_elements(ty: ProgramType) -> Option<(ProgramType, u32)> {
-    Some(match ty {
-        ProgramType::Array(
-            cell @ (ArrayCell::Int32
-            | ArrayCell::UInt32
-            | ArrayCell::Int64
-            | ArrayCell::UInt64
-            | ArrayCell::Int128
-            | ArrayCell::UInt128
-            | ArrayCell::UInt8),
-            length,
-        ) => (cell.program_type(), length),
-        ProgramType::Number(_)
-        | ProgramType::Int32Pointer
-        | ProgramType::UInt8Pointer
-        | ProgramType::UInt32Pointer
-        | ProgramType::Int32PointerPointer
-        | ProgramType::UInt8PointerPointer
-        | ProgramType::FunctionPointer(_) => (ty, 1),
-        _ => return None,
-    })
+    let (cell, count) = ty.flat_array_parts().unwrap_or((ty, 1));
+    cell.is_value().then_some((cell, count))
 }
 
 /// Whole-struct assignment copies every member (C11 6.5.16.1p2), but
@@ -902,7 +828,7 @@ pub(super) fn aggregate_copy_reads_uninitialized(
     // field type this copy cannot carry drops the destination cells instead
     // of leaving them readable, so it cannot go stale here.
     for field in layout.fields() {
-        if let ProgramType::Array(ArrayCell::UInt32, count) = field.program_type() {
+        if let Some((ProgramType::UInt32, count)) = field.program_type().flat_array_parts() {
             let source_field = source.offset_by_layout(field.offset());
             let Some(bytes) = count.checked_mul(4) else {
                 return true;
@@ -930,8 +856,6 @@ pub(super) fn aggregate_copy_reads_uninitialized(
         else {
             continue;
         };
-        // A scalar field of a symbolic layout is at its `offsetof`; only
-        // arrays, which a symbolic layout does not hold, need byte offsets.
         if element_count == 1 {
             if uninitialized_aggregate_copy_source_cell(
                 memory,
@@ -1161,7 +1085,7 @@ pub(super) fn copy_aggregate_fields_from(
     let source_memory = memory.clone();
     let source_point = naming.unwrap_or(site);
     for field in layout.fields() {
-        if let ProgramType::Array(ArrayCell::UInt32, count) = field.program_type() {
+        if let Some((ProgramType::UInt32, count)) = field.program_type().flat_array_parts() {
             let source_field = source.offset_by_layout(field.offset());
             let target_field = destination.offset_by_layout(field.offset());
             let point = Some(naming.unwrap_or(site));
@@ -1169,7 +1093,7 @@ pub(super) fn copy_aggregate_fields_from(
                 &target_field,
                 ProgramType::UInt32,
                 count,
-                ProgramValue::typed_pointer(source_field, ProgramType::UInt32Pointer),
+                ProgramValue::typed_pointer(source_field, ProgramType::UInt32.ptr()),
                 true,
                 false,
                 &PureFactContext::new(),
@@ -1186,7 +1110,7 @@ pub(super) fn copy_aggregate_fields_from(
                 count,
                 ProgramValue::typed_pointer(
                     source.offset_by_layout(field.offset()),
-                    ProgramType::UInt32Pointer,
+                    ProgramType::UInt32.ptr(),
                 ),
                 true,
                 false,
@@ -1199,18 +1123,9 @@ pub(super) fn copy_aggregate_fields_from(
         }
 
         let ty = field.program_type();
-        let (element_type, element_count) = match aggregate_copy_elements(ty) {
-            Some(elements) => elements,
-            // Only the copy itself carries generic fields.
-            None if matches!(ty, ProgramType::Parameter(_)) => (ty, 1),
-            // A field this copy cannot carry must not leave the destination's
-            // previous value in place: C copies every member, so a stale cell
-            // would be readable as the destination's old contents. Drop those
-            // cells instead, which reads back as unknown rather than wrong.
-            None => {
-                memory = memory.without_field_cells(destination, field.offset_bytes(), ty);
-                continue;
-            }
+        let Some((element_type, element_count)) = aggregate_copy_elements(ty) else {
+            memory = memory.without_field_cells(destination, field.offset_bytes(), ty);
+            continue;
         };
         for index in 0..element_count {
             // A scalar field is at its offset, a symbolic layout's term
@@ -1249,11 +1164,7 @@ pub(super) fn copy_aggregate_fields_from(
                         ProgramType::Int16 => Some(int16(0)),
                         ProgramType::Int32 => Some(int32(0)),
                         ProgramType::UInt8 => Some(uint8(0)),
-                        ProgramType::Int32Pointer
-                        | ProgramType::UInt8Pointer
-                        | ProgramType::UInt32Pointer
-                        | ProgramType::Int32PointerPointer
-                        | ProgramType::UInt8PointerPointer => {
+                        ty if ty.is_object_pointer() => {
                             Some(ProgramValue::typed_pointer(Address::null(), element_type))
                         }
                         ProgramType::UInt16 => Some(uint16(0)),
@@ -1292,11 +1203,7 @@ pub(super) fn copy_aggregate_fields_from(
                         )?;
                         Some(crate::kernel::cell_run_value(element_type, read))
                     }
-                    ProgramType::Int32Pointer
-                    | ProgramType::UInt8Pointer
-                    | ProgramType::UInt32Pointer
-                    | ProgramType::Int32PointerPointer
-                    | ProgramType::UInt8PointerPointer => {
+                    ty if ty.is_object_pointer() => {
                         // Keep the caller's entry version or the complete
                         // typed store that supplies this pointer.
                         naming
@@ -1444,7 +1351,7 @@ fn copy_retained_aggregate_union_member(
             let load = aggregate_field_load(source_point, naming, source_field, element_type)?;
             crate::kernel::cell_run_value(element_type, load)
         }
-        ProgramType::FunctionPointer(_) => {
+        ProgramType::Pointer(interned!(ProgramType::Function(_))) => {
             // The function pointer is carried as a word, but all its bytes
             // must be unchanged for two reads to name the same value.
             let version = source_point

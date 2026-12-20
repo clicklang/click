@@ -97,9 +97,8 @@ impl Context<'_> {
             if taken == Some(false) {
                 return Ok(program_skip());
             }
-            let state = self.shared_array_iterator(iterator)?;
-            let fields = state.fields.clone();
-            let element_type = state.element;
+            let fields = self.shared_array_iterator(iterator)?.clone();
+            let element_type = fields.element();
             let mut some = program_skip();
             if let Some(index) = index {
                 some = program_seq(some, self.bind_local(index, variable(count.clone()))?);

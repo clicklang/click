@@ -42,7 +42,7 @@ fn valid_layout(layout: &AggregateLayout) -> bool {
     for field in layout.fields() {
         crate::instrumentation::record_deterministic_work(1);
         let ty = field.program_type();
-        let scalar = ty.is_pointer() || ty.is_bool_or_numeric();
+        let scalar = ty.is_thin_pointer() || ty.is_bool_or_numeric();
         if !scalar
             || field.offset_bytes() < end
             || !field.offset_bytes().is_multiple_of(ty.abi_alignment())
@@ -76,7 +76,7 @@ fn destination<'a>(
         layout
     } else {
         if interface.aggregate_return_mode() != AggregateReturnMode::Construction
-            || !interface.return_type().is_pointer()
+            || !interface.return_type().is_thin_pointer()
         {
             return None;
         }
@@ -141,7 +141,7 @@ pub(super) fn bind(
     let parameter_destination;
     let selected_state = if let Some((index, layout)) = interface.construction_parameter() {
         let parameter = interface.parameters().get(index).ok_or(Unbound)?;
-        if !parameter.program_type().is_pointer() || parameter.aggregate_layout().is_some() {
+        if !parameter.program_type().is_thin_pointer() || parameter.aggregate_layout().is_some() {
             return Err(Unbound);
         }
         let value = callee

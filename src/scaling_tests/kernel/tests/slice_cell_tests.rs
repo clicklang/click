@@ -32,7 +32,7 @@ fn slice_cell_store_and_read_ignore_unrelated_cells() {
                     ),
                     ProgramValue::Pointer(Pointer::new(
                         Address::symbolic(Variable(id + 2)),
-                        ProgramType::UInt8Pointer,
+                        ProgramType::UInt8.ptr(),
                     )),
                 )
                 // Same block, after the slice's cell.
@@ -45,7 +45,7 @@ fn slice_cell_store_and_read_ignore_unrelated_cells() {
                     .clone()
                     .store(cell(0), ProgramValue::Pointer(s.clone()));
                 let read = load(&stored, 0, bytes());
-                let thin = load(&stored, 0, ProgramType::UInt8Pointer);
+                let thin = load(&stored, 0, ProgramType::UInt8.ptr());
                 let word = load(&stored, 8, ProgramType::UInt64);
                 (read, refused(&thin) && refused(&word))
             });

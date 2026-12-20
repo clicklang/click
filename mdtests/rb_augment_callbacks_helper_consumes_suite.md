@@ -71,10 +71,10 @@ void erase_discarded(struct node* node, struct node* parent,
 } by {
     with(callback_suite(augment)) {
         apply(separation::contains_refl(memory(*augment)));
-        apply(separation::contains_subrange(augment as (int32*), 0, 6, 0, 2));
-        apply(separation::contains_subrange(augment as (int32*), 0, 6, 2, 4));
-        apply(separation::contains_subrange(augment as (int32*), 0, 6, 4, 6));
-        apply(separation::contains_subrange(parent as (int32*), 0, 4, 0, 2));
+        apply(separation::contains_subrange(&augment->propagate, 0, 3, 0, 1));
+        apply(separation::contains_subrange(&augment->propagate, 0, 3, 1, 2));
+        apply(separation::contains_subrange(&augment->propagate, 0, 3, 2, 3));
+        apply(separation::contains_subrange(&parent->left, 0, 2, 0, 1));
         have separate(memory(parent->left), memory(*augment)) by {
             apply(separation::separate_restrict(memory(*parent), memory(*augment), memory(parent->left), memory(*augment)));
         }

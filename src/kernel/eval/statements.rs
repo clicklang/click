@@ -1,5 +1,4 @@
 use super::*;
-use crate::kernel::ArrayCell;
 use crate::kernel::borrows::{
     CheckedBorrowCallEvidenceSequence, empty_checked_borrow_evidence_sequence,
 };
@@ -684,7 +683,7 @@ fn write_program_lvalue_paths_for_initialization(
     // Storing a freed pointer moves it without using it, but an implicit
     // conversion to `_Bool` (or any non-pointer type) tests its value; see
     // `freed_pointer_use`.
-    if !lvalue.value_type.is_pointer()
+    if !lvalue.value_type.is_thin_pointer()
         && let Some(undefined_behavior) =
             retained_expression::freed_expression_value_pointer_use(state, &value, assumptions)
     {
@@ -713,7 +712,7 @@ fn write_program_lvalue_paths_for_initialization(
                 obligations,
             )]);
         };
-        if converted.program_type().is_pointer() {
+        if converted.program_type().is_thin_pointer() {
             value.retain_checked_pointer(converted)
         } else {
             converted.into()
@@ -829,7 +828,7 @@ fn write_program_lvalue_paths_for_initialization(
                 } else {
                     // Name the declared slot with the same carrier as `&name`.
                     let range = MemoryRange::from_pointer_value(
-                        &Pointer::new(pointer.clone(), ProgramType::VoidPointer),
+                        &Pointer::new(pointer.clone(), ProgramType::Void.ptr()),
                         &crate::kernel::KernelTerm::int32_literal(0),
                         &crate::kernel::KernelTerm::int32_literal(1),
                         bytes,
@@ -877,6 +876,17 @@ fn write_program_lvalue_paths_for_initialization(
             )])
         }
         LValueStorage::Memory { pointer } => {
+            // A _Bool store performs the conversion to zero or one. A
+            // character store to the same storage would bypass it.
+            if lvalue_value_type != ProgramType::Bool
+                && state.memory().has_boolean_cell_type(&pointer)
+            {
+                return Ok(vec![StatementExecutionPath::new(
+                    StatementOutcome::RuntimeError(RuntimeError::TypeMismatch),
+                    facts,
+                    obligations,
+                )]);
+            }
             let retained_direct = value
                 .shared()
                 .filter(|root| {
@@ -1567,7 +1577,7 @@ fn execute_program_aggregate_step_paths(
                 pointer.clone(),
                 crate::kernel::LayoutSize::Bytes(layout.size_bytes()),
             )));
-    let result = ProgramValue::typed_pointer(pointer.clone(), ProgramType::UInt8Pointer);
+    let result = ProgramValue::typed_pointer(pointer.clone(), layout.address_type());
     let mut paths = execute_program_aggregate_copy_paths(
         &allocated,
         &site,
@@ -1729,7 +1739,7 @@ fn execute_program_aggregate_copy_paths(
                     // The byte slice covers the entire layout, including padding.
                     let byte_pointer = super::expression::cast_pointer_value(
                         target_pointer.clone(),
-                        ProgramType::UInt8Pointer,
+                        ProgramType::UInt8.ptr(),
                     );
                     let range = AllocationSize::of_layout(layout.size())
                         .local_storage_range(byte_pointer.address().clone())
@@ -1901,9 +1911,7 @@ pub(in crate::kernel) fn missing_aggregate_copy_read_resource(
                 source.offset_by_layout(field.offset()),
                 0u32.into(),
                 1u32.into(),
-                crate::kernel::assumptions::read_candidate_byte_width(
-                    field.program_type().byte_width(),
-                ),
+                field.program_type().byte_width(),
                 crate::kernel::RangeIndexKind::Int32,
             )));
         }
@@ -1994,38 +2002,26 @@ pub(super) fn execute_program_heap_allocate_paths(
 
 fn heap_allocation_target(
     target: Option<ProgramType>,
+    object_type: Option<&(crate::kernel::effective_type::CAccessClass, u32, u32)>,
 ) -> Result<(ProgramType, u32), Vec<StatementExecutionPath>> {
-    let Some(
-        target_type @ (ProgramType::Int32Pointer
-        | ProgramType::UInt8Pointer
-        | ProgramType::Int16Pointer
-        | ProgramType::UInt16Pointer
-        | ProgramType::UInt32Pointer
-        | ProgramType::Int128Pointer
-        | ProgramType::Int64Pointer
-        | ProgramType::UInt128Pointer
-        | ProgramType::UInt64Pointer
-        | ProgramType::Int32PointerPointer
-        | ProgramType::UInt8PointerPointer
-        | ProgramType::Int16PointerPointer
-        | ProgramType::UInt16PointerPointer
-        | ProgramType::UInt32PointerPointer
-        | ProgramType::Int128PointerPointer
-        | ProgramType::Int64PointerPointer
-        | ProgramType::UInt128PointerPointer
-        | ProgramType::UInt64PointerPointer),
-    ) = target
-    else {
+    let Some(target_type) = target.filter(|ty| ty.is_object_pointer()) else {
         return Err(vec![StatementExecutionPath::new(
             StatementOutcome::RuntimeError(RuntimeError::TypeMismatch),
             Vec::new().into(),
             Vec::new(),
         )]);
     };
+    // The destination type alone never establishes a record extent.
+    // Untyped allocations use byte ranges until a layout is available.
     let width = target_type
-        .pointee_type()
-        .expect("heap allocation target has a pointee type")
-        .byte_width();
+        .pointee_width()
+        .or_else(|| {
+            object_type
+                .map(|(_, width, _)| *width)
+                .filter(|width| *width != 0)
+        })
+        .unwrap_or(1);
+
     Ok((target_type, width))
 }
 
@@ -2039,10 +2035,11 @@ fn execute_program_heap_allocate_to_paths(
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<StatementExecutionPath>> {
-    let (target_type, element_width) = match heap_allocation_target(target.program_type(state)) {
-        Ok(target) => target,
-        Err(paths) => return Ok(paths),
-    };
+    let (target_type, element_width) =
+        match heap_allocation_target(target.program_type(state), object_type) {
+            Ok(target) => target,
+            Err(paths) => return Ok(paths),
+        };
 
     // calloc's size is its count of `count_width`-byte elements: the count
     // alone is evaluated, never the product (`design/heap-allocation-sizes.md`,
@@ -2265,10 +2262,10 @@ fn heap_allocation_element_width(state: &ExecutionState, base: &Address) -> u32 
             };
             let pointer = value.pointer()?;
             (pointer.address() == base)
-                .then(|| program_type.pointee_type().map(ProgramType::byte_width))
+                .then(|| program_type.pointee_width())
                 .flatten()
         })
-        .unwrap_or(ProgramType::Int32.byte_width())
+        .unwrap_or(1)
 }
 
 /// The owned range of a whole heap block. Use bytes when the size does
@@ -2936,7 +2933,7 @@ fn execute_program_realloc_result_paths(
             Vec::new(),
         )]);
     };
-    let (target_type, element_width) = match heap_allocation_target(result_type) {
+    let (target_type, element_width) = match heap_allocation_target(result_type, None) {
         Ok(target) => target,
         Err(paths) => return Ok(paths),
     };
@@ -3297,7 +3294,7 @@ fn execute_program_realloc_result_paths(
             let retirement_separation = state.borrow_ledger().and_then(|ledger| {
                 let byte_pointer = super::expression::cast_pointer_value(
                     old_argument.clone(),
-                    ProgramType::UInt8Pointer,
+                    ProgramType::UInt8.ptr(),
                 );
                 let range = old_allocation_range
                     .clone()
@@ -3378,7 +3375,7 @@ fn execute_program_heap_free_paths(
             mut obligations,
         } = path;
         let outcome =
-            outcome.map_value(|value| heap_pointer_argument(&value, ProgramType::Int32Pointer));
+            outcome.map_value(|value| heap_pointer_argument(&value, ProgramType::Void.ptr()));
         let ExpressionOutcome::Value(Some(pointer)) = outcome else {
             let outcome = match outcome {
                 ExpressionOutcome::UndefinedBehavior(error) => {
@@ -3457,11 +3454,7 @@ fn execute_program_heap_free_paths(
             continue;
         }
 
-        let element_width = pointer
-            .program_type()
-            .pointee_type()
-            .map(ProgramType::byte_width)
-            .unwrap_or(ProgramType::Int32.byte_width());
+        let element_width = pointer.program_type().pointee_width().unwrap_or(1);
         let mut working_memory = state.memory().clone();
         let bytes = if let Some(bytes) = working_memory.live_heap_block_size(pointer.address()) {
             bytes.clone()
@@ -3572,7 +3565,7 @@ fn execute_program_heap_free_paths(
             // resolved to its live base above. Keep the Surface byte carrier
             // so the separation can be stated at the free's entry.
             let byte_pointer =
-                super::expression::cast_pointer_value(argument, ProgramType::UInt8Pointer);
+                super::expression::cast_pointer_value(argument, ProgramType::UInt8.ptr());
             let range = bytes
                 .byte_range(byte_pointer.address().clone())
                 .with_pointer_carrier(&byte_pointer);
@@ -4785,7 +4778,7 @@ fn execute_execution_statement_leaf_paths(
         } => {
             if let Some(fill) = zero_fill
                 && *constant
-                && let Some(element_type) = program_type.array_element_type()
+                && let Some(element_type) = program_type.array_leaf_type()
                 && initializer.is_none()
             {
                 let declared = declare_local(
@@ -4840,7 +4833,7 @@ fn execute_execution_statement_leaf_paths(
             };
             if let (Some(expression), StatementOutcome::Normal(declared)) = (initializer, &outcome)
             {
-                if zero_fill.is_some() || program_type.array_elements().is_some() {
+                if zero_fill.is_some() || matches!(program_type, ProgramType::Array(..)) {
                     return Ok(vec![StatementExecutionPath::new(
                         StatementOutcome::RuntimeError(RuntimeError::TypeMismatch),
                         Vec::new().into(),
@@ -5229,7 +5222,7 @@ fn execute_execution_statement_leaf_paths(
                     // An unchanged type keeps that producer, not an exported
                     // and re-imported arithmetic tree.
                     Some(program_type)
-                        if !program_type.is_pointer()
+                        if !program_type.is_thin_pointer()
                             && *program_type == retained_value.program_type() =>
                     {
                         retained_value.clone().into()
@@ -6737,7 +6730,7 @@ fn own_local_array(state: &mut ExecutionState, pointer: &Address, bytes: u32) {
 
 pub(in crate::kernel) fn declare_local(
     state: &ExecutionState,
-    name: &BindingName,
+    declaration: &crate::kernel::BindingDeclaration,
     program_type: ProgramType,
     volatile: bool,
     pointee_volatile: bool,
@@ -6745,17 +6738,31 @@ pub(in crate::kernel) fn declare_local(
     pointee_constant: bool,
     declared_class: Option<crate::kernel::effective_type::CAccessClass>,
 ) -> Result<ExecutionState, RuntimeError> {
+    let name = declaration.binding();
     let mut state = state.clone();
     let pointer = local_declaration_pointer(&mut state, name)?;
-    // A declared local's block is placed at its type's alignment; record it
-    // with the block so the alignment decision is intrinsic, as for heap
-    // and file-scope blocks, rather than a path fact at each address-of.
-    register_block_alignment(&pointer.base, program_type.abi_alignment());
-    if matches!(program_type, ProgramType::Void) {
-        unreachable!("void local objects are not supported");
-    }
-    let byte_width = program_type.byte_width();
-    if let Some((element_type, length)) = program_type.array_elements() {
+    let (byte_width, alignment) = match (
+        program_type.flat_array_parts(),
+        declaration.record_element(),
+    ) {
+        (Some((element @ ProgramType::Struct(_), count)), Some(record))
+            if record.record_type() == Some(element) =>
+        {
+            (
+                record
+                    .size_bytes()
+                    .checked_mul(count)
+                    .ok_or(RuntimeError::TypeMismatch)?,
+                record.alignment_bytes(),
+            )
+        }
+        (Some((ProgramType::Struct(_) | ProgramType::Union(_), _)), _) | (_, Some(_)) => {
+            return Err(RuntimeError::TypeMismatch);
+        }
+        _ => (program_type.byte_width(), program_type.abi_alignment()),
+    };
+    register_block_alignment(&pointer.base, alignment);
+    if matches!(program_type, ProgramType::Array(..)) {
         state.stage_memory(state.memory().clone().with_classed_block(
             pointer.base.clone(),
             declared_class,
@@ -6764,11 +6771,9 @@ pub(in crate::kernel) fn declare_local(
         own_local_array(&mut state, &pointer, byte_width);
         state.locals.set_array_object_at_with_constant(
             name.clone(),
-            element_type,
-            length,
+            program_type,
             pointer,
             constant,
-            name.struct_name().is_some(),
         );
         return Ok(state);
     }
@@ -6778,42 +6783,23 @@ pub(in crate::kernel) fn declare_local(
         program_type,
         declared_class,
     ));
-    // A local of a type of unknown size owns its whole object, the
-    // `sizeof(T)` bytes from its address, as each access of it reaches.
-    let owned = match program_type {
-        ProgramType::Parameter(parameter) if parameter.has_abstract_size() => {
-            MemoryRange::access(pointer.clone(), program_type)
-        }
-        _ => MemoryRange::object(
-            pointer.clone(),
-            crate::kernel::LayoutSize::Bytes(byte_width),
-        ),
-    };
-    state.resources = state
-        .resources
-        .clone()
-        .unchecked_with_fact(ResourceFact::own_memory(owned));
-    if volatile {
-        state.locals.set_uninitialized_with_all_qualifiers(
-            name.clone(),
-            program_type,
-            pointer,
-            true,
-            pointee_volatile,
-            constant,
-            pointee_constant,
-        );
-    } else {
-        state.locals.set_uninitialized_with_all_qualifiers(
-            name.clone(),
-            program_type,
-            pointer,
-            false,
-            pointee_volatile,
-            constant,
-            pointee_constant,
-        );
-    }
+    state.resources =
+        state
+            .resources
+            .clone()
+            .unchecked_with_fact(ResourceFact::own_automatic_scalar(
+                pointer.clone(),
+                program_type,
+            ));
+    state.locals.set_uninitialized_with_all_qualifiers(
+        name.clone(),
+        program_type,
+        pointer,
+        volatile,
+        pointee_volatile,
+        constant,
+        pointee_constant,
+    );
     Ok(state)
 }
 
@@ -6883,12 +6869,7 @@ fn begin_aggregate_construction(
     for field in layout.fields() {
         // Aggregate array fields have no scalar placeholder. Their actual
         // constructor writes establish initialization before the value is live.
-        if matches!(
-            field.program_type(),
-            ProgramType::Array(ArrayCell::Int32, _)
-                | ProgramType::Array(ArrayCell::UInt8, _)
-                | ProgramType::Array(ArrayCell::UInt32, _)
-        ) {
+        if matches!(field.program_type(), ProgramType::Array(..)) {
             continue;
         }
         let variable = budget.allocate_kernel_variable()?;

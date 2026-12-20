@@ -1451,7 +1451,7 @@ fn verifies_fill3_c_source_with_sidecar_specification() {
                         vec![
                             crate::kernel::program_parameter(
                                 parameter_binding.clone(),
-                                ProgramType::Int32Pointer,
+                                ProgramType::Int32.ptr(),
                             )
                             .with_pointee_class(Some(
                                 crate::kernel::effective_type::CAccessClass::Scalar(

@@ -4,7 +4,7 @@
 //! per declaration. Slots are local to that declaration, including inside
 //! references to other datatypes. Applications keep their nominal identity.
 use super::{
-    AlgebraicFieldObjectClasses, AlgebraicSchemas, AlgebraicType, AlgebraicVariantType, Pointee,
+    AlgebraicFieldObjectClasses, AlgebraicSchemas, AlgebraicType, AlgebraicVariantType,
     ProgramType, TypeApplication, TypeParameterName, ground::FiniteConstructors,
 };
 use crate::instrumentation::{MemoCharge, record_deterministic_work};
@@ -81,7 +81,6 @@ impl<'a, F> DatatypeDeclaration<'a, F> {
 /// class supplies evidence when introducing a fresh symbolic field.
 pub enum FieldForm<'a, F> {
     Parameter(&'a str),
-    ParameterPointer(&'a str),
     Integer,
     Program {
         ty: ProgramType,
@@ -150,7 +149,12 @@ struct Constructor {
 enum Operation {
     Fixed(Value),
     Argument(usize),
-    Pointer(usize),
+    /// Substitute the parameter under the whole declared type. No level of
+    /// indirection, slice element or array bound is implicit in this slot.
+    Declarator {
+        parameter: usize,
+        ty: ProgramType,
+    },
     Apply(String, Vec<usize>),
 }
 
@@ -214,13 +218,22 @@ impl<'a> Compiler<'a> {
                     ));
                 }
                 class = declared;
-                Operation::Fixed(match required {
-                    Some(required) => Value::ObjectPointer(ty, required),
-                    None => Value::Program(ty),
-                })
+                if self.kind == DeclarationKind::Model
+                    && let Some(name) = ty.element_parameter()
+                    && name.algebraic_type().is_parameter()
+                {
+                    Operation::Declarator {
+                        parameter: self.parameter(name.name(), variant)?,
+                        ty,
+                    }
+                } else {
+                    Operation::Fixed(match required {
+                        Some(required) => Value::ObjectPointer(ty, required),
+                        None => Value::Program(ty),
+                    })
+                }
             }
             FieldForm::Parameter(name) => Operation::Argument(self.parameter(name, variant)?),
-            FieldForm::ParameterPointer(name) => Operation::Pointer(self.parameter(name, variant)?),
             FieldForm::Application(name, arguments) => {
                 let owner = self.owner;
                 let Some(&Header { id, arity, kind }) = self.headers.get(name) else {
@@ -568,28 +581,34 @@ impl Declaration {
         let mut values: Vec<Value> = Vec::with_capacity(self.nodes.len());
         for node in &self.nodes {
             record_deterministic_work(1);
-            let value =
-                match node {
-                    Operation::Fixed(value) => value.clone(),
-                    Operation::Argument(i) => arguments[*i].clone(),
-                    Operation::Pointer(i) => {
-                        let pointer = match &arguments[*i] {
-                            Value::Program(ty) => ty.pointer_to(),
-                            Value::Parameter(name) => Some(ProgramType::PointerTo(
-                                Pointee::Parameter(TypeParameterName::intern(name)),
-                            )),
-                            _ => None,
-                        };
-                        let name = &self.parameters[*i];
-                        Value::Program(pointer.ok_or_else(|| {
-                            format!("`{name}*` needs `{name}` to be a C scalar type")
-                        })?)
-                    }
-                    Operation::Apply(name, children) => Value::application(
-                        name.clone(),
-                        children.iter().map(|&i| values[i].clone()).collect(),
-                    ),
-                };
+            let value = match node {
+                Operation::Fixed(value) => value.clone(),
+                Operation::Argument(i) => arguments[*i].clone(),
+                Operation::Declarator { parameter, ty } => {
+                    let element = match &arguments[*parameter] {
+                        Value::Program(element) | Value::ObjectPointer(element, _)
+                            if element.is_model_value() =>
+                        {
+                            *element
+                        }
+                        Value::Parameter(name) => {
+                            ProgramType::Parameter(TypeParameterName::intern(name))
+                        }
+                        _ => {
+                            let name = &self.parameters[*parameter];
+                            return Err(format!(
+                                "`{}` needs `{name}` to be a C scalar type",
+                                crate::kernel::program_type_spelling(*ty),
+                            ));
+                        }
+                    };
+                    Value::Program(ty.map_leaf(|_| element))
+                }
+                Operation::Apply(name, children) => Value::application(
+                    name.clone(),
+                    children.iter().map(|&i| values[i].clone()).collect(),
+                ),
+            };
             values.push(value);
         }
         Ok(values)
@@ -603,7 +622,6 @@ mod tests {
     #[derive(Clone)]
     enum Field {
         Name(&'static str),
-        Pointer(&'static str),
         Program(ProgramType),
         App(&'static str, Vec<Field>),
         Integer,
@@ -613,7 +631,6 @@ mod tests {
         fn form(&self) -> FieldForm<'_, Self> {
             match self {
                 Self::Name(name) => FieldForm::Parameter(name),
-                Self::Pointer(name) => FieldForm::ParameterPointer(name),
                 Self::App(name, args) => FieldForm::Application(name, args),
                 Self::Program(ty) => FieldForm::Program {
                     ty: *ty,
@@ -701,7 +718,7 @@ mod tests {
 
     #[test]
     fn datatype_fields_and_arguments_require_model_values() {
-        use crate::kernel::{ArrayCell, CallbackSignature};
+        use crate::kernel::CallbackSignature;
         let parameters = ["T".to_owned()];
         let fields = [Field::Name("T")];
         let environment = DatatypeDeclarations::new(vec![DatatypeDeclaration::model(
@@ -712,8 +729,8 @@ mod tests {
         .unwrap();
         for ty in [
             ProgramType::Void,
-            ProgramType::Array(ArrayCell::Int32, 3),
-            ProgramType::FunctionPointer(CallbackSignature::UNSPECIFIED),
+            ProgramType::Int32.array(3),
+            ProgramType::Function(CallbackSignature::UNSPECIFIED).ptr(),
         ] {
             let fixed = [Field::Program(ty)];
             assert!(
@@ -738,9 +755,9 @@ mod tests {
 
     #[test]
     fn a_program_record_preserves_storage_without_widening_model_fields() {
-        use crate::kernel::{ArrayCell, CallbackSignature};
-        let array = ProgramType::Array(ArrayCell::Int32, 3);
-        let callback = ProgramType::FunctionPointer(CallbackSignature::UNSPECIFIED);
+        use crate::kernel::CallbackSignature;
+        let array = ProgramType::Int32.array(3);
+        let callback = ProgramType::Function(CallbackSignature::UNSPECIFIED).ptr();
         let cell = [Field::Program(callback)];
         let outer = [Field::App("Cell", vec![]), Field::Program(array)];
         let env = DatatypeDeclarations::new(vec![
@@ -783,7 +800,9 @@ mod tests {
     #[test]
     fn pointer_substitution_uses_the_program_formation_rule() {
         let parameters = ["T".to_string()];
-        let fields = [Field::Pointer("T")];
+        let fields = [Field::Program(
+            ProgramType::Parameter(TypeParameterName::intern("T")).ptr(),
+        )];
         let declarations = DatatypeDeclarations::new(vec![DatatypeDeclaration::model(
             "Ref",
             &parameters,
@@ -796,16 +815,15 @@ mod tests {
                 .map(|ty| ty.variants()[0].fields[0].clone())
         };
         assert_eq!(
-            instance(Value::Program(ProgramType::UInt8Pointer)).unwrap(),
-            Value::Program(ProgramType::UInt8PointerPointer)
+            instance(Value::Program(ProgramType::UInt8.ptr())).unwrap(),
+            Value::Program(ProgramType::UInt8.ptr().ptr())
         );
         let rigid = TypeParameterName::intern("S");
         assert_eq!(
             instance(Value::Parameter("S".into())).unwrap(),
-            Value::Program(ProgramType::Parameter(rigid).pointer_to().unwrap())
+            Value::Program(ProgramType::Parameter(rigid).ptr())
         );
-        // Void is already refused as a model argument. The pointer
-        // operation itself also refuses to construct a pointer to it.
+        // A pointer to void can be formed, but void itself has no model value.
         assert_eq!(
             instance(Value::Program(ProgramType::Void)).unwrap_err(),
             "invalid type argument Void of `Ref`"
@@ -816,15 +834,44 @@ mod tests {
                 .unwrap_err(),
             "`T*` needs `T` to be a C scalar type"
         );
-        for bad in [
-            Value::Integer,
-            Value::Program(ProgramType::UInt8PointerPointer),
-        ] {
-            assert_eq!(
-                instance(bad).unwrap_err(),
-                "`T*` needs `T` to be a C scalar type"
-            );
-        }
+        assert_eq!(
+            instance(Value::Integer).unwrap_err(),
+            "`T*` needs `T` to be a C scalar type"
+        );
+        let nested = ProgramType::UInt8.ptr().ptr();
+        assert_eq!(
+            instance(Value::Program(nested)).unwrap(),
+            Value::Program(nested.ptr())
+        );
+    }
+
+    #[test]
+    fn generic_declarators_keep_every_constructor() {
+        let parameters = ["T".to_string()];
+        let ty = ProgramType::Parameter(TypeParameterName::intern("T"));
+        let fields = [
+            Field::Program(ty.ptr().array(3).ptr()),
+            Field::Program(ty.ptr().slice().ptr()),
+            Field::Program(ty.ptr().ptr().ptr()),
+        ];
+        let declarations = DatatypeDeclarations::new(vec![DatatypeDeclaration::model(
+            "Views",
+            &parameters,
+            vec![("Views", &fields)],
+        )])
+        .unwrap();
+        let element = ProgramType::struct_type("Node").ptr();
+        let instance = declarations
+            .instantiate("Views", &[Value::Program(element)])
+            .unwrap();
+        assert_eq!(
+            instance.variants()[0].fields,
+            [
+                Value::Program(element.ptr().array(3).ptr()),
+                Value::Program(element.ptr().slice().ptr()),
+                Value::Program(element.ptr().ptr().ptr()),
+            ]
+        );
     }
 
     #[test]

@@ -132,7 +132,7 @@ fn fold_nonnull_fact_uses_an_exact_composite_pointer_alias() {
             "parent_is",
             vec![PureFunctionArgument::from(ProgramValue::typed_pointer(
                 pointer.clone(),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             ))],
             crate::kernel::DeclaredResultType::int32(),
         );
@@ -153,8 +153,8 @@ fn fold_nonnull_fact_uses_an_exact_composite_pointer_alias() {
     // alias suffices for nonnull above, but cannot rewrite this argument.
     let context = context.assume_condition_field(
         StoredConditionTerm::reduced_pointer_equal(
-            &Pointer::new(model.clone(), ProgramType::Int32Pointer),
-            &Pointer::new(program.clone(), ProgramType::Int32Pointer),
+            &Pointer::new(model.clone(), ProgramType::Int32.ptr()),
+            &Pointer::new(program.clone(), ProgramType::Int32.ptr()),
         ),
         true,
     );
@@ -216,7 +216,7 @@ fn binding_free_scalar_facts_do_not_prepare_unused_arm_memory() {
         let pointer = Address::symbolic(Variable(718_000));
         let state = ExecutionState::new().with_local(
             "p",
-            ProgramValue::typed_pointer(pointer, ProgramType::Int32Pointer),
+            ProgramValue::typed_pointer(pointer, ProgramType::Int32.ptr()),
         );
         let arm = ResourceMatchArm {
             variant: "Held".into(),
@@ -229,7 +229,7 @@ fn binding_free_scalar_facts_do_not_prepare_unused_arm_memory() {
                     ResourceSpec::owned_memory(MemorySegment::new(
                         ProgramExpression::value(ProgramValue::typed_pointer(
                             Address::symbolic(Variable(719_000 + index)),
-                            ProgramType::Int32Pointer,
+                            ProgramType::Int32.ptr(),
                         )),
                         crate::kernel::program_expression::int32_literal(0),
                         crate::kernel::program_expression::int32_literal(1),
@@ -261,7 +261,7 @@ fn arm_refutation_stops_before_unneeded_memory_facts() {
         let _session = crate::kernel::VerificationSession::enter();
         let state = ExecutionState::new().with_local(
             "p",
-            ProgramValue::typed_pointer(Address::null(), ProgramType::Int32Pointer),
+            ProgramValue::typed_pointer(Address::null(), ProgramType::Int32.ptr()),
         );
         let arm = ResourceMatchArm {
             variant: "Held".into(),
@@ -274,7 +274,7 @@ fn arm_refutation_stops_before_unneeded_memory_facts() {
                     ResourceSpec::owned_memory(MemorySegment::new(
                         ProgramExpression::value(ProgramValue::typed_pointer(
                             Address::symbolic(Variable(719_000 + index)),
-                            ProgramType::Int32Pointer,
+                            ProgramType::Int32.ptr(),
                         )),
                         crate::kernel::program_expression::int32_literal(0),
                         crate::kernel::program_expression::int32_literal(1),
@@ -333,7 +333,7 @@ fn numeric_resource_facts_do_not_repeat_the_canonical_read_walk() {
             .prefer_symbolic_external_loads();
         let definition = CompositeResourceDefinition::new(
             "unrelated_word",
-            vec![program_parameter("slot", ProgramType::UInt64Pointer)],
+            vec![program_parameter("slot", ProgramType::UInt64.ptr())],
             None,
             false,
             vec![ResourceSpec::owned_memory(MemorySegment {
@@ -351,7 +351,7 @@ fn numeric_resource_facts_do_not_repeat_the_canonical_read_walk() {
             ResourceFact::own(Resource::Composite {
                 name: "unrelated_word".into(),
                 arguments: vec![
-                    ProgramValue::typed_pointer(input(720_000 + i), ProgramType::UInt64Pointer)
+                    ProgramValue::typed_pointer(input(720_000 + i), ProgramType::UInt64.ptr())
                         .into(),
                 ]
                 .into(),
@@ -388,7 +388,7 @@ fn numeric_resource_facts_do_not_repeat_the_canonical_read_walk() {
         });
         let state = ExecutionState::new().with_memory(memory).with_local(
             "p",
-            ProgramValue::typed_pointer(word, ProgramType::UInt64Pointer),
+            ProgramValue::typed_pointer(word, ProgramType::UInt64.ptr()),
         );
         let arm = ResourceMatchArm {
             variant: "Held".into(),
@@ -417,7 +417,7 @@ fn numeric_resource_facts_do_not_repeat_the_canonical_read_walk() {
         };
         let publishing_state = state.clone().with_local(
             "p",
-            ProgramValue::typed_pointer(input(719_103), ProgramType::UInt64Pointer),
+            ProgramValue::typed_pointer(input(719_103), ProgramType::UInt64.ptr()),
         );
         let (published, publication_work) =
             crate::instrumentation::measure_deterministic_work(|| {

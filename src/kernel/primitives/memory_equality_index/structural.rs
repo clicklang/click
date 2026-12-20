@@ -176,8 +176,9 @@ mod tests {
                 1,
             )),
         );
-        assert!(slot.permits_memory_read(&base, 8, &empty));
-        assert!(!slot.permits_memory_read(&base, 9, &empty));
+        assert!(slot.permits_memory_read(&base, 4, &empty));
+        assert!(!slot.permits_memory_read(&base, 5, &empty));
+        assert!(!slot.permits_memory_read(&base, 8, &empty));
         let alias = Address::symbolic(Variable(873_001));
         let equal = empty.assume_condition_field(
             StoredConditionTerm::address_equal(&base, &alias.clone()),

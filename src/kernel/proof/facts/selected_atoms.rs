@@ -783,7 +783,7 @@ mod tests {
         let variable = Variable(1005415);
         let pointer = Pointer::new(
             Address::symbolic(Variable(1005416)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let root = KernelTerm::shared_pointer_value(pointer.shared().clone());
         let array =

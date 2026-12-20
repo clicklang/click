@@ -266,21 +266,17 @@ impl Words<'_, '_> {
         let Some(p) = captured.pointer() else {
             return Ok(None);
         };
-        let (name, width) = match p.program_type() {
-            ProgramType::UInt8Pointer => ("uint8", 1),
-            ProgramType::Int8Pointer => ("int8", 1),
-            ProgramType::UInt16Pointer => ("uint16", 2),
-            ProgramType::Int16Pointer => ("int16", 2),
-            ProgramType::UInt32Pointer => ("uint32", 4),
-            ProgramType::Int32Pointer => ("int32", 4),
-            ProgramType::UInt64Pointer => ("uint64", 8),
-            ProgramType::Int64Pointer => ("int64", 8),
-            ProgramType::Float32Pointer => ("float32", 4),
-            ProgramType::Float64Pointer => ("float64", 8),
-            _ => return Ok(None),
+        let Some(element) = p
+            .program_type()
+            .pointee()
+            .filter(|ty| ty.is_numeric_scalar() && ty.byte_width() <= 8)
+        else {
+            return Ok(None);
         };
-        // Struct pointers use a scalar carrier too, but their element stride is
-        // their record layout. Do not infer a scalar stride from that carrier.
+        let (name, width) = (
+            crate::kernel::program_type_spelling(element),
+            u64::from(element.byte_width()),
+        );
         if p.object_class().is_some_and(|class| {
             !matches!(
                 class,
@@ -349,17 +345,14 @@ impl Words<'_, '_> {
             else {
                 continue;
             };
-            let width = match p.program_type() {
-                ProgramType::Int8Pointer | ProgramType::UInt8Pointer => 1,
-                ProgramType::Int16Pointer | ProgramType::UInt16Pointer => 2,
-                ProgramType::Int32Pointer
-                | ProgramType::UInt32Pointer
-                | ProgramType::Float32Pointer => 4,
-                ProgramType::Int64Pointer
-                | ProgramType::UInt64Pointer
-                | ProgramType::Float64Pointer => 8,
-                _ => continue,
+            let Some(element) = p
+                .program_type()
+                .pointee()
+                .filter(|ty| ty.is_numeric_scalar() && ty.byte_width() <= 8)
+            else {
+                continue;
             };
+            let width = i128::from(element.byte_width());
             if bytes == 0 || bytes % width != 0 {
                 continue;
             }

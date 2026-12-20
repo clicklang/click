@@ -1401,7 +1401,7 @@ fn captured_interior_pointer_reads_keep_owned_bounds_and_opaque_base_identity() 
         let paths = crate::kernel::eval::evaluate_logical_memory_load_paths(
             &memory,
             Address::symbolic(Variable(id)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
             Vec::new().into(),
             Vec::new(),
             &empty,
@@ -1636,7 +1636,7 @@ fn an_indexed_read_supplier_does_not_resolve_its_pointer_history() {
         let stored = Address::symbolic(Variable(9_930_000));
         let mut memory = SymbolicMemory::new().store(
             field.clone(),
-            ProgramValue::typed_pointer(stored, ProgramType::Int32Pointer),
+            ProgramValue::typed_pointer(stored, ProgramType::Int32.ptr()),
         );
         for i in 0..size {
             memory = memory.store(
@@ -1648,7 +1648,7 @@ fn an_indexed_read_supplier_does_not_resolve_its_pointer_history() {
         let variable = crate::kernel::load_variable_for_cell_with_origin(
             &crate::kernel::ProgramPoint::starting_at(retained_state.memory()),
             &field,
-            LoadKind::of_type(ProgramType::Int32Pointer).unwrap(),
+            LoadKind::of_type(ProgramType::Int32.ptr()).unwrap(),
             C_POINTER_BYTE_WIDTH,
             &crate::kernel::ProgramPoint::starting_at(retained_state.memory()),
         );

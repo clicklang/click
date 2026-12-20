@@ -169,8 +169,9 @@ pub(super) fn lower(
         .transpose()
     };
     for (name, last_use) in super::super::charon::scalar_expression_operands(mir, &loop_tests) {
+        let ty = scalar_type(local_types[&name])?.to_kernel_type();
         cx.scalar_operands
-            .insert(name, (cx.result_step(), last_use));
+            .insert(name, (cx.result_step(), last_use, ty));
     }
     // Index storage starts once. Locals without a compiler storage event
     // retain their function-entry backing (including return-place arrays).
@@ -309,9 +310,6 @@ pub(super) fn lower(
         if !parameter && !cx.locals.insert(local.name.clone()) {
             return Err("duplicate MIR local identity".into());
         }
-        if let Type::Reference { mutable, .. } = &local.value_type {
-            cx.references.insert(local.name.clone(), !mutable);
-        }
         let statement = match &local.value_type {
             Type::Unit => program_skip(),
             Type::Reference { .. } if iterator_reference(&local.value_type) => program_skip(),
@@ -347,59 +345,36 @@ pub(super) fn lower(
             }
             // A slice local is one wide value (`design/rust-slice-values.md`,
             // step 3b).
-            Type::ScalarSlice { element, mutable } => {
-                cx.shared_scalar_slices
-                    .insert(local.name.clone(), scalar_type(element)?.to_kernel_type());
-                let slice_type = super::slice_program_type(&local.value_type)?
-                    .ok_or("a slice local has a slice type")?;
-                cx.declare_slice(&local.name, slice_type, !mutable)?
-            }
-            Type::ByteSlice { mutable } => {
-                cx.slices.insert(local.name.clone(), !mutable);
-                cx.declare_slice(&local.name, super::BYTE_SLICE, !mutable)?
-            }
-            Type::Reference { mutable, pointee }
-                if matches!(pointee.as_ref(), Type::Array { .. }) =>
-            {
-                let Type::Array { element, length } = pointee.as_ref() else {
-                    unreachable!()
-                };
-                let element = scalar_type(element)?.to_kernel_type();
-                cx.arrays
-                    .insert(local.name.clone(), (*length, element, !mutable));
-                program_declare_with_all_qualifiers(
-                    cx.binding(&local.name)?,
-                    scalar_type(&local.value_type)?.to_kernel_type(),
-                    false,
-                    false,
-                    false,
-                    !mutable,
-                )
+            ty @ Type::Reference { mutable, .. } if ty.is_wide_reference() => {
+                let slice = scalar_type(ty)?.to_kernel_type();
+                cx.places.insert(local.name.clone(), (slice, !mutable));
+                cx.declare_slice(&local.name, slice, !mutable)?
             }
             Type::Array { element, length } => {
                 let element = scalar_type(element)?.to_kernel_type();
                 let layout = arrays::compact_layout(element, *length).map_err(
                     |_| "compact arrays require i32/u8/u32 elements and signed-word storage",
                 )?;
-                cx.local_arrays.insert(local.name.clone());
-                cx.arrays
-                    .insert(local.name.clone(), (*length, element, false));
+                cx.places
+                    .insert(local.name.clone(), (element.array(*length as u32), false));
                 if storage_starts.contains(&local.name) {
                     program_skip()
                 } else {
                     program_begin_aggregate_construction(cx.binding(&local.name)?, layout)
                 }
             }
-            Type::Reference { mutable, .. } => program_declare_with_all_qualifiers(
-                cx.binding(&local.name)?,
-                scalar_type(&local.value_type)?.to_kernel_type(),
-                false,
-                false,
-                false,
-                !mutable,
-            ),
-            // A borrowed enum or type-parameter local keeps its value in its
-            // object's memory, where a write through the borrow lands.
+            Type::Reference { mutable, .. } => {
+                let ty = scalar_type(&local.value_type)?.to_kernel_type();
+                cx.places.insert(local.name.clone(), (ty, !mutable));
+                program_declare_with_all_qualifiers(
+                    cx.binding(&local.name)?,
+                    ty,
+                    false,
+                    false,
+                    false,
+                    !mutable,
+                )
+            }
             t @ (Type::Enum { .. } | Type::Parameter { .. } | Type::Vec { .. })
                 if borrowed.contains(&local.name) =>
             {
@@ -491,16 +466,7 @@ pub(super) fn lower(
                     }
                     let value =
                         crate::kernel::program_expression::variable(cx.binding(&mir.return_place)?);
-                    // A body reads a `&str` as its bytes; it returns the
-                    // string slice (`design/rust-slice-values.md`, step 3c).
-                    program_return(if f.return_type == Type::StrSlice {
-                        crate::kernel::program_expression::cast(
-                            value,
-                            ProgramType::SlicePointer(crate::kernel::SliceElement::Str),
-                        )
-                    } else {
-                        value
-                    })
+                    program_return(value)
                 }
             }
             // The value MIR wrote to its return place, returned as written.
@@ -550,7 +516,7 @@ pub(super) fn lower(
                         typed_value_step(
                             Vec::new(),
                             boxed.clone(),
-                            ProgramType::Int32Pointer,
+                            ProgramType::struct_type(record).ptr(),
                             false,
                         )
                     } else {
@@ -570,9 +536,8 @@ pub(super) fn lower(
                 )? {
                     program_call(
                         name,
-                        vec![crate::kernel::program_expression::cast(
-                            crate::kernel::program_expression::variable(cx.binding(local)?),
-                            ProgramType::Int32Pointer,
+                        vec![crate::kernel::program_expression::variable(
+                            cx.binding(local)?,
                         )],
                     )
                 } else {
@@ -619,7 +584,8 @@ pub(super) fn lower(
                 ..
             } => {
                 // The pointer's own type gives the arguments and result.
-                let Some(Type::FnPointer { parameters, result }) = local_types.get(local).copied()
+                let Some((parameters, result)) =
+                    local_types.get(local).copied().and_then(Type::callback)
                 else {
                     return Err("Rust pointer call target is not a function-pointer local".into());
                 };
@@ -631,7 +597,7 @@ pub(super) fn lower(
                     .ok_or("unsupported Rust construct: unnamed function pointer call")?;
                 let (prefix, arguments_values) =
                     cx.typed_arguments(parameters.iter(), arguments)?;
-                let call = if **result == Type::Unit {
+                let call = if *result == Type::Unit {
                     program_call(function, arguments_values)
                 } else if let Some(step) = result_step {
                     crate::kernel::program_call_value(*step, function, arguments_values).0
@@ -742,7 +708,7 @@ pub(super) fn lower(
                         }
                         _ => LocalBindingId::prepared_argument(owner.clone(), ordinal),
                     };
-                    id.initialize_struct_name(record);
+                    id.initialize_program_type(ProgramType::struct_type(record));
                     let object = BindingName::from(id);
                     let (copy, pointer) =
                         prepare_record_argument(&object, layout, arguments_values[index].clone());
@@ -809,16 +775,6 @@ pub(super) fn lower(
                             name: destination.clone(),
                         })?;
                         program_seq(call, program_typed_store(address, result, value_type))
-                    } else if callee.return_type == Type::StrSlice {
-                        // A body reads a returned `&str` as its bytes.
-                        let (call, result) = cx.call_value(function, arguments_values);
-                        program_seq(
-                            call,
-                            program_assign(
-                                cx.binding(destination)?,
-                                crate::kernel::program_expression::cast(result, super::BYTE_SLICE),
-                            ),
-                        )
                     } else {
                         cx.call_then_assign(destination, function, arguments_values)?
                     }
@@ -934,15 +890,14 @@ pub(super) fn lower(
                     value,
                 } if cx.scalar_operands.contains_key(name) => {
                     let (prefix, value) = cx.prepared_expr(value)?;
-                    let ty = scalar_type(local_types[name])?.to_kernel_type();
-                    let step = cx.scalar_operands[name].0;
+                    let (step, _, ty) = cx.scalar_operands[name];
                     program_seq(prefix, typed_value_step(vec![step], value, ty, false))
                 }
                 S::Assign {
                     target: E::Local { name },
                     value,
-                } if cx.local_arrays.contains(name) => {
-                    let (length, element, _) = cx.arrays[name];
+                } if cx.is_local_array(name) => {
+                    let (length, element, _) = cx.array_parts(name).expect("local array");
                     let pointer = cx.array_pointer(name)?;
                     match value {
                         E::Array { .. } => cx.assign_array(pointer, element, length, value)?,
@@ -1014,7 +969,7 @@ pub(super) fn lower(
                         && let Some((element, length)) = cx
                             .fields
                             .get(&(record.as_str(), field.as_str()))
-                            .and_then(|(_, ty)| array_field_parts(*ty))
+                            .and_then(|(_, ty)| ty.array_parts())
                     {
                         let address = cx.address(target)?;
                         cx.assign_array_region(address, element, u64::from(length), value)?
@@ -1121,12 +1076,12 @@ pub(super) fn lower(
                 S::BeginStorage { local }
                     if cx.bindings.contains_key(local)
                         && !records.contains_key(local)
-                        && !cx.local_arrays.contains(local) =>
+                        && !cx.is_local_array(local) =>
                 {
                     program_skip()
                 }
-                S::BeginStorage { local } if cx.local_arrays.contains(local) => {
-                    let (length, element, _) = cx.arrays[local];
+                S::BeginStorage { local } if cx.is_local_array(local) => {
+                    let (length, element, _) = cx.array_parts(local).expect("local array");
                     // Mint checked fresh automatic storage at the compiler's
                     // lifetime start, including each symbolic loop iteration.
                     // Re-entry retires the old object and checks live borrows.
@@ -1400,10 +1355,7 @@ fn loop_iterator(
             };
             Some(RustLoopIterator {
                 chunk_fields: cx.mir_chunk_iterators.get(local).cloned(),
-                slice_fields: cx
-                    .shared_array_iterators
-                    .get(local)
-                    .map(|iter| iter.fields.clone()),
+                slice_fields: cx.shared_array_iterators.get(local).cloned(),
                 kind,
                 range_bounds: cx.ranges.get(local).map(|range| range.bounds.clone()),
                 count_binding: if kind == K::Enumerate {
@@ -1594,7 +1546,7 @@ fn region(
                     && cx
                         .scalar_operands
                         .get(name)
-                        .is_some_and(|(_, last)| last.block == *then_target)
+                        .is_some_and(|(_, last, _)| last.block == *then_target)
                 {
                     let mut operand = cx.expr(&E::Local { name: name.clone() })?;
                     if let ProgramExpression::StepResult { ends, .. } = &mut operand {
@@ -1603,7 +1555,7 @@ fn region(
                     no = Sited::unsited(typed_value_step(
                         Vec::new(),
                         operand,
-                        ProgramType::Int32Pointer,
+                        cx.scalar_operands[name].2,
                         false,
                     ))
                     .then(no);
@@ -1809,7 +1761,7 @@ fn prepare_record_argument(
         program_allocate_aggregate_destination(object.clone(), layout.clone()),
         program_copy_aggregate(destination.clone(), source, layout),
     );
-    (copy, cast(destination, ProgramType::UInt8Pointer))
+    (copy, cast(destination, ProgramType::UInt8.ptr()))
 }
 
 fn destructor_name(
@@ -1894,7 +1846,7 @@ fn box_drop(
                     .map(|key| u32::MAX - key)
                     .ok_or("too many Rust call blocks or nested boxes")?;
                 let id = LocalBindingId::prepared_argument(owner.clone(), ordinal);
-                id.initialize_struct_name(name);
+                id.initialize_program_type(ProgramType::struct_type(name));
                 let object = BindingName::from(id);
                 let (copy, pointer) =
                     prepare_record_argument(&object, layout, observe_operand(boxed.clone()));
@@ -2088,20 +2040,16 @@ mod tests {
                 scalar_operands: BTreeMap::new(),
                 bindings: BTreeMap::new(),
                 declaration_sites: Vec::new(),
-                references: BTreeMap::new(),
+                places: BTreeMap::new(),
                 shared_array_iterators: BTreeMap::new(),
                 ranges: BTreeMap::new(),
                 enumerate_fields: BTreeMap::new(),
                 shared_array_options: BTreeMap::new(),
-                shared_scalar_slices: BTreeMap::new(),
                 mir_chunk_iterators: BTreeMap::new(),
                 chunk_options: BTreeMap::new(),
-                local_arrays: BTreeSet::new(),
-                arrays: BTreeMap::new(),
                 owned_locals: BTreeSet::new(),
                 addressable_locals: BTreeSet::new(),
                 memory_values: BTreeMap::new(),
-                slices: BTreeMap::new(),
                 source: "scale.rs",
                 function: "scale",
                 fields: &fields,
@@ -2110,7 +2058,6 @@ mod tests {
                 mir_point: None,
                 mir_nodes: BTreeMap::new(),
                 next_result_step: std::cell::Cell::new(0),
-                step_pointee_layouts: std::cell::RefCell::new(BTreeMap::new()),
                 loop_iterators: Vec::new(),
                 locals: BTreeSet::new(),
                 layouts: &layouts,

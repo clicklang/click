@@ -805,14 +805,14 @@ fn instance_memory_fixture() -> (
     let instance = ResourceInstance::new(
         InstanceId::from_variable(Variable(1)),
         "cell".into(),
-        vec![ProgramValue::pointer(pointer).into()].into(),
+        vec![crate::kernel::test_terms::int32_pointer(pointer).into()].into(),
         schema.clone(),
         vec![int32(7).into()].into(),
     )
     .unwrap();
     let definition = CompositeResourceDefinition::new(
         "cell",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         None,
         false,
         vec![ResourceSpec::owned_memory(MemorySegment {
@@ -898,9 +898,9 @@ fn recursive_child_fixture() -> (
     let ty = resource_index_type(
         "Tree",
         vec![
-            AlgebraicValueType::Program(ProgramType::Int32Pointer),
+            AlgebraicValueType::Program(ProgramType::Int32.ptr()),
             tree.clone(),
-            AlgebraicValueType::Program(ProgramType::Int32Pointer),
+            AlgebraicValueType::Program(ProgramType::Int32.ptr()),
             tree,
         ],
     );
@@ -921,9 +921,9 @@ fn recursive_child_fixture() -> (
         node: AlgebraicTermNode::Constructor {
             variant: "Set".into(),
             fields: vec![
-                ProgramValue::pointer(Address::null()).into(),
+                crate::kernel::test_terms::int32_pointer(Address::null()).into(),
                 AlgebraicValue::Algebraic(empty.clone()),
-                ProgramValue::pointer(Address::null()).into(),
+                crate::kernel::test_terms::int32_pointer(Address::null()).into(),
                 AlgebraicValue::Algebraic(empty),
             ],
         },
@@ -1103,7 +1103,7 @@ fn unfolding_a_child_retains_its_checked_pointer_read_in_the_callers_graph() {
     arm.children[0].arguments = vec![SpecExpression::ProgramExpression(
         ProgramExpression::TypedLoad {
             pointer: Box::new(crate::kernel::program_expression::variable("p")),
-            value_type: ProgramType::Int32Pointer,
+            value_type: ProgramType::Int32.ptr(),
             volatile: false,
             pointee_constant: false,
             access_class: None,
@@ -1118,7 +1118,7 @@ fn unfolding_a_child_retains_its_checked_pointer_read_in_the_callers_graph() {
     else {
         unreachable!()
     };
-    let stored = Pointer::new(Address::symbolic(Variable(559)), ProgramType::Int32Pointer);
+    let stored = Pointer::new(Address::symbolic(Variable(559)), ProgramType::Int32.ptr());
     let state = state.with_memory(SymbolicMemory::new().store(
         parent.address().clone(),
         ProgramValue::Pointer(stored.clone()),
@@ -1266,7 +1266,7 @@ fn recursive_child_kernel_keeps_unknown_submodels_folded() {
     let AlgebraicTermNode::Constructor { fields, .. } = &mut model.node else {
         unreachable!()
     };
-    fields[0] = ProgramValue::pointer(Address::symbolic(Variable(556))).into();
+    fields[0] = crate::kernel::test_terms::int32_pointer(Address::symbolic(Variable(556))).into();
     fields[1] = AlgebraicValue::Algebraic(unknown.clone());
     // Rebuild the outer argument list after updating only its immediate fields.
     let model = model.clone();
@@ -1970,7 +1970,9 @@ fn resource_instance_substitution_preserves_identity_without_memory_authority() 
     let ty = resource_index_type(
         "Payload",
         vec![
-            AlgebraicValueType::Program(ProgramValue::pointer(pointer.clone()).program_type()),
+            AlgebraicValueType::Program(
+                crate::kernel::test_terms::int32_pointer(pointer.clone()).program_type(),
+            ),
             AlgebraicValueType::Program(ProgramType::Int32),
         ],
     );
@@ -1979,11 +1981,14 @@ fn resource_instance_substitution_preserves_identity_without_memory_authority() 
             algebraic_type: ty.clone(),
             node: AlgebraicTermNode::Constructor {
                 variant: "Set".into(),
-                fields: vec![ProgramValue::pointer(p.clone()).into(), int32(value).into()],
+                fields: vec![
+                    crate::kernel::test_terms::int32_pointer(p.clone()).into(),
+                    int32(value).into(),
+                ],
             },
         };
         let mut instance = field_instance(10, model, 0);
-        instance.arguments = vec![ProgramValue::pointer(p).into()].into();
+        instance.arguments = vec![crate::kernel::test_terms::int32_pointer(p).into()].into();
         Resource::Instance(instance)
     };
     let source = make(pointer.clone(), int32_var(Variable(11)));
@@ -2048,8 +2053,12 @@ fn resource_field_schemas_are_typed_shared_and_non_countable() {
     );
     for ty in [
         ProgramType::Void,
-        ProgramType::Array(crate::kernel::ArrayCell::Int32, 3),
-        ProgramType::FunctionPointer(CallbackSignature::from_encoded(1)),
+        ProgramType::Int32.array(3),
+        ProgramType::Function(crate::kernel::ProgramType::function_pointer_signature(
+            crate::kernel::ProgramType::Void,
+            &[],
+        ))
+        .ptr(),
     ] {
         assert!(
             ResourceFieldSchema::new(vec![("bad".into(), ResourceFieldType::Program(ty))])
@@ -2214,7 +2223,9 @@ fn symbolic_resource_indices_substitute_nested_payloads_without_memory_authority
     let ty = resource_index_type(
         "Payload",
         vec![
-            AlgebraicValueType::Program(ProgramValue::pointer(pointer.clone()).program_type()),
+            AlgebraicValueType::Program(
+                crate::kernel::test_terms::int32_pointer(pointer.clone()).program_type(),
+            ),
             AlgebraicValueType::Program(ProgramType::Int32),
         ],
     );
@@ -2223,7 +2234,7 @@ fn symbolic_resource_indices_substitute_nested_payloads_without_memory_authority
         node: AlgebraicTermNode::Constructor {
             variant: "Set".into(),
             fields: vec![
-                AlgebraicValue::Program(ProgramValue::pointer(p)),
+                AlgebraicValue::Program(crate::kernel::test_terms::int32_pointer(p)),
                 AlgebraicValue::Program(int32(value)),
             ],
         },
@@ -2703,7 +2714,7 @@ fn cached_projection_finds_the_owned_resource_that_packages_a_fact() {
     let allocation = ResourceFact::own_token(
         ResourceFact::ALLOCATION_RESOURCE_NAME.to_string(),
         vec![
-            ProgramValue::pointer(Address::new(
+            crate::kernel::test_terms::int32_pointer(Address::new(
                 "allocation".into(),
                 AddressOffset::constant(0),
             )),
@@ -3369,7 +3380,7 @@ fn definitional_equality_reassembles_a_composite_only_where_its_facts_hold() {
     let pointer = Address::new("reassembled-cell".into(), AddressOffset::constant(0));
     let definition = CompositeResourceDefinition::new(
         "zero_cell",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         None,
         false,
         vec![ResourceSpec::owned_memory(MemorySegment::new(
@@ -3390,7 +3401,7 @@ fn definitional_equality_reassembles_a_composite_only_where_its_facts_hold() {
         "zero_cell".into(),
         vec![ProgramValue::typed_pointer(
             pointer.clone(),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         )],
     ));
     let pieces = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
@@ -3626,16 +3637,18 @@ fn composite_resource_arguments_respect_proven_pointer_equality() {
     );
     let left = ResourceFact::own(Resource::Composite {
         name: "list".to_string(),
-        arguments: vec![ProgramValue::pointer(left_pointer.clone()).into()].into(),
+        arguments: vec![crate::kernel::test_terms::int32_pointer(left_pointer.clone()).into()]
+            .into(),
     });
     let right = ResourceFact::own(Resource::Composite {
         name: "list".to_string(),
-        arguments: vec![ProgramValue::pointer(right_pointer.clone()).into()].into(),
+        arguments: vec![crate::kernel::test_terms::int32_pointer(right_pointer.clone()).into()]
+            .into(),
     });
     let assumptions = PureFactContext::new().assume_condition(
         StoredConditionTerm::written_pointer_equal(
-            &Pointer::new(left_pointer, ProgramType::Int32Pointer),
-            &Pointer::new(right_pointer, ProgramType::Int32Pointer),
+            &Pointer::new(left_pointer, ProgramType::Int32.ptr()),
+            &Pointer::new(right_pointer, ProgramType::Int32.ptr()),
         ),
         true,
     );
@@ -4165,7 +4178,7 @@ fn dependent_pair_entry_fixture() -> (
             pointer: Box::new(pointer),
             width: 8,
         }),
-        value_type: ProgramType::Int32Pointer,
+        value_type: ProgramType::Int32.ptr(),
         volatile: false,
         pointee_constant: false,
         access_class: None,
@@ -4180,7 +4193,7 @@ fn dependent_pair_entry_fixture() -> (
     };
     let definition = CompositeResourceDefinition::new(
         "dependent_pair",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         None,
         false,
         vec![
@@ -4193,14 +4206,15 @@ fn dependent_pair_entry_fixture() -> (
         AddressBase::ExternalArgument,
         scale_int32(int32_var(Variable(910_000)), 4),
     );
-    let state = ExecutionState::new().with_local("node", ProgramValue::pointer(pointer));
+    let state =
+        ExecutionState::new().with_local("node", crate::kernel::test_terms::int32_pointer(pointer));
     let clause = |argument| {
         ResourceSpec::declared(
             ResourceFamily::Composite,
             ResourceAccessMode::Own,
             "dependent_pair".into(),
             vec![argument],
-            vec![ProgramType::Int32Pointer],
+            vec![ProgramType::Int32.ptr()],
             ResourceTransferRole::Borrow,
             ResourceStateSource::Entry,
         )
@@ -4286,7 +4300,7 @@ fn resource_clauses_with_no_evaluable_order_name_two_positions() {
         ResourceSpec::owned_memory(MemorySegment {
             value_runs: Default::default(),
             base: ProgramExpression::Load(Box::new(ProgramExpression::value(
-                ProgramValue::pointer(Address::new(
+                crate::kernel::test_terms::int32_pointer(Address::new(
                     AddressBase::ExternalArgument,
                     scale_int32(int32_var(Variable(variable)), 4),
                 )),
@@ -4484,7 +4498,7 @@ fn expanded_resource_clause_diagnostics_keep_source_positions() {
         ResourceSpec::owned_memory(MemorySegment {
             value_runs: Default::default(),
             base: ProgramExpression::Load(Box::new(ProgramExpression::value(
-                ProgramValue::pointer(Address::new(
+                crate::kernel::test_terms::int32_pointer(Address::new(
                     AddressBase::ExternalArgument,
                     scale_int32(int32_var(Variable(variable)), 4),
                 )),
@@ -4536,8 +4550,11 @@ fn symbolic_supplied_range_wakes_concrete_pending_dependency() {
     );
     let length = int32_var(Variable(9_903));
     let load = |pointer: Address| ProgramExpression::TypedLoad {
-        pointer: Box::new(crate::kernel::program_expression::pointer_value(pointer)),
-        value_type: ProgramType::Int32Pointer,
+        pointer: Box::new(crate::kernel::program_expression::typed_pointer_value(
+            pointer,
+            ProgramType::Int32.ptr().ptr(),
+        )),
+        value_type: ProgramType::Int32.ptr(),
         volatile: false,
         pointee_constant: false,
         access_class: None,
@@ -4548,7 +4565,7 @@ fn symbolic_supplied_range_wakes_concrete_pending_dependency() {
             base,
             start: crate::kernel::program_expression::int32_literal(0),
             end,
-            element_width: 4,
+            element_width: ProgramType::Int32.ptr().byte_width(),
             guard: None,
             uninitialized: false,
             value_runs: Default::default(),
@@ -4567,13 +4584,22 @@ fn symbolic_supplied_range_wakes_concrete_pending_dependency() {
         ),
         // C is the only clause that can evaluate on the first pass.
         owned(
-            crate::kernel::program_expression::pointer_value(seed.clone()),
+            crate::kernel::program_expression::typed_pointer_value(
+                seed.clone(),
+                ProgramType::Int32.ptr().ptr(),
+            ),
             crate::kernel::program_expression::int32_literal(1),
         ),
     ];
     let memory = SymbolicMemory::new()
-        .store(seed, ProgramValue::pointer(intermediate.clone()))
-        .store(intermediate, ProgramValue::pointer(target));
+        .store(
+            seed,
+            crate::kernel::test_terms::int32_pointer(intermediate.clone()),
+        )
+        .store(
+            intermediate,
+            crate::kernel::test_terms::int32_pointer(target),
+        );
     let assumptions = PureFactContext::new().assume_condition_field(
         root_condition::signed_less_equal(int32_literal(1), length),
         true,
@@ -6155,7 +6181,8 @@ fn named_population_members_keep_identity_and_fields_independent_of_count() {
     .unwrap();
     let block = AddressBase::Heap(940_501);
     let pointer = Address::new(block.clone(), AddressOffset::constant(0));
-    let arguments: ResourceArguments = vec![ProgramValue::pointer(pointer.clone()).into()].into();
+    let arguments: ResourceArguments =
+        vec![crate::kernel::test_terms::int32_pointer(pointer.clone()).into()].into();
     let description =
         crate::kernel::ResourceDescription::new("ticket".into(), arguments.clone(), schema.clone());
     let authority = ResourceFact::own(Resource::PopulationAuthority(description.clone()));
@@ -6173,7 +6200,7 @@ fn named_population_members_keep_identity_and_fields_independent_of_count() {
         .unwrap();
     let definition = CompositeResourceDefinition::new(
         "ticket",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         None,
         false,
         vec![],
@@ -6296,7 +6323,8 @@ fn named_population_members_keep_identity_and_fields_independent_of_count() {
 #[test]
 fn predicate_population_state_reads_saved_count_without_transfer_rights() {
     let pointer = Address::new(AddressBase::Heap(940_601), AddressOffset::constant(0));
-    let arguments: ResourceArguments = vec![ProgramValue::pointer(pointer.clone()).into()].into();
+    let arguments: ResourceArguments =
+        vec![crate::kernel::test_terms::int32_pointer(pointer.clone()).into()].into();
     let description = crate::kernel::ResourceDescription::new(
         "member".into(),
         arguments.clone(),
@@ -6309,7 +6337,7 @@ fn predicate_population_state_reads_saved_count_without_transfer_rights() {
     });
     let definition = CompositeResourceDefinition::new(
         "member",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         None,
         false,
         vec![],
@@ -6336,7 +6364,9 @@ fn predicate_population_state_reads_saved_count_without_transfer_rights() {
         .unwrap();
     let expression = SpecExpression::CountedResourceCount {
         name: "member".into(),
-        arguments: vec![Some(SpecExpression::value(ProgramValue::pointer(pointer)))],
+        arguments: vec![Some(SpecExpression::value(
+            crate::kernel::test_terms::int32_pointer(pointer),
+        ))],
     };
     let read = |state: &ExecutionState| {
         program_evaluate_speprogram_expression_at_state(state, &expression, None, &assumptions)

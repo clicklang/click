@@ -4,7 +4,7 @@ use crate::kernel::borrows::BorrowLedger;
 #[test]
 fn automatic_frame_retirement_checks_its_live_borrows() {
     let function = program_function(
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
         "scope",
         vec![],
         program_return(crate::kernel::program_expression::addr_of("frame:holder")),
@@ -30,7 +30,7 @@ fn automatic_frame_retirement_checks_its_live_borrows() {
     let ledger = ledger.apply(&opening.transition).unwrap();
     let with_active_borrow = state.clone().with_borrow_ledger(Some(ledger.clone()));
     let caller = ExecutionState::new();
-    let returned = ProgramValue::typed_pointer(slot.clone(), ProgramType::Int32Pointer).into();
+    let returned = ProgramValue::typed_pointer(slot.clone(), ProgramType::Int32.ptr()).into();
     for selected in [
         end_inline_frame_automatic_lifetimes(&with_active_borrow).map(|end| end.memory),
         end_function_body_automatic_lifetimes(

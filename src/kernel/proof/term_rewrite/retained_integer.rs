@@ -766,7 +766,7 @@ mod conditional_tests {
     fn retained_integer_equal_native_arms_keep_the_left_producer() {
         let _session = VerificationSession::enter();
         let ProgramValue::Pointer(pointer) =
-            crate::kernel::symbolic_call_result(ProgramType::Int32Pointer, Variable(995120))
+            crate::kernel::symbolic_call_result(ProgramType::Int32.ptr(), Variable(995120))
         else {
             unreachable!("typed pointer")
         };

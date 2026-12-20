@@ -50,7 +50,7 @@
         },
         "envelope": 1,
         "frontend": {
-          "identity": "abcba821f53be0cf6eaca36f7cf965760fe3ab3912c356ee9682523fe41cb90d",
+          "identity": "669271dfe3fabc88891b619e53e1a04b5139d0e99ca9144bd06f085047055fec",
           "name": "clang"
         },
         "sources": {
@@ -58,9 +58,9 @@
             "artifact": {
               "bytes": 19325,
               "path": ".click/captures/fixture/field_drop.cpp.click-cpp.json",
-              "sha256": "dd42a2c31c7c9d6c8f854e85966ed585ec664014412e7afe8fd3ae4c08325338"
+              "sha256": "9ac14086f37da331b4aa05e89f09d89495b979fb55a316c5b8677459c4965c77"
             },
-            "identity": "b77ecfca7596bbec944a187dc5d6bdb8b22098a855c0646e66f62a44e685149b",
+            "identity": "45a58ffde0f9fc7d53e194ddd0c28843fb6f73be80cf63d0273d6097f35aff33",
             "inputs": {
               "$unit/field_drop.cpp": "06ff84357ed52897d0699d93a68cdee16c6e20c3ef8648a5b9407c54ed8f6274"
             }

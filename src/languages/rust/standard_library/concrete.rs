@@ -60,9 +60,9 @@ fn concrete_type(ty: &syn::Type) -> Option<Type> {
     match ty {
         syn::Type::Reference(r) if r.mutability.is_none() => match r.elem.as_ref() {
             syn::Type::Slice(slice) if simple(&slice.elem)?.as_str() == "u8" => {
-                Some(Type::ByteSlice { mutable: false })
+                Some(Type::slice_ref(Type::U8, false))
             }
-            inner if simple(inner)?.as_str() == "str" => Some(Type::StrSlice),
+            inner if simple(inner)?.as_str() == "str" => Some(Type::str_ref()),
             inner => Some(Type::Reference {
                 mutable: false,
                 pointee: Box::new(scalar(&simple(inner)?)?),
@@ -85,7 +85,7 @@ fn concrete_type(ty: &syn::Type) -> Option<Type> {
                 return None;
             };
             let argument = match concrete_type(payload)? {
-                Type::StrSlice => "&str",
+                ty if ty.is_str_ref() => "&str",
                 ty => ty.scalar_name()?,
             };
             (args.args.len() == 1).then(|| Type::Enum {
@@ -135,7 +135,7 @@ fn parse(contract: &str) -> Option<Method<'_>> {
         parameters.push((binding.ident.to_string(), concrete_type(&arg.ty)?));
     }
     let receiver = if owner == "str" {
-        Type::StrSlice
+        Type::str_ref()
     } else {
         scalar(owner)?
     };

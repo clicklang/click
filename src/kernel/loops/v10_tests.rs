@@ -78,11 +78,11 @@ fn restoring_a_loop_frame_retains_complete_pointer_reads_but_not_written_cells()
     let _session = crate::kernel::VerificationSession::enter();
     let field = Pointer::new(
         Address::symbolic(Variable(916_200)),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     );
     let data = Pointer::new(
         Address::symbolic(Variable(916_201)),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     );
     let field_range = MemoryRange::from_pointer_value(
         &field,
@@ -154,7 +154,7 @@ fn restoring_a_loop_frame_retains_complete_pointer_reads_but_not_written_cells()
             &state,
             &head.top,
             field.address(),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
             &assumptions,
         );
         assert_eq!(

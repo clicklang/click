@@ -4,7 +4,6 @@
 //! (`design/typed-surface.md`); lowering then reads the kind and lowers each
 //! operand the way the kind says, without inspecting the operands again.
 use super::*;
-use crate::languages::interface::array_shape_element_count;
 use crate::surface::typed_surface::RangeElementWidth;
 
 /// Lowering's refusal of a cast to `uint8 *` of an operand that is no
@@ -1049,14 +1048,18 @@ impl AnnotationLowerer<'_> {
             SurfaceTerm::MultiIndex {
                 base,
                 indexes,
-                dimensions,
-                element,
+                array_type,
             } => {
+                let element = array_type
+                    .indexed_leaf_type()
+                    .ok_or("missing array element type")?;
+                let strides = array_type.index_strides().ok_or("array stride overflow")?;
+                if indexes.len() != strides.len() {
+                    return Err("array access requires one index per dimension".into());
+                }
                 let pointer = self.lower_surface_native(base, environment)?;
                 let mut offset = None;
-                for (position, index) in indexes.iter().enumerate() {
-                    let stride = array_shape_element_count(&dimensions[position + 1..])
-                        .ok_or_else(|| "array stride overflow".to_string())?;
+                for (index, stride) in indexes.iter().zip(strides) {
                     let mut term = self.lower_surface_native(index, environment)?;
                     if stride != 1 {
                         term = SpecExpression::Multiply(
@@ -1077,7 +1080,7 @@ impl AnnotationLowerer<'_> {
                         elements: Box::new(offset),
                         byte_width: element.byte_width(),
                     }),
-                    value_type: *element,
+                    value_type: element,
                     exact: false,
                 })
             }
@@ -1106,9 +1109,12 @@ impl AnnotationLowerer<'_> {
             SurfaceTerm::SliceData { slice } => Ok(SpecExpression::SliceData(Box::new(
                 self.lower_surface_native(slice, environment)?,
             ))),
-            SurfaceTerm::SliceCast { slice, element } => Ok(SpecExpression::Cast(
+            SurfaceTerm::SliceCast {
+                slice,
+                target: element,
+            } => Ok(SpecExpression::Cast(
                 Box::new(self.lower_surface_native(slice, environment)?),
-                ProgramType::SlicePointer(*element),
+                *element,
             )),
             SurfaceTerm::SliceFromRawParts { data, count } => {
                 Ok(SpecExpression::SliceFromRawParts {
@@ -1610,7 +1616,7 @@ impl AnnotationLowerer<'_> {
                 };
                 body_environment.values.insert(
                     item.clone(),
-                    SpecExpression::value(format.symbolic_value(item_variable)),
+                    SpecExpression::value(format.symbolic_value(item_variable)).into(),
                 );
                 range
             }
@@ -1691,7 +1697,7 @@ impl AnnotationLowerer<'_> {
                         body_environment.integer_values.remove(name);
                         body_environment.algebraic_values.remove(name);
                         body_environment.array_refs.remove(name);
-                        body_environment.values.insert(name.clone(), value);
+                        body_environment.values.insert(name.clone(), value.into());
                     }
                     crate::surface::SurfaceLetValue::Algebraic(value) => {
                         let value = self.lower_surface_algebraic(value, environment)?;
@@ -2432,13 +2438,9 @@ impl AnnotationLowerer<'_> {
                     RangeElementWidth::Declared(width) => *width,
                     RangeElementWidth::OfBase => match &base {
                         SpecExpression::MemoryLoad { value_type, .. }
-                        | SpecExpression::AggregateFieldValue { value_type, .. } => {
-                            match *value_type {
-                                ProgramType::UInt8Pointer => Some(1),
-                                ProgramType::UInt32Pointer => Some(4),
-                                _ => None,
-                            }
-                        }
+                        | SpecExpression::AggregateFieldValue { value_type, .. } => self
+                            .spec_definitions
+                            .element_width_if_pointer(value_type.pointee_type())?,
                         _ => None,
                     }
                     .ok_or("saved memory base must be a pointer with a known element width")?,
@@ -2605,7 +2607,7 @@ impl AnnotationLowerer<'_> {
                     self.lower_surface_native(term, environment)?,
                     click_type.as_ref(),
                 );
-                body_environment.values.insert(name.clone(), value);
+                body_environment.values.insert(name.clone(), value.into());
             }
         }
         Ok(body_environment)
@@ -3131,7 +3133,7 @@ impl Elaborator<'_> {
                 index,
                 self.native_surface_term(start, typing),
                 self.native_surface_term(end, typing),
-                ClickType::Program(generics::interface_type_from_program_type(item_type)),
+                ClickType::Program(InterfaceType::from(item_type)),
             )
         };
         let body_typing = typing
@@ -3250,7 +3252,7 @@ impl Elaborator<'_> {
         let SyntaxTerm::ArrayIndex {
             base,
             indexes,
-            dimensions,
+            array_type,
             lowered: ProgramExpression::Index(..),
         } = term
         else {
@@ -3270,7 +3272,9 @@ impl Elaborator<'_> {
         else {
             return None;
         };
-        let element = field_type.to_kernel_type().array_element_type()?;
+        if field_type.to_kernel_type() != *array_type {
+            return None;
+        }
         let surface_base = self.native_surface_term(base.as_ref().clone(), typing);
         let surface_indexes = indexes
             .iter()
@@ -3285,8 +3289,7 @@ impl Elaborator<'_> {
         Some(SurfaceTerm::MultiIndex {
             base: Box::new(surface_base),
             indexes: surface_indexes,
-            dimensions: dimensions.clone(),
-            element,
+            array_type: *array_type,
         })
     }
 
@@ -3448,18 +3451,11 @@ impl Elaborator<'_> {
             op:
                 CUnaryOp::Cast(CastShape {
                     target_type,
-                    pointee_struct,
                     integer_mode,
                     ..
                 }),
         } = &term
-            && !self.refuses_byte_view_cast(
-                operand,
-                *target_type,
-                pointee_struct,
-                *integer_mode,
-                typing,
-            )
+            && !self.refuses_byte_view_cast(operand, *target_type, *integer_mode, typing)
             && let Some(operand) = self.native_operand(operand, typing)
         {
             return SurfaceTerm::Cast {
@@ -3511,7 +3507,7 @@ impl Elaborator<'_> {
         // is the operation applied to the operand's.
         if let SyntaxTerm::CUnary {
             operand,
-            op: CUnaryOp::AddressOf { .. } | CUnaryOp::CheckedObjectAddress,
+            op: CUnaryOp::AddressOf { .. } | CUnaryOp::CheckedObjectAddress(_),
         } = &term
             && let Some(lowered) = super::contract_expression_as_program_expression(&term)
             && let Ok(expression) = {
@@ -3636,13 +3632,15 @@ impl Elaborator<'_> {
             && let SyntaxTerm::Field { base, field, .. } = &term
         {
             return match self.native_surface_term((**base).clone(), typing) {
-                SurfaceTerm::RegionResult { ty, .. } if !ty.is_pointer() => SurfaceTerm::Refused {
-                    message: format!(
-                        "cannot read field `{field}` of `{}`: `{}` has no fields",
-                        diagnostics::describe_contract_expression(base),
-                        crate::kernel::program_type_spelling(ty),
-                    ),
-                },
+                SurfaceTerm::RegionResult { ty, .. } if !ty.is_thin_pointer() => {
+                    SurfaceTerm::Refused {
+                        message: format!(
+                            "cannot read field `{field}` of `{}`: `{}` has no fields",
+                            diagnostics::describe_contract_expression(base),
+                            crate::kernel::program_type_spelling(ty),
+                        ),
+                    }
+                }
                 refused @ SurfaceTerm::Refused { .. } => refused,
                 _ => unelaborated("field read"),
             };
@@ -3677,7 +3675,8 @@ impl Elaborator<'_> {
             }
             if let Some(ClickType::Program(interface_type)) =
                 self.contract_expression_click_type(&base, typing)
-                && !interface_type.is_pointer()
+                && !interface_type.is_thin_pointer()
+                && interface_type.record_name().is_none()
             {
                 return SurfaceTerm::Refused {
                     message: format!(
@@ -4044,6 +4043,16 @@ impl Elaborator<'_> {
                 .program_name_type(name.as_str(), typing)
                 .or_else(|| typing.point_local_type(&name))
             {
+                // The declaration may now supply the type of a local
+                // object even when it is not a whole C value.
+                Some(ProgramType::Struct(_)) | None
+                    if typing.aggregate_local_type(&name).is_some()
+                        && !typing.binds_value(name.as_str()) =>
+                {
+                    SurfaceTerm::Refused {
+                        message: format!("`{name}` is a struct; name a field as `{name}.field`"),
+                    }
+                }
                 Some(ty) => SurfaceTerm::Name {
                     name,
                     ty: LeafType::Program(ty),
@@ -4051,13 +4060,6 @@ impl Elaborator<'_> {
                 None if typing.is_integer_binding(name.as_str()) => SurfaceTerm::Refused {
                     message: integer_binding_as_c_value(&name),
                 },
-                // A struct local of the state read here has no C value of
-                // its own; its fields do.
-                None if self.binds_nothing(&name, typing) && typing.is_aggregate_local(&name) => {
-                    SurfaceTerm::Refused {
-                        message: format!("`{name}` is a struct; name a field as `{name}.field`"),
-                    }
-                }
                 None if self.binds_nothing(&name, typing) => SurfaceTerm::Unbound { name },
                 // A name lowering binds to a value, such as the index of a
                 // range fold lowered from its Syntax form, has that value's
@@ -4071,12 +4073,14 @@ impl Elaborator<'_> {
                         ty: LeafType::Program(interface_type.to_kernel_type()),
                     }
                 }
-                // A global or static aggregate, such as an array of
-                // structs, is read as a `uint8` pointer to its storage.
-                None if self.declarations.is_global_aggregate(&name) => SurfaceTerm::Name {
-                    name,
-                    ty: LeafType::Program(ProgramType::UInt8Pointer),
-                },
+                // A global or static record retains its nominal type when
+                // read through the pointer to its storage.
+                None if let Some(record) = self.declarations.global_record_type(&name) => {
+                    SurfaceTerm::Name {
+                        name,
+                        ty: LeafType::Program(record.ptr()),
+                    }
+                }
                 None => unelaborated("C name"),
             },
             // A generated binder bound to a native value, by the clause or
@@ -4361,7 +4365,7 @@ impl Elaborator<'_> {
                     .infer_unconstrained_call_argument_type(base, typing)
                     .ok()??
                     .interface_type()?
-                    .pointee_type()?
+                    .subscript_type()?
                     .to_kernel_type();
                 Some((
                     SurfaceArray::Pointer(Box::new(self.native_surface_term(base.clone(), typing))),
@@ -4584,12 +4588,10 @@ impl Elaborator<'_> {
         &self,
         operand: &SyntaxTerm,
         target_type: ProgramType,
-        pointee_struct: &Option<String>,
         integer_mode: crate::kernel::IntegerCastMode,
         typing: &TypingEnvironment<'_>,
     ) -> bool {
-        target_type == ProgramType::UInt8Pointer
-            && pointee_struct.is_none()
+        target_type == ProgramType::UInt8.ptr()
             && integer_mode != crate::kernel::IntegerCastMode::PointerCoercion
             // A typed integer literal carries its own type. In particular,
             // the printer spells a typed null as `0u64 as (uint8 *)`.
@@ -4604,7 +4606,7 @@ impl Elaborator<'_> {
             && self.pointee_less_operand(operand, typing).is_none()
             && !self
                 .contract_pointer_element_type(operand, typing)
-                .is_some_and(|element| !element.is_pointer() && element.byte_width() > 0)
+                .is_some_and(crate::languages::interface::permits_byte_view)
     }
 
     /// The C expression the front end resolved `term` to, where lowering
@@ -4799,12 +4801,9 @@ impl Elaborator<'_> {
         })
     }
 
-    /// Whether `term` is a field read lowering reads as the front end
-    /// resolved it, here: not one through a region's parameter or result,
-    /// at another state, or through `result`, and not one of a base that
-    /// is a C value with no fields, which lowering refuses. A value of a
-    /// type parameter may have fields: a struct-valued one is the pointer to
-    /// its storage, as for a struct parameter.
+    /// A resolved field of a record, a pointer, or a type parameter
+    /// instantiated with a record can use the front end's current read.
+    /// Reads through a region or saved state use that point's bindings.
     fn is_current_field_read(&self, term: &SyntaxTerm, typing: &TypingEnvironment<'_>) -> bool {
         let SyntaxTerm::Field { base, .. } = term else {
             return false;
@@ -4819,7 +4818,8 @@ impl Elaborator<'_> {
             && !matches!(
                 self.contract_expression_click_type(base, typing),
                 Some(ClickType::Program(interface_type))
-                    if !interface_type.is_pointer()
+                    if !interface_type.is_thin_pointer()
+                        && interface_type.record_name().is_none()
                         && !matches!(interface_type, InterfaceType::Parameter(_))
             )
     }
@@ -4845,7 +4845,6 @@ impl Elaborator<'_> {
                     self.algebraic_surface_term(argument, typing),
                 ),
                 ClickType::Program(interface_type)
-                | ClickType::CObjectPointer { interface_type, .. }
                     if crate::surface::lowering::argument_is_null_pointer_constant(
                         &argument,
                         *interface_type,
@@ -4856,22 +4855,23 @@ impl Elaborator<'_> {
                 // An array reference, read at the element type elaboration
                 // gives it, and viewed as the parameter's own element when
                 // its elements are of the other signedness.
-                ClickType::Program(_) | ClickType::CObjectPointer { .. }
+                ClickType::Program(_)
                     if crate::surface::parameter_is_click_array_ref(parameter) =>
                 {
                     match self.surface_array_ref(&argument, typing) {
                         Some(array) => {
-                            let view = crate::surface::click_array_element_type(
-                                parameter.interface_type(),
-                            )
-                            .filter(|expected| {
-                                array.element_type != *expected
+                            let view =
+                                parameter
+                                    .interface_type()
+                                    .to_kernel_type()
+                                    .subscript_type()
+                                    .filter(|expected| {
+                                        array.element_type != *expected
                                     && crate::surface::validation::array_ref_elements_compatible(
                                         array.element_type,
                                         *expected,
                                     )
-                                    && expected.pointer_to().is_some()
-                            });
+                                    });
                             crate::surface::SurfaceArgument::ArrayRef { array, view }
                         }
                         // A name nothing in scope binds or declares, such
@@ -4913,7 +4913,7 @@ impl Elaborator<'_> {
                         },
                     }
                 }
-                ClickType::Program(_) | ClickType::CObjectPointer { .. } => {
+                ClickType::Program(_) => {
                     match self.native_operand(&argument, typing) {
                         Some(term) => crate::surface::SurfaceArgument::Native(term),
                         // An argument with no C value for a C parameter is
@@ -5055,8 +5055,7 @@ impl Elaborator<'_> {
     /// pointee, `old` and `at` in that state's scope, a step of whichever
     /// operand is an array (the left one first), a call at its result's
     /// pointee, and any other pointer at its pointee. `None` where no
-    /// element type is known, which lowering refuses or reads at the
-    /// placeholder as before.
+    /// element type is known.
     pub(super) fn surface_array_ref(
         &self,
         term: &SyntaxTerm,
@@ -5142,24 +5141,23 @@ impl Elaborator<'_> {
                     .infer_unconstrained_call_argument_type(term, typing)
                     .ok()?
                     .and_then(|result| result.interface_type())
-                    .and_then(|result| result.pointee_type())
+                    .and_then(InterfaceType::subscript_type)
                 {
                     Some(element_type) => element_type.to_kernel_type(),
                     None => self.pointee_element_type(term, typing)?,
                 };
                 Some(pointer(term, element_type))
             }
-            // Any other pointer steps by its pointee, or, where no type for
-            // the pointee is known and the pointer is no pointee-less one,
-            // by lowering's placeholder element, as lowering reads it.
-            term => Some(pointer(
-                term,
-                self.pointee_element_type(term, typing).or_else(|| {
-                    self.pointee_less_operand(term, typing)
-                        .is_none()
-                        .then(super::unrepresented_pointee_placeholder)
-                })?,
-            )),
+            // Retain the declared element even when the expression is
+            // introduced by a typed binder. Unknown and unsized pointees
+            // supply no element for a read or a step.
+            term => {
+                let element = self.pointee_element_type(term, typing).or_else(|| {
+                    let ty = self.contract_expression_click_type(term, typing)?;
+                    ty.interface_type()?.to_kernel_type().subscript_type()
+                })?;
+                Some(pointer(term, element))
+            }
         }
     }
 
@@ -5287,10 +5285,11 @@ impl Elaborator<'_> {
         // acquire their array read points here. A deferred value-only
         // predicate would reveal those reads in an empty frame.
         if definition.parameters().iter().any(|parameter| {
-            matches!(
-                parameter.click_type(),
-                ClickType::Algebraic(_) | ClickType::Program(InterfaceType::Slice(_))
-            )
+            matches!(parameter.click_type(), ClickType::Algebraic(_))
+                || parameter
+                    .click_type()
+                    .interface_type()
+                    .is_some_and(InterfaceType::is_slice_pointer)
         }) {
             return self.inlined_predicate(definition, arguments, typing);
         }
@@ -5299,11 +5298,13 @@ impl Elaborator<'_> {
             .iter()
             .zip(arguments)
             .map(|(parameter, argument)| match parameter.click_type() {
-                ClickType::Program(_) | ClickType::CObjectPointer { .. }
+                ClickType::Program(_)
                     if crate::surface::parameter_is_click_array_ref(parameter) =>
                 {
-                    let expected =
-                        crate::surface::click_array_element_type(parameter.interface_type())?;
+                    let expected = parameter
+                        .interface_type()
+                        .to_kernel_type()
+                        .subscript_type()?;
                     let array = self.surface_array_ref(argument, typing)?;
                     crate::surface::validation::array_ref_elements_compatible(
                         array.element_type,
@@ -5314,9 +5315,9 @@ impl Elaborator<'_> {
                         array,
                     })
                 }
-                ClickType::Program(_) | ClickType::CObjectPointer { .. } => Some(
-                    crate::surface::SurfaceArgument::Native(self.native_operand(argument, typing)?),
-                ),
+                ClickType::Program(_) => Some(crate::surface::SurfaceArgument::Native(
+                    self.native_operand(argument, typing)?,
+                )),
                 _ => None,
             })
             .collect::<Option<Vec<_>>>()?;
@@ -5345,7 +5346,7 @@ impl Elaborator<'_> {
                 ClickType::Algebraic(_) => Some(crate::surface::SurfaceArgument::Algebraic(
                     self.algebraic_surface_term(argument.clone(), typing),
                 )),
-                ClickType::Program(_) | ClickType::CObjectPointer { .. }
+                ClickType::Program(_)
                     if crate::surface::parameter_is_click_array_ref(parameter) =>
                 {
                     Some(crate::surface::SurfaceArgument::ArrayRef {
@@ -5353,9 +5354,9 @@ impl Elaborator<'_> {
                         view: None,
                     })
                 }
-                ClickType::Program(_) | ClickType::CObjectPointer { .. } => Some(
-                    crate::surface::SurfaceArgument::Native(self.native_operand(argument, typing)?),
-                ),
+                ClickType::Program(_) => Some(crate::surface::SurfaceArgument::Native(
+                    self.native_operand(argument, typing)?,
+                )),
                 _ => None,
             })
             .collect::<Option<Vec<_>>>()?;
@@ -5521,7 +5522,7 @@ impl Elaborator<'_> {
         else {
             return None;
         };
-        (!base_type.to_kernel_type().is_pointer())
+        (!base_type.to_kernel_type().is_thin_pointer())
             .then(|| "saved memory base must be a pointer with a known element width".to_string())
     }
 
@@ -5573,18 +5574,19 @@ impl Elaborator<'_> {
                 value: value.clone(),
             },
             ResourceSubject::SavedMemory { base, start, end } => R::SavedMemory {
-                // A copied parameter's unsigned pointer field gives its width
-                // through its recorded field type, as lowering reads it.
-                element_width: match self.contract_pointer_element_width(base, typing).ok()? {
-                    Some(width) => RangeElementWidth::Declared(width),
-                    None => match self.copied_parameter_read_type(base) {
-                        Some(ProgramType::UInt8Pointer) => RangeElementWidth::Declared(1),
-                        Some(ProgramType::UInt32Pointer) => RangeElementWidth::Declared(4),
-                        // Lowering reads the width from the lowered base, a
-                        // load that records its pointer type.
-                        _ => RangeElementWidth::OfBase,
-                    },
-                },
+                element_width: self
+                    .contract_pointer_element_width(base, typing)
+                    .ok()?
+                    .or_else(|| {
+                        self.definitions
+                            .element_width_if_pointer(
+                                self.copied_parameter_read_type(base)?.pointee_type(),
+                            )
+                            .ok()
+                            .flatten()
+                    })
+                    .map(RangeElementWidth::Declared)
+                    .unwrap_or(RangeElementWidth::OfBase),
                 base: self.native_operand(base, typing)?,
                 start: self.native_operand(start, typing)?,
                 end: match end {
@@ -5650,7 +5652,10 @@ impl Elaborator<'_> {
         (matches!(
             segment.surface,
             crate::surface::ContractSegmentSurface::Range { .. }
-        ) && matches!(base_type, ProgramType::FunctionPointer(_)))
+        ) && matches!(
+            base_type,
+            ProgramType::Pointer(interned!(ProgramType::Function(_)))
+        ))
         .then(|| {
             let message = super::resource_lowering::untyped_range_message(segment);
             self.record_type_inference_failure(&message);
@@ -5723,38 +5728,24 @@ impl Elaborator<'_> {
         typing: &TypingEnvironment<'_>,
     ) -> Option<u32> {
         use crate::surface::ContractSegmentSurface as Surface;
-        if matches!(
-            segment.surface,
-            Surface::Object(_) | Surface::ObjectPlace { .. }
-        ) {
-            return Some(4);
-        }
         if let Some(width) = segment.stored_element_width() {
             return Some(width);
         }
-        if !matches!(segment.surface, Surface::Range { .. }) {
-            return Some(
-                self.program_expression_array_element_type(&segment.base, typing)?
-                    .byte_width(),
-            );
+        if matches!(segment.surface, Surface::Range { .. })
+            && let Some(width) = self
+                .program_expression_array_element_width(&segment.base, typing)
+                .ok()?
+        {
+            return Some(width);
         }
-        // A struct with no known layout gives no width, rather than its
-        // carrier's.
-        match self.program_expression_array_element_width(&segment.base, typing) {
-            Ok(Some(width)) => Some(width),
-            Ok(None) => Some(
-                self.program_expression_array_element_type(&segment.base, typing)?
-                    .byte_width(),
-            ),
-            Err(_) => None,
-        }
+        self.definitions
+            .element_width_if_pointer(
+                self.program_expression_array_element_type(&segment.base, typing),
+            )
+            .ok()
+            .flatten()
     }
 
-    /// The Surface form of the slice operation `name(arguments)`, at the
-    /// definition lowering instantiates: a string or slice's length or data pointer, a slice
-    /// cast, a slice from raw parts, or a subslice, whose components owe its
-    /// bounds. `None` for a call lowering refuses: an unknown or
-    /// uninstantiable function, or the wrong number of arguments.
     fn slice_operation(
         &self,
         name: &str,
@@ -5781,11 +5772,11 @@ impl Elaborator<'_> {
             },
             (crate::surface::RUST_STR_AS_BYTES, [slice]) => SurfaceTerm::SliceCast {
                 slice: native(slice),
-                element: crate::kernel::SliceElement::UInt8,
+                target: crate::kernel::ProgramType::UInt8.slice().ptr(),
             },
             (crate::surface::RUST_STR_FROM_UTF8_UNCHECKED, [slice]) => SurfaceTerm::SliceCast {
                 slice: native(slice),
-                element: crate::kernel::SliceElement::Str,
+                target: crate::kernel::ProgramType::Str.ptr(),
             },
             (crate::surface::RUST_SLICE_LEN | crate::surface::RUST_SLICE_AS_PTR, [slice]) => {
                 let length = name == crate::surface::RUST_SLICE_LEN;
@@ -5892,7 +5883,7 @@ impl Elaborator<'_> {
         };
         let interface_type = *interface_type;
         let machine = crate::kernel::MachineIntegerType::from_program_type(interface_type);
-        if interface_type.is_pointer()
+        if interface_type.is_thin_pointer()
             && matches!(argument, SyntaxTerm::IntegerLiteral(text) if text == "0")
         {
             return Some(crate::surface::SurfaceProgramField::Value(
@@ -5921,7 +5912,8 @@ impl Elaborator<'_> {
             term,
             conversion: if matches!(
                 interface_type,
-                ProgramType::VoidPointer | ProgramType::OpaquePointer
+                ProgramType::Pointer(interned!(ProgramType::Void))
+                    | ProgramType::Pointer(interned!(ProgramType::Opaque))
             ) {
                 crate::surface::FieldConversion::Coerce(interface_type)
             } else if widens {
@@ -6714,9 +6706,7 @@ fn native_literal_click_type(term: &SurfaceTerm) -> Option<ClickType> {
         SurfaceTerm::IntegerLiteral {
             ty: LeafType::Program(ty),
             ..
-        } => Some(ClickType::Program(
-            generics::interface_type_from_program_type(*ty),
-        )),
+        } => Some(ClickType::Program(InterfaceType::from(*ty))),
         _ => None,
     }
 }

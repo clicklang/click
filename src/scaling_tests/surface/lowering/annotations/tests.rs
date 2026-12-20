@@ -88,7 +88,6 @@ fn proposition_state_selection_matches_full_context_without_unrelated_bindings()
             &retained_states,
             SpecDefinitions::new(&predicates, &functions),
             BTreeSet::new(),
-            BTreeMap::new(),
         );
         lowerer.local_type_state = Some(&current_type_state);
         let reference = lowerer
@@ -111,10 +110,12 @@ fn proposition_state_selection_matches_full_context_without_unrelated_bindings()
         assert_eq!(selected, reference);
         assert_eq!(projected.values.len(), 2);
         assert!(
-            matches!(projected.values.get(&"used".to_string()), Some(SpecExpression::Value(value)) if value == &crate::kernel::StoredProgramValue::from(int32(2)))
+            matches!(projected.values.get(&"used".to_string()), Some(SpecBinding::Expression(SpecExpression::Value(value))) if value == &crate::kernel::StoredProgramValue::from(int32(2))
+            )
         );
         assert!(
-            matches!(projected.values.get(&"late".to_string()), Some(SpecExpression::Value(value)) if value == &crate::kernel::StoredProgramValue::from(int32(3)))
+            matches!(projected.values.get(&"late".to_string()), Some(SpecBinding::Expression(SpecExpression::Value(value))) if value == &crate::kernel::StoredProgramValue::from(int32(3))
+            )
         );
         costs.push(work);
     }
@@ -224,7 +225,6 @@ fn mathematical_lowering_keeps_repeated_squares_shared_without_evaluation() {
         &retained_states,
         SpecDefinitions::new(&predicates, &functions),
         BTreeSet::new(),
-        BTreeMap::new(),
     );
     for ordinary in [false, true] {
         let mut costs = Vec::new();
@@ -349,7 +349,6 @@ fn a_bare_read_of_a_retired_instance_ignores_other_held_and_retired_instances() 
             &retained_states,
             SpecDefinitions::new(&predicates, &functions),
             BTreeSet::new(),
-            BTreeMap::new(),
         );
         lowerer.local_type_state = Some(&state);
         let held = access(10_000 + size);
@@ -401,7 +400,6 @@ fn lowering_prepared_calls_and_constructors_reuses_the_selected_declaration() {
             &retained,
             SpecDefinitions::new(&predicates, &functions),
             BTreeSet::new(),
-            BTreeMap::new(),
         );
         let term = SyntaxTerm::Call {
             name,

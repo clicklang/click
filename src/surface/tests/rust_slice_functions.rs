@@ -67,7 +67,7 @@ fn a_pure_function_slice_parameter_is_one_slice() {
     assert_eq!(parameters, ["bytes", "bytes_len"]);
     assert_eq!(
         both.parameters()[0].click_type(),
-        &ClickType::Program(InterfaceType::Slice(crate::kernel::SliceElement::UInt8)),
+        &ClickType::Program(InterfaceType::UInt8.slice().ptr()),
     );
 }
 

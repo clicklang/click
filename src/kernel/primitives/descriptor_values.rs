@@ -3554,7 +3554,7 @@ mod protocol_value_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = Pointer::new(
             Address::symbolic(Variable(998991)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let pointers = [CScalarClass::Int, CScalarClass::Char].map(|class| {
             pointer
@@ -3610,8 +3610,8 @@ mod protocol_value_tests {
     fn reversed_pointer_fact_lookup_preserves_folded_and_written_keys() {
         let a = Address::symbolic(Variable(982861));
         let b = Address::symbolic(Variable(982862));
-        let p = Pointer::new(a.clone(), ProgramType::Int32Pointer);
-        let q = Pointer::new(b.clone(), ProgramType::Int32Pointer);
+        let p = Pointer::new(a.clone(), ProgramType::Int32.ptr());
+        let q = Pointer::new(b.clone(), ProgramType::Int32.ptr());
         let facts = [(
             StoredConditionTerm::written_pointer_equal(&p.clone(), &q.clone()),
             false,
@@ -4515,7 +4515,7 @@ mod term_payload_contract_tests {
 
     fn algebraic(pointer: Pointer) -> AlgebraicTerm {
         let mut value = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         )]);
         value.node = AlgebraicTermNode::Constructor {
             variant: "Arm".into(),
@@ -4561,7 +4561,7 @@ mod term_payload_contract_tests {
         }
         let pointer = Pointer::new(
             Address::symbolic(Variable(991701)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let values = [
             algebraic(pointer.clone()),

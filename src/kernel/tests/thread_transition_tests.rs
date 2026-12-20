@@ -165,7 +165,7 @@ fn worker() -> (VerifiedFunctionRule, VerifiedFunctionTerminationRule) {
     let function = program_function(
         ProgramType::Int32,
         "thread_worker",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         program_seq(
             program_store(
                 crate::kernel::program_expression::variable("p"),
@@ -205,7 +205,7 @@ fn thread_reader_function() -> ProgramFunction {
     program_function(
         ProgramType::Int32,
         "thread_reader",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         program_return(crate::kernel::program_expression::load(
             crate::kernel::program_expression::variable("p"),
         )),
@@ -522,20 +522,20 @@ fn modeled_pthread_create_status_selects_the_checked_c_outcome() {
         .with_element_width(1),
     );
     let function = program_function(
-        ProgramType::VoidPointer,
+        ProgramType::Void.ptr(),
         "byte_worker",
-        vec![program_parameter("p", ProgramType::VoidPointer)],
+        vec![program_parameter("p", ProgramType::Void.ptr())],
         program_seq(
             program_store(
                 crate::kernel::program_expression::cast(
                     crate::kernel::program_expression::variable("p"),
-                    ProgramType::UInt8Pointer,
+                    ProgramType::UInt8.ptr(),
                 ),
                 crate::kernel::program_expression::uint8_literal(77),
             ),
             program_return(ProgramExpression::value(ProgramValue::typed_pointer(
                 Address::null(),
-                ProgramType::VoidPointer,
+                ProgramType::Void.ptr(),
             ))),
         ),
     )
@@ -612,7 +612,7 @@ fn modeled_pthread_create_status_selects_the_checked_c_outcome() {
             crate::kernel::program_expression::function_address("byte_worker"),
             ProgramExpression::value(ProgramValue::typed_pointer(
                 pointer(0),
-                ProgramType::VoidPointer,
+                ProgramType::Void.ptr(),
             )),
         ],
     );
@@ -649,7 +649,7 @@ fn modeled_pthread_create_status_selects_the_checked_c_outcome() {
             0,
             crate::kernel::uint8(5),
             ProgramType::UInt8,
-            ProgramType::UInt8Pointer,
+            ProgramType::UInt8.ptr(),
         ),
         ProgramStatement::TypedStore {
             access_class: None,
@@ -677,7 +677,7 @@ fn modeled_pthread_create_status_selects_the_checked_c_outcome() {
             1,
             int32_value(7),
             ProgramType::Int32,
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         ),
         &PureFactContext::new(),
         ExecutionContext::apply_verified_rules(&environment),
@@ -1665,7 +1665,7 @@ fn thread_parent_c_access_requires_join_and_implicit_storage_transfers_refuse() 
         let accessor = program_function(
             ProgramType::Int32,
             "parent_access",
-            vec![program_parameter("p", ProgramType::Int32Pointer)],
+            vec![program_parameter("p", ProgramType::Int32.ptr())],
             body,
         );
         for (state, accessible) in [(spawned.parent(), false), (joined.parent(), true)] {
@@ -1732,7 +1732,7 @@ fn thread_local_view_blocks_writes_and_all_scope_exits_until_join() {
     let reader = program_function(
         ProgramType::Int32,
         "local_job_reader",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         program_return(crate::kernel::program_expression::load(
             crate::kernel::program_expression::variable("p"),
         )),
@@ -1755,10 +1755,7 @@ fn thread_local_view_blocks_writes_and_all_scope_exits_until_join() {
     let (reader, termination) = certify_worker(reader);
     let mut declaration = crate::kernel::eval::execute_execution_statement_paths(
         &ExecutionState::new().with_population_creation_tracking(),
-        &program_declare(
-            "job",
-            ProgramType::Array(crate::kernel::ArrayCell::Int32, 2),
-        ),
+        &program_declare("job", ProgramType::Int32.array(2)),
         &PureFactContext::new(),
         ExecutionContext::verify_loops(&ExecutionEnvironment::new()),
         &mut ExecutionBudget::new(),
@@ -1861,7 +1858,7 @@ fn thread_local_view_blocks_writes_and_all_scope_exits_until_join() {
     let writer = program_function(
         ProgramType::Void,
         "alias_write",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         program_store(
             crate::kernel::program_expression::variable("p"),
             crate::kernel::program_expression::int32_literal(7),

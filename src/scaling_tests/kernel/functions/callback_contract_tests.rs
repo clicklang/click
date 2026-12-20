@@ -24,7 +24,7 @@ fn authoritative_memory_projection_scales_with_used_members_not_unrelated_frames
         let function = program_function(
             ProgramType::Void,
             format!("project_{used_members}"),
-            vec![program_parameter("p", ProgramType::Int32Pointer)],
+            vec![program_parameter("p", ProgramType::Int32.ptr())],
             ProgramStatement::Skip,
         )
         .with_contract(
@@ -73,7 +73,7 @@ fn authoritative_memory_projection_scales_with_used_members_not_unrelated_frames
     let resource_function = program_function(
         ProgramType::Void,
         "project_resource",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         ProgramStatement::Skip,
     )
     .with_resource_summary(vec![resource], vec![])
@@ -142,7 +142,7 @@ fn checked_transition_projection_ignores_unrelated_caller_frame() {
             let function = program_function(
                 ProgramType::Void,
                 format!("transition_projection_{used_members}"),
-                vec![program_parameter("p", ProgramType::Int32Pointer)],
+                vec![program_parameter("p", ProgramType::Int32.ptr())],
                 ProgramStatement::Skip,
             )
             .with_contract(vec![], vec![], vec![], vec![], true)
@@ -216,7 +216,7 @@ fn checked_wrapper_projection_scales_with_used_members() {
             .collect();
         let definition = CompositeResourceDefinition::new(
             "TransitionWrapper",
-            vec![program_parameter("data", ProgramType::Int32Pointer)],
+            vec![program_parameter("data", ProgramType::Int32.ptr())],
             None,
             false,
             contains,
@@ -226,7 +226,7 @@ fn checked_wrapper_projection_scales_with_used_members() {
             ResourceAccessMode::Own,
             "TransitionWrapper".into(),
             vec![ProgramExpression::Variable("p".into())],
-            vec![ProgramType::Int32Pointer],
+            vec![ProgramType::Int32.ptr()],
         );
         let state = ExecutionState::new()
             .with_local("p", ProgramValue::pointer(pointer.clone()))
@@ -240,7 +240,7 @@ fn checked_wrapper_projection_scales_with_used_members() {
         let function = program_function(
             ProgramType::Void,
             format!("wrapper_projection_{used_members}"),
-            vec![program_parameter("p", ProgramType::Int32Pointer)],
+            vec![program_parameter("p", ProgramType::Int32.ptr())],
             ProgramStatement::Skip,
         )
         .with_contract(vec![], vec![], vec![], vec![], true)
@@ -295,7 +295,13 @@ fn callback_fact_lookup_scales_with_calls_not_unrelated_supported_facts() {
                 Term::ProgramValue(
                     (ProgramValue::typed_pointer(
                         pointer,
-                        ProgramType::FunctionPointer(CallbackSignature::from_encoded(91_000)),
+                        ProgramType::Function(
+                            crate::kernel::ProgramType::function_pointer_signature(
+                                crate::kernel::ProgramType::UInt8,
+                                &[],
+                            ),
+                        )
+                        .ptr(),
                     ))
                     .into(),
                 ),

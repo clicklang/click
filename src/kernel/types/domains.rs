@@ -39,10 +39,11 @@ impl KernelType {
             )
     }
 
-    /// A specification array argument selects an addressable cell type.
-    /// Its point of observation and address belong to the term.
+    /// A reference pairs a pointer with its point of observation. The
+    /// referenced object may be a whole record or row, even though only
+    /// individual cells of that storage can be read as program values.
     pub fn array_reference(element: ProgramType) -> Option<Self> {
-        element.pointer_to().map(|_| Self::ArrayRef(element))
+        (element.is_value() || element.is_aggregate()).then_some(Self::ArrayRef(element))
     }
 
     pub fn array_reference_element(&self) -> Option<ProgramType> {
@@ -65,20 +66,19 @@ impl KernelType {
 }
 
 impl ProgramType {
-    /// A local that can receive a fresh symbolic value. Pointer arrays
-    /// retain their use as addresses. An ordinary array has only storage.
+    /// Types that admit one symbolic value. Aggregates have storage,
+    /// and an unsized target is a value only behind a pointer.
     pub(in crate::kernel) fn is_value(self) -> bool {
-        self != Self::Void && !self.is_non_pointer_array()
+        matches!(
+            self,
+            Self::Bool | Self::Parameter(_) | Self::Number(_) | Self::Pointer(_)
+        )
     }
 
-    /// Program values admitted in sequences, datatype fields and resources.
     pub fn is_model_value(self) -> bool {
-        self.is_value() && !matches!(self, Self::FunctionPointer(_))
+        self.is_value() && !self.is_function_pointer()
     }
 
-    /// The value of a typed variable. A pointer array can name an address
-    /// here, even though a C function cannot return an array. A source
-    /// declaring no result has no variable to bind.
     pub(in crate::kernel) fn symbolic_binding(self, variable: Variable) -> Option<ProgramValue> {
         Some(match self {
             Self::Void => return None,
@@ -95,11 +95,14 @@ impl ProgramType {
             Self::Number(NumericType::Float(KernelFloatType::Float64)) => {
                 crate::kernel::float64(variable)
             }
-            Self::PointerTo(_)
-            | Self::OpaquePointer
-            | Self::FunctionPointer(_)
-            | Self::SlicePointer(_)
-            | Self::Array(..) => PointerDomain::new(self, None)?.symbolic_value(variable),
+            Self::Pointer(_) => PointerDomain::new(self, None)?.symbolic_value(variable),
+            Self::Array(..)
+            | Self::Struct(_)
+            | Self::Union(_)
+            | Self::Str
+            | Self::Slice(_)
+            | Self::Function(_)
+            | Self::Opaque => return None,
         })
     }
 }
@@ -151,7 +154,7 @@ impl PointerDomain {
         let admissible = if class.is_some() {
             ty.is_object_pointer()
         } else {
-            ty.is_pointer() || ty.is_slice_pointer()
+            ty.is_pointer()
         };
         admissible.then_some(Self { ty, class })
     }
@@ -174,7 +177,10 @@ impl PointerDomain {
     }
 
     pub(crate) fn symbolic_address(&self, variable: Variable) -> Address {
-        if matches!(self.ty, ProgramType::FunctionPointer(_)) {
+        if matches!(
+            self.ty,
+            ProgramType::Pointer(interned!(ProgramType::Function(_)))
+        ) {
             Address::symbolic_function(variable)
         } else {
             Address::symbolic(variable)
@@ -185,8 +191,8 @@ impl PointerDomain {
         let address = self.symbolic_address(variable);
         // A slice binds both components under one name (design/rust-slice-values.md).
         match self.ty {
-            ProgramType::SlicePointer(element) => ProgramValue::Pointer(
-                Pointer::new(address, element.thin_pointer_type())
+            ty if ty.is_slice_pointer() => ProgramValue::Pointer(
+                Pointer::new(address, ty.slice_data_type())
                     .with_element_count_variable(variable.element_count())
                     .with_type(self.ty),
             ),
@@ -293,10 +299,10 @@ mod tests {
 
     #[test]
     fn pointer_domains_distinguish_classes_address_spaces_and_slices() {
-        use crate::kernel::{CallbackSignature, SliceElement, effective_type::CScalarClass};
+        use crate::kernel::{CallbackSignature, effective_type::CScalarClass};
         let class = CAccessClass::Scalar(CScalarClass::Int);
-        let function = ProgramType::FunctionPointer(CallbackSignature::UNSPECIFIED);
-        let slice = ProgramType::SlicePointer(SliceElement::UInt8);
+        let function = ProgramType::Function(CallbackSignature::UNSPECIFIED).ptr();
+        let slice = ProgramType::UInt8.slice().ptr();
         for ty in [function, slice] {
             assert!(Sort::for_pointer(ty, Some(class.clone())).is_none());
             assert!(Sort::for_pointer(ty, None).is_some());
@@ -309,7 +315,7 @@ mod tests {
             callback.symbolic_address(variable),
             Address::symbolic_function(variable)
         );
-        let ty = ProgramType::Int32Pointer;
+        let ty = ProgramType::Int32.ptr();
         let plain = Sort::for_pointer(ty, None).unwrap();
         let classed = Sort::for_pointer(ty, Some(class)).unwrap();
         assert_ne!(plain, classed);
@@ -334,10 +340,10 @@ mod tests {
 
     #[test]
     fn descriptors_and_non_values_cannot_become_variable_roots() {
-        use crate::kernel::{ArrayCell, KernelTerm, PureFunctionSignature};
+        use crate::kernel::{KernelTerm, PureFunctionSignature};
         for ty in [
             KernelType::Program(ProgramType::Void),
-            KernelType::Program(ProgramType::Array(ArrayCell::Int32, 2)),
+            KernelType::Program(ProgramType::Int32.array(2)),
             KernelType::ArrayRef(ProgramType::Int32),
             KernelType::Sequence(SequenceType::EMPTY),
         ] {
@@ -346,13 +352,24 @@ mod tests {
         }
         assert!(KernelType::array_reference(ProgramType::Int32).is_some());
         assert!(KernelType::array_reference(ProgramType::Void).is_none());
+        let node = ProgramType::struct_type("Node");
+        for ty in [node, ProgramType::union_type("Node"), node.ptr().array(3)] {
+            assert!(!ty.is_value());
+            assert_eq!(
+                KernelType::array_reference(ty),
+                Some(KernelType::ArrayRef(ty))
+            );
+        }
+        assert!(KernelType::array_reference(node.slice()).is_none());
     }
 
     #[test]
-    fn only_a_pointer_array_binds_an_address() {
-        use crate::kernel::{ArrayCell, PointerArrayElement};
-        let addresses = ProgramType::Array(ArrayCell::Pointer(PointerArrayElement::Int32), 3);
-        let data = ProgramType::Array(ArrayCell::Int32, 3);
+    fn only_a_decayed_array_binds_an_address() {
+        let slots = ProgramType::Int32.ptr().array(3);
+        let addresses = slots.array_element_type().unwrap().ptr();
+        assert_eq!(addresses, ProgramType::Int32.ptr().ptr());
+        assert!(Sort::for_program_value(slots).is_none());
+        let data = ProgramType::Int32.array(3);
         let variable = Variable(8);
         let sort = Sort::for_program_value(addresses).unwrap();
         let value = sort.symbolic_pointer_value(variable).unwrap();
@@ -387,7 +404,7 @@ mod tests {
         for ty in [
             ProgramType::Float32,
             ProgramType::Void,
-            ProgramType::Array(crate::kernel::ArrayCell::Int32, 3),
+            ProgramType::Int32.array(3),
         ] {
             assert_eq!(Sort::for_program_value(ty), None);
         }
@@ -395,8 +412,8 @@ mod tests {
             ProgramType::Int32,
             ProgramType::UInt64,
             ProgramType::Int128,
-            ProgramType::Int32Pointer,
-            ProgramType::SlicePointer(crate::kernel::SliceElement::Str),
+            ProgramType::Int32.ptr(),
+            ProgramType::Str.ptr(),
         ] {
             let domain = Sort::for_program_value(ty).unwrap();
             assert_eq!(domain.value_type(), Some(KernelType::Program(ty)));

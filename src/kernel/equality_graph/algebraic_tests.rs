@@ -199,7 +199,7 @@ fn algebraic_closure_generic_arguments_and_constructor_field_order_remain_typed(
 fn algebraic_closure_pointer_payloads_require_full_value_equality() {
     let ty = model_type(
         "PointerModel",
-        AlgebraicValueType::Program(ProgramType::Int32Pointer),
+        AlgebraicValueType::Program(ProgramType::Int32.ptr()),
     );
     let pointer = |name: &str| Address::new(name.into(), AddressOffset::constant(0));
     let node = |p: Address| {
@@ -207,7 +207,7 @@ fn algebraic_closure_pointer_payloads_require_full_value_equality() {
             &ty,
             "Node",
             vec![AlgebraicValue::Program(ProgramValue::Pointer(
-                Pointer::new(p, ProgramType::Int32Pointer),
+                Pointer::new(p, ProgramType::Int32.ptr()),
             ))],
         )
     };
@@ -215,8 +215,8 @@ fn algebraic_closure_pointer_payloads_require_full_value_equality() {
     graph.add_equality(&pointer("a"), &pointer("b"));
     assert!(!graph.are_algebraic_equal(&node(pointer("a")), &node(pointer("b"))));
     graph.add_pointer_equality(
-        &Pointer::new(pointer("a"), ProgramType::Int32Pointer),
-        &Pointer::new(pointer("b"), ProgramType::Int32Pointer),
+        &Pointer::new(pointer("a"), ProgramType::Int32.ptr()),
+        &Pointer::new(pointer("b"), ProgramType::Int32.ptr()),
     );
     assert!(graph.are_algebraic_equal(&node(pointer("a")), &node(pointer("b"))));
 }
@@ -483,7 +483,7 @@ fn constructor_injectivity_splits_pointer_fields() {
     let _session = crate::kernel::VerificationSession::enter();
     let ty = model_type(
         "PointerInjective",
-        AlgebraicValueType::Program(ProgramType::Int32Pointer),
+        AlgebraicValueType::Program(ProgramType::Int32.ptr()),
     );
     let (p, q) = (
         Address::symbolic(Variable(94)),
@@ -494,7 +494,7 @@ fn constructor_injectivity_splits_pointer_fields() {
             &ty,
             "Node",
             vec![AlgebraicValue::Program(ProgramValue::Pointer(
-                Pointer::new(address.clone(), ProgramType::Int32Pointer),
+                Pointer::new(address.clone(), ProgramType::Int32.ptr()),
             ))],
         )
     };
@@ -522,9 +522,7 @@ fn complete_pointer_projections_share_one_rule_without_identifying_the_cells() {
     let _session = crate::kernel::VerificationSession::enter();
     let ty = model_type(
         "WrappedRead",
-        AlgebraicValueType::Program(ProgramType::SlicePointer(
-            crate::kernel::SliceElement::UInt8,
-        )),
+        AlgebraicValueType::Program(ProgramType::UInt8.slice().ptr()),
     );
     let wrap = |value: &Pointer| {
         constructor(
@@ -539,7 +537,7 @@ fn complete_pointer_projections_share_one_rule_without_identifying_the_cells() {
         .for_exact_read();
     let [x, y] = [832_010, 832_011].map(|i| Address::symbolic(Variable(i)));
     let read = |cell: &Address, n| {
-        Pointer::from_point_read(point.clone(), ProgramType::UInt8Pointer, cell)
+        Pointer::from_point_read(point.clone(), ProgramType::UInt8.ptr(), cell)
             .with_element_count_variable(Variable(n))
     };
     let a = read(&x, 832_012);
@@ -592,9 +590,7 @@ fn constructor_injectivity_splits_wide_pointer_counts() {
     // type, which a thin `uint8*` field does not accept.
     let ty = model_type(
         "WidePointerInjective",
-        AlgebraicValueType::Program(ProgramType::SlicePointer(
-            crate::kernel::SliceElement::UInt8,
-        )),
+        AlgebraicValueType::Program(ProgramType::UInt8.slice().ptr()),
     );
     let (p, q) = (
         Address::symbolic(Variable(98)),
@@ -609,7 +605,7 @@ fn constructor_injectivity_splits_wide_pointer_counts() {
             &ty,
             "Node",
             vec![AlgebraicValue::Program(ProgramValue::Pointer(
-                Pointer::new(address.clone(), ProgramType::UInt8Pointer)
+                Pointer::new(address.clone(), ProgramType::UInt8.ptr())
                     .with_element_count_variable(*count),
             ))],
         )

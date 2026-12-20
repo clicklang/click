@@ -27,7 +27,7 @@ fn cited_graph_decides_stored_pointer_equations_at_either_polarity() {
     let addresses = [99849, 99850].map(|v| Address::symbolic(Variable(v)));
     let offsets = [99851, 99852].map(offset);
     let pointers = addresses.each_ref().map(|a| {
-        Pointer::new(a.clone(), ProgramType::Int32Pointer).with_element_count(uint64_literal(5))
+        Pointer::new(a.clone(), ProgramType::Int32.ptr()).with_element_count(uint64_literal(5))
     });
     for root in [
         KernelTerm::address_equal_raw(addresses.each_ref().map(|a| a.shared().clone())),
@@ -116,10 +116,7 @@ fn stored_offset_equality_keeps_written_sums_and_uses_graph_evidence() {
 #[test]
 fn stored_pointer_words_supply_order_guards_and_graph_operands() {
     let _session = VerificationSession::enter();
-    let pointer = Pointer::new(
-        Address::symbolic(Variable(99834)),
-        ProgramType::Int32Pointer,
-    );
+    let pointer = Pointer::new(Address::symbolic(Variable(99834)), ProgramType::Int32.ptr());
     let [a, b] = [99835, 99836].map(|id| int32_var(Variable(id)));
     let source = KernelTerm::pointer_equal_raw([&a, &b].map(|word| {
         pointer
@@ -349,7 +346,7 @@ fn exact_bool_replacement_matches_stored_pointer_equalities_in_written_order() {
     let addresses = [99853, 99854].map(|id| Address::symbolic(Variable(id)));
     let offsets = [99855, 99856].map(offset);
     let pointers = [3, 4].map(|count| {
-        Pointer::new(addresses[0].clone(), ProgramType::Int32Pointer)
+        Pointer::new(addresses[0].clone(), ProgramType::Int32.ptr())
             .with_element_count(uint64_literal(count))
     });
     let after = KernelTerm::fixture_call(KernelType::Bool, "after_pointer_equation".into(), vec![]);

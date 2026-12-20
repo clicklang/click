@@ -783,7 +783,7 @@ mod tests {
                     point: Some(crate::kernel::ProgramPoint::of_memory(&memory)),
                     pointer: ProgramValue::Pointer(crate::kernel::Pointer::new(
                         base.clone(),
-                        crate::kernel::ProgramType::Int32Pointer,
+                        crate::kernel::ProgramType::Int32.ptr(),
                     )),
                     element_type: crate::kernel::ProgramType::Int32,
                 }],

@@ -170,7 +170,6 @@ mod tests {
                         &ClickFunctionEnvironment::new(&[]),
                     ),
                     BTreeSet::new(),
-                    BTreeMap::new(),
                 )
                 .unwrap();
                 let (value, _) = crate::kernel::evaluate_checked_resource_value(
@@ -193,7 +192,7 @@ mod tests {
         let _session = VerificationSession::enter();
         let left = Pointer::new(
             Address::symbolic(Variable(1018020)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let right = left.clone().with_bounds(Some(SubobjectBounds::new(
             left.address().clone(),
@@ -245,7 +244,7 @@ mod tests {
         let _session = VerificationSession::enter();
         let pointer = Pointer::new(
             Address::symbolic(Variable(1024950)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let state = ExecutionState::new().with_local("p", ProgramValue::Pointer(pointer.clone()));
         let bindings =
@@ -277,7 +276,6 @@ mod tests {
                     &ClickFunctionEnvironment::new(&[]),
                 ),
                 BTreeSet::new(),
-                BTreeMap::new(),
             )
             .unwrap();
             let (restored, _) = crate::kernel::evaluate_checked_resource_value(
@@ -296,7 +294,7 @@ mod tests {
         let _session = VerificationSession::enter();
         let plain = Pointer::new(
             Address::symbolic(Variable(1015000)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let qualified = plain.clone().with_declared_object_class(Some(
             crate::kernel::effective_type::CAccessClass::Scalar(
@@ -321,7 +319,7 @@ mod tests {
         );
         let pointer = Address::symbolic(Variable(1015010));
         let make = |memory| {
-            Pointer::new(pointer.clone(), ProgramType::Int32Pointer).with_bounds(Some(
+            Pointer::new(pointer.clone(), ProgramType::Int32.ptr()).with_bounds(Some(
                 SubobjectBounds::new(
                     pointer.clone(),
                     &crate::kernel::test_terms::int32_read(
@@ -342,7 +340,7 @@ mod tests {
         let seeded = memory.clone().with_seeded_cells(
             address.clone(),
             8,
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
             0,
             1,
             crate::kernel::intern_memory(memory),
@@ -371,7 +369,7 @@ mod tests {
         let _session = VerificationSession::enter();
         let pointer = Pointer::new(
             Address::symbolic(Variable(1015020)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let shared = pointer.shared().clone();
         let value = ProgramValue::Pointer(pointer);

@@ -931,7 +931,7 @@ mod tests {
         };
         let pointer = Pointer::new(
             Address::symbolic(Variable(1_006_625)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let point =
             |block| ProgramPoint::at(&intern_memory(SymbolicMemory::new().with_block(block, 8)));
@@ -987,7 +987,7 @@ mod tests {
     fn boolean_cast_sources_keep_native_argument_equality() {
         let _session = VerificationSession::enter();
         let values = [999464, 999464, 999465].map(|id| {
-            let pointer = Pointer::new(Address::symbolic(Variable(id)), ProgramType::Int32Pointer);
+            let pointer = Pointer::new(Address::symbolic(Variable(id)), ProgramType::Int32.ptr());
             let application = SharedPureApplication::intern_fixture(
                 "bool_source".into(),
                 vec![PureFunctionArgument::from(ProgramValue::Pointer(pointer))],

@@ -132,7 +132,7 @@
         },
         "envelope": 1,
         "frontend": {
-          "identity": "abcba821f53be0cf6eaca36f7cf965760fe3ab3912c356ee9682523fe41cb90d",
+          "identity": "669271dfe3fabc88891b619e53e1a04b5139d0e99ca9144bd06f085047055fec",
           "name": "clang"
         },
         "sources": {
@@ -140,9 +140,9 @@
             "artifact": {
               "bytes": 5819,
               "path": ".click/captures/basic/increment.cpp.click-cpp.json",
-              "sha256": "048b71eb1c567850c7d8882198608f1082c13f6aa193cfdaebb9c8a076bf6df9"
+              "sha256": "967f3e2f22a80d3cb949bddc3af875b9758e746e3a3e3c152f5f56c6c0bcc1ce"
             },
-            "identity": "2d16dd159eabeb51e4f19da5d5929026b22dfe56be3ba7bd783cac520956cee4",
+            "identity": "cb3b3ef46a30d6ae4f156fcf4b943662cb4c692847855faed63ea0d959ca7705",
             "inputs": {
               "$unit/increment.cpp": "98f954b0fe5b5f723d353f51314736438160db69728a6ad6fa9b1019530e7332"
             }
@@ -151,9 +151,9 @@
             "artifact": {
               "bytes": 26185,
               "path": ".click/captures/basic/with_restore.cpp.click-cpp.json",
-              "sha256": "6eb3f6ad6d66ae432cf73bf64ad89df9ebd4e7f6667a24ff9266c613fff0bd5c"
+              "sha256": "aeed3f8ed794ac4d89274a79db21fe8adabff2a0db66c75e8f8ab17479345074"
             },
-            "identity": "52b46d9717cf7ac0d8758e933ab420320a0fc574aca32aef9599865a665df081",
+            "identity": "96efacf573d19338ac7ad734bd41998197014a2ea99368334ad8f47841556996",
             "inputs": {
               "$unit/with_restore.cpp": "bf81009da5251597c4b7983a4383fc65aa4ea30fd27f873149578290dcc2cfc2"
             }
@@ -162,9 +162,9 @@
             "artifact": {
               "bytes": 32686,
               "path": ".click/captures/basic/with_restore_caller.cpp.click-cpp.json",
-              "sha256": "1d32542d7939340a2f4cf20c8ae6579f9a09ef3a3b1380e00fd58d02e516a6c2"
+              "sha256": "d3cf4eead1603887d50a2d4f48d3d3fbf67b30a07ba49a137fdacfea33d327b7"
             },
-            "identity": "bb174e54cec6ed5023b600dbcd46dccb208a53211220be181b5545eb46b7047e",
+            "identity": "4fd5829a4026bf7517d064d7dedbb0a1f837acf0f98cfaa1c6134cc21b40f756",
             "inputs": {
               "$unit/with_restore_caller.cpp": "0c332fb5f11166337ff19553521f2726060274a63acdfd217f4818d3f1d48c3f"
             }

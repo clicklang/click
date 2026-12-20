@@ -420,10 +420,11 @@ fn callable_type(parameters: Vec<Type>, result: Type, refusal: &str) -> Result<T
     {
         return Err(unsupported(refusal));
     }
-    Ok(Type::FnPointer {
+    Ok(Type::Function {
         parameters,
         result: Box::new(result),
-    })
+    }
+    .ptr())
 }
 
 /// The local a place dereferences, `*l`.

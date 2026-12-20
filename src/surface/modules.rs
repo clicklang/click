@@ -183,9 +183,11 @@ fn parse_module(
         .filter(|function| match function.return_type() {
             ClickType::Program(interface_type) => {
                 interface_type.is_pointer()
-                    || matches!(interface_type, InterfaceType::ParameterPointer(_))
+                    || matches!(
+                        interface_type,
+                        InterfaceType::Pointer(interned!(InterfaceType::Parameter(_)))
+                    )
             }
-            ClickType::CObjectPointer { .. } => true,
             _ => false,
         })
         .map(|function| function.name().to_string())
@@ -497,7 +499,7 @@ fn merge_imports(
     own: &ClickFile,
 ) -> Result<ClickFile, ClickError> {
     let mut merged = ClickFile {
-        struct_sizes: own.struct_sizes.clone(),
+        record_sizes: own.record_sizes.clone(),
         program_function_names: own.program_function_names.clone(),
         imports: own.imports.clone(),
         library_imports: Vec::new(),
@@ -851,7 +853,7 @@ abstract resource tree_token(key: int32);
             ),
             (
                 "function bad(p: struct other*) -> struct node* { p }",
-                "return value requires original object class `struct node`",
+                "function `bad` returns struct node*, but its body can produce `p` of type struct other*",
             ),
         ] {
             let project = ClickProject::new(

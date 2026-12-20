@@ -50,7 +50,7 @@
         },
         "envelope": 1,
         "frontend": {
-          "identity": "abcba821f53be0cf6eaca36f7cf965760fe3ab3912c356ee9682523fe41cb90d",
+          "identity": "669271dfe3fabc88891b619e53e1a04b5139d0e99ca9144bd06f085047055fec",
           "name": "clang"
         },
         "sources": {
@@ -58,9 +58,9 @@
             "artifact": {
               "bytes": 10238,
               "path": ".click/captures/fixture/signedness.cpp.click-cpp.json",
-              "sha256": "8b36bde7500153d37e925749ebdbcde7f363ccacf7a88b956cba4d9e22882f8a"
+              "sha256": "2d207748a827b571566272fd36bef0c0314fe5d2f7bedad4101e89a74438a699"
             },
-            "identity": "61e13b39baf8dbbae15f0f8d48b4418191fadc179adc93614ce6b8b4176d4866",
+            "identity": "2e24830955601adcdc533d86e7847e1230fceaba5cb59e2b47dfdef6f949ebe7",
             "inputs": {
               "$unit/signedness.cpp": "c044f21702be516d05f4c3cd1dec808f6348c72ffa5d125f04644287918d2e88"
             }

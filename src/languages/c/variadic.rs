@@ -25,19 +25,21 @@ pub(crate) const VARIABLE_ARGUMENT_TYPE: &str = "VarArg";
 pub const STDARG_MODULE: &str = "library/c/stdarg.click";
 
 /// The `VarArg` variant that holds an argument of each promoted type.
-const VARIANTS: [(&str, InterfaceType); 5] = [
-    ("Int", InterfaceType::Int32),
-    ("UInt", InterfaceType::UInt32),
-    (
-        "Long",
-        InterfaceType::Int64(crate::languages::c::syntax::LongRank::Long),
-    ),
-    (
-        "ULong",
-        InterfaceType::UInt64(crate::languages::c::syntax::LongRank::Long),
-    ),
-    ("CharPtr", InterfaceType::UInt8Pointer),
-];
+static VARIANTS: std::sync::LazyLock<[(&str, InterfaceType); 5]> = std::sync::LazyLock::new(|| {
+    [
+        ("Int", InterfaceType::Int32),
+        ("UInt", InterfaceType::UInt32),
+        (
+            "Long",
+            InterfaceType::Int64(crate::languages::c::syntax::LongRank::Long),
+        ),
+        (
+            "ULong",
+            InterfaceType::UInt64(crate::languages::c::syntax::LongRank::Long),
+        ),
+        ("CharPtr", InterfaceType::UInt8.ptr()),
+    ]
+});
 
 fn variable_argument_variants() -> Arc<[AlgebraicVariantType]> {
     VARIANTS

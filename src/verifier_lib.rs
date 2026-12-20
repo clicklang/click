@@ -20,7 +20,9 @@
 #![allow(clippy::arc_with_non_send_sync)]
 #![cfg_attr(all(test, feature = "fast-gate"), allow(dead_code, unused_imports))]
 
-use click_kernel::{id_hash, instrumentation, kernel, persistent};
+#[macro_use(interned)]
+extern crate click_kernel;
+use click_kernel::{NominalId, id_hash, instrumentation, kernel, persistent};
 use click_program::{languages, program_types, project, source};
 
 pub mod inputs;

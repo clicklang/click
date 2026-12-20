@@ -5,7 +5,7 @@ fn read_pointer(id: u64) -> Pointer {
     let cell = Address::symbolic(Variable(id));
     Pointer::from_read(
         Address::loaded_value(&memory, &cell),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
         &memory,
         &cell,
     )
@@ -15,7 +15,7 @@ fn read_pointer(id: u64) -> Pointer {
 fn a_full_pointer_equality_connects_a_read_bounds_to_owned_root_storage() {
     let _session = crate::kernel::VerificationSession::enter();
     let base = Address::new(AddressBase::Heap(981_000), AddressOffset::constant(0));
-    let stored = Pointer::new(base.clone(), ProgramType::Int32Pointer);
+    let stored = Pointer::new(base.clone(), ProgramType::Int32.ptr());
     let read = read_pointer(981_001);
     let held = crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 8);
     let before = PureFactContext::new().assume_condition_field(
@@ -47,7 +47,7 @@ fn a_full_pointer_equality_connects_a_read_bounds_to_owned_root_storage() {
 fn a_known_subobject_bounds_does_not_grant_root_storage_access() {
     let _session = crate::kernel::VerificationSession::enter();
     let base = Address::new(AddressBase::Heap(981_002), AddressOffset::constant(0));
-    let bounded = Pointer::new(base.clone(), ProgramType::Int32Pointer)
+    let bounded = Pointer::new(base.clone(), ProgramType::Int32.ptr())
         .with_bounds(Some(SubobjectBounds::constant(base.clone(), 4)));
     let read = read_pointer(981_003);
     let facts = PureFactContext::new().assume_condition_field(

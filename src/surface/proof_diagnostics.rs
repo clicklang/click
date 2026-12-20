@@ -1165,11 +1165,7 @@ mod tests {
         use crate::languages::interface::{ImportedParameter, InterfaceType};
 
         let variable = Variable(786_901);
-        let parameters = [ImportedParameter::new(
-            InterfaceType::Int32,
-            "input".into(),
-            None,
-        )];
+        let parameters = [ImportedParameter::new(InterfaceType::Int32, "input".into())];
         let arguments = [ProgramExpression::value(crate::kernel::int32(
             crate::kernel::StoredMachineTerm::variable(
                 crate::kernel::MachineIntegerType::Int32,
@@ -1189,7 +1185,6 @@ mod tests {
         let preferred = [ImportedParameter::new(
             InterfaceType::Int32,
             "loop_value".into(),
-            None,
         )];
         let mut labels = render::MemoryStateLabels::naming(crate::surface::ParameterBinding::new(
             &preferred, &arguments,

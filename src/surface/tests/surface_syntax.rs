@@ -251,7 +251,7 @@ fn parser_plain_char_sidecars_preserve_source_compatibility() {
     let signature = file.function_blocks()[0].signature();
     // A sidecar's plain `char` takes the default target's signedness.
     let plain = crate::languages::c::target::CTarget::SUPPORTED.plain_char();
-    assert_eq!(signature.return_type(), InterfaceType::CharPointer(plain));
+    assert_eq!(signature.return_type(), InterfaceType::Char(plain).ptr());
     assert_eq!(
         signature
             .parameters()
@@ -259,23 +259,23 @@ fn parser_plain_char_sidecars_preserve_source_compatibility() {
             .map(FunctionParameter::interface_type)
             .collect::<Vec<_>>(),
         vec![
-            InterfaceType::CharPointer(plain),
-            InterfaceType::UInt8Pointer,
-            InterfaceType::CharPointer(plain),
-            InterfaceType::CharPointerPointer(plain)
+            InterfaceType::Char(plain).ptr(),
+            InterfaceType::UInt8.ptr(),
+            InterfaceType::Char(plain).ptr(),
+            InterfaceType::Char(plain).ptr().ptr()
         ]
     );
     assert!(!click_types_compatible(
-        InterfaceType::CharPointer(plain),
-        InterfaceType::UInt8Pointer
+        InterfaceType::Char(plain).ptr(),
+        InterfaceType::UInt8.ptr()
     ));
     assert!(!click_types_compatible(
-        InterfaceType::CharPointerPointer(plain),
-        InterfaceType::UInt8PointerPointer
+        InterfaceType::Char(plain).ptr().ptr(),
+        InterfaceType::UInt8.ptr().ptr()
     ));
     assert!(click_types_compatible(
-        InterfaceType::CharArray(plain, 2),
-        InterfaceType::CharPointer(plain)
+        InterfaceType::Char(plain).array(2),
+        InterfaceType::Char(plain).ptr()
     ));
 }
 
@@ -337,7 +337,7 @@ fn parser_accepts_standard_c_type_spellings_in_sidecars() {
             .map(FunctionParameter::interface_type)
             .collect::<Vec<_>>(),
         vec![
-            InterfaceType::Int32Pointer,
+            InterfaceType::Int32.ptr(),
             InterfaceType::UInt8,
             InterfaceType::Int32,
             InterfaceType::UInt8,
@@ -758,7 +758,7 @@ fn parses_expanded_typed_loads_and_old_loadability() {
         &premises[1],
         SyntaxProposition::Comparison {
             left: SyntaxTerm::ProgramExpression(ProgramExpression::TypedLoad {
-                value_type: ProgramType::Int32Pointer,
+                value_type: ProgramType::Pointer(interned!(ProgramType::Int32)),
                 ..
             }),
             operator: ComparisonOperator::Equal,
@@ -875,10 +875,8 @@ fn parses_checked_signature_and_contract_clauses() {
     assert_eq!(
         function.signature().parameters(),
         &[FunctionParameter {
-            click_type: ClickType::Program(InterfaceType::Int32Pointer),
+            click_type: ClickType::Program(InterfaceType::Int32.ptr()),
             name: "p".to_string(),
-            struct_name: None,
-            function_pointer_signature: None,
             constant: false,
             pointee_constant: false,
             reference: false,
@@ -983,8 +981,6 @@ fn parses_pure_theorem_definition() {
         &[FunctionParameter {
             click_type: ClickType::Program(InterfaceType::Int32),
             name: "x".to_string(),
-            struct_name: None,
-            function_pointer_signature: None,
             constant: false,
             pointee_constant: false,
             reference: false,
@@ -1038,7 +1034,7 @@ fn parses_c_function_pointer_type_in_pure_theorem_parameter() {
     let parameter = &file.theorem_definitions()[0].parameters()[0];
     assert!(matches!(
         parameter.interface_type(),
-        InterfaceType::FunctionPointer(_)
+        InterfaceType::Pointer(interned!(InterfaceType::Function(_)))
     ));
     let signature = parameter
         .function_pointer_signature()
@@ -1051,12 +1047,12 @@ fn parses_c_function_pointer_type_in_pure_theorem_parameter() {
     );
     assert_eq!(
         signature.parameters()[1].interface_type(),
-        InterfaceType::Int32Pointer
+        InterfaceType::struct_type("item").ptr()
     );
     assert_eq!(signature.parameters()[1].struct_name(), Some("item"));
     assert_eq!(
         signature.parameters()[2].interface_type(),
-        InterfaceType::UInt8Pointer
+        InterfaceType::UInt8.ptr()
     );
     assert!(signature.parameters()[2].pointee_is_constant());
 
@@ -2112,7 +2108,7 @@ fn surface_synthesis_prefers_struct_field_places_to_typed_loads() {
     let data_field = owner.offset_by_bytes(8);
     let version = state
         .program_point()
-        .unchanged_since(&data_field, ProgramType::Int32Pointer.byte_width())
+        .unchanged_since(&data_field, ProgramType::Int32.ptr().byte_width())
         .unwrap();
     let first_data_cell = crate::kernel::Load::at(version, &data_field).address();
     let proposition = Proposition::condition_is(
@@ -2672,7 +2668,7 @@ fn parses_resource_relation_propositions() {
             kind: ResourceKind::Composite,
             parameter_types,
             ..
-        } if parameter_types == &[InterfaceType::Int32Pointer, InterfaceType::Int32]
+        } if parameter_types == &[InterfaceType::Int32.ptr(), InterfaceType::Int32]
     ));
 }
 
@@ -2732,7 +2728,7 @@ fn deduce_premises_retain_declared_resource_argument_types() {
         SyntaxProposition::Separate {
             left: ResourceSubject::Declared { parameter_types, .. },
             ..
-        } if parameter_types == &[InterfaceType::Int32Pointer]
+        } if parameter_types == &[InterfaceType::Int32.ptr()]
     ));
 }
 
@@ -2775,10 +2771,8 @@ fn parses_array_parameter_signature_as_pointer() {
     assert_eq!(
         function.signature().parameters(),
         &[FunctionParameter {
-            click_type: ClickType::Program(InterfaceType::Int32Pointer),
+            click_type: ClickType::Program(InterfaceType::Int32.ptr()),
             name: "p".to_string(),
-            struct_name: None,
-            function_pointer_signature: None,
             constant: false,
             pointee_constant: false,
             reference: false,
@@ -2804,10 +2798,8 @@ fn parses_pilot_struct_pointer_signature_and_field_load() {
     assert_eq!(
         function.signature().parameters(),
         &[FunctionParameter {
-            click_type: ClickType::Program(InterfaceType::Int32Pointer),
+            click_type: ClickType::Program(InterfaceType::struct_type("json_object").ptr()),
             name: "obj".to_string(),
-            struct_name: Some("json_object".to_string()),
-            function_pointer_signature: None,
             constant: false,
             pointee_constant: false,
             reference: false,
@@ -2824,13 +2816,11 @@ fn parses_pilot_struct_pointer_signature_and_field_load() {
                 start: ProgramExpression::value(int32(0)),
                 end: ProgramExpression::value(int32(1)),
                 surface: ContractSegmentSurface::Field {
-                    value_bytes: None,
                     base: Some(Box::new(SyntaxTerm::ProgramExpression(
                         ProgramExpression::Variable(("obj".to_string()).into())
                     ))),
                     name: "ref_count".to_string(),
-                    element_width: None,
-                    element_type: None,
+                    ty: None,
                 },
             },
         }]
@@ -2951,9 +2941,9 @@ fn nested_field_segments_keep_the_terminal_field_offset() {
         assert!(matches!(
             segment.base,
             ProgramExpression::TypedLoad {
-                value_type: ProgramType::Int32Pointer,
+                value_type,
                 ..
-            }
+            } if value_type == ProgramType::struct_type("leaf").ptr()
         ));
     }
 
@@ -3004,10 +2994,15 @@ fn parses_struct_object_segments_without_exposing_layout_cells() {
         "*owner"
     );
     assert_eq!(segment.start, ProgramExpression::value(int32(0)));
-    assert_eq!(segment.end, ProgramExpression::value(int32(4)));
+    assert_eq!(segment.end, ProgramExpression::value(int32(1)));
+    assert_eq!(segment.cell_width(), Some(16));
+    assert_eq!(
+        segment.cell_type(),
+        Some(crate::kernel::ProgramType::struct_type("vector"))
+    );
     assert!(matches!(
         &segment.surface,
-        ContractSegmentSurface::Object(object) if object.name == "vector"
+        ContractSegmentSurface::Object(object) if object.layout.record_type() == Some(InterfaceType::struct_type("vector"))
     ));
 }
 
@@ -3102,13 +3097,11 @@ fn parses_pilot_struct_field_owned_segment() {
             start: ProgramExpression::value(int32(0)),
             end: ProgramExpression::value(int32(1)),
             surface: ContractSegmentSurface::Field {
-                value_bytes: None,
                 base: Some(Box::new(SyntaxTerm::ProgramExpression(
                     ProgramExpression::Variable(("obj".to_string()).into())
                 ))),
                 name: "ref_count".to_string(),
-                element_width: None,
-                element_type: None,
+                ty: None,
             },
         }
     );
@@ -3660,32 +3653,49 @@ fn typed_loads_lower_and_raise_back_to_the_same_term() {
         ("load<Bool>(p)", (ProgramType::Bool, false, false)),
         ("load<float>(p)", (ProgramType::Float32, false, false)),
         ("load<double>(p)", (ProgramType::Float64, false, false)),
-        ("load<void*>(p)", (ProgramType::VoidPointer, false, false)),
+        ("load<void*>(p)", (ProgramType::Void.ptr(), false, false)),
         (
             "load<Pointer>(p)",
-            (ProgramType::OpaquePointer, false, false),
+            (ProgramType::Opaque.ptr(), false, false),
         ),
-        ("load<int32*>(p)", (ProgramType::Int32Pointer, false, false)),
+        (
+            "load<Pointer*>(p)",
+            (ProgramType::Opaque.ptr().ptr(), false, false),
+        ),
+        (
+            "load<union payload**>(p)",
+            (ProgramType::union_type("payload").ptr().ptr(), false, false),
+        ),
+        (
+            "load<struct node***>(p)",
+            (
+                ProgramType::struct_type("node").ptr().ptr().ptr(),
+                false,
+                false,
+            ),
+        ),
+        ("load<int32*>(p)", (ProgramType::Int32.ptr(), false, false)),
         (
             "load<uint8**>(p)",
-            (ProgramType::UInt8PointerPointer, false, false),
+            (ProgramType::UInt8.ptr().ptr(), false, false),
         ),
         (
             "load<const uint8*>(p)",
-            (ProgramType::UInt8Pointer, false, true),
+            (ProgramType::UInt8.ptr(), false, true),
         ),
         ("load<volatile int32>(p)", (ProgramType::Int32, true, false)),
         (
             "load<int32 (*)(int32, uint8*)>(p)",
             (
-                ProgramType::FunctionPointer(ProgramType::qualified_function_pointer_signature(
+                ProgramType::Function(ProgramType::qualified_function_pointer_signature(
                     ProgramType::Int32,
                     false,
                     &[
                         (ProgramType::Int32, false),
-                        (ProgramType::UInt8Pointer, false),
+                        (ProgramType::UInt8.ptr(), false),
                     ],
-                )),
+                ))
+                .ptr(),
                 false,
                 false,
             ),
@@ -3711,12 +3721,7 @@ fn typed_loads_lower_and_raise_back_to_the_same_term() {
         let (_, relowered) = lowered_load(&raised);
         assert_eq!(relowered, lowered, "lowering the raised `{raised}`");
     }
-    for refused in [
-        "load<const int32>(p)",
-        "load<void>(p)",
-        "load<Pointer*>(p)",
-        "load<pointer>(p)",
-    ] {
+    for refused in ["load<const int32>(p)", "load<void>(p)", "load<pointer>(p)"] {
         assert!(
             parser::parse_file_items(&format!(
                 "function read(p: uint64*) -> Integer {{ {refused} }}"
@@ -3748,7 +3753,7 @@ fn an_untyped_pointer_cast_lowers_and_raises_back_to_the_same_term() {
     assert!(matches!(
         lowered,
         ProgramExpression::Cast {
-            target_type: ProgramType::OpaquePointer,
+            target_type: ProgramType::Pointer(interned!(ProgramType::Opaque)),
             ..
         }
     ));
@@ -3776,7 +3781,7 @@ fn selected_memory_load_keeps_the_written_pointer_and_qualifiers() {
         &read,
         SyntaxTerm::MemoryLoad {
             pointer,
-            value_type: ProgramType::UInt8Pointer,
+            value_type: ProgramType::Pointer(interned!(ProgramType::UInt8)),
             volatile: false,
             pointee_constant: true,
         } if matches!(pointer.as_ref(), SyntaxTerm::Old(_))
@@ -4219,14 +4224,8 @@ fn a_rust_sidecar_states_its_signature_in_rust_syntax() {
             .map(|parameter| (parameter.name().to_string(), parameter.interface_type()))
             .collect::<Vec<_>>(),
         [
-            (
-                "bytes".to_string(),
-                InterfaceType::Slice(crate::kernel::SliceElement::UInt8)
-            ),
-            (
-                "out".to_string(),
-                InterfaceType::Slice(crate::kernel::SliceElement::UInt32)
-            ),
+            ("bytes".to_string(), InterfaceType::UInt8.slice().ptr()),
+            ("out".to_string(), InterfaceType::UInt32.slice().ptr()),
         ],
     );
     // The slice is one value, so pointer arithmetic on its bare name is
@@ -4360,7 +4359,7 @@ fn a_rust_sidecar_states_its_signature_in_rust_syntax() {
         parser::parse_with_layouts_and_aggregate_objects(
             &source,
             parser::ProgramLayouts {
-                local_struct_pointers: functions
+                function_locals: functions
                     .iter()
                     .map(|name| ((*name).to_string(), parser::FunctionLocals::default()))
                     .collect(),
@@ -4408,21 +4407,50 @@ fn a_rust_sidecar_states_its_signature_in_rust_syntax() {
         let error = parser::parse(source).expect_err("the impl block is refused");
         assert!(error.message.contains(expected), "{source}: {error:?}");
     }
-    // A reference to an array is the pointer to its first element.
+    // A Rust array reference retains the bound. Only the indexed
+    // expression projects to the first element. A C pointer has no bound.
+    let rust = parser::parse(
+        "verifying \"arrays.rs\"; fn first(bytes: &[u8; 4], words: &mut [u32; 1 + 2]) -> u8 { \
+         views bytes[0..4]; ensures result == bytes[0]; }",
+    )
+    .expect("the Rust spelling parses");
+    let c = parser::parse(
+        "verifying \"arrays.c\"; uint8 first(const uint8* bytes, uint32* words) { \
+         views bytes[0..4]; ensures result == bytes[0]; }",
+    )
+    .expect("the C spelling parses");
+    let first = &rust.function_blocks()[0];
+    let c_first = &c.function_blocks()[0];
+    for (index, element, bound, constant) in [
+        (0, InterfaceType::UInt8, 4, true),
+        (1, InterfaceType::UInt32, 3, false),
+    ] {
+        let reference = &first.signature().parameters()[index];
+        let pointer = &c_first.signature().parameters()[index];
+        assert_eq!(reference.interface_type(), element.array(bound).ptr());
+        assert_eq!(pointer.interface_type(), element.ptr());
+        assert_eq!(reference.pointee_is_constant(), constant);
+        assert_eq!(pointer.pointee_is_constant(), constant);
+    }
     assert_eq!(
-        parser::parse(
-            "verifying \"arrays.rs\"; fn first(bytes: &[u8; 4], words: &mut [u32; 1 + 2]) -> u8 { \
-             views bytes[0..4]; ensures result == bytes[0]; }"
-        )
-        .expect("the Rust spelling parses")
-        .function_blocks(),
-        parser::parse(
-            "verifying \"arrays.c\"; uint8 first(const uint8* bytes, uint32* words) { \
-             views bytes[0..4]; ensures result == bytes[0]; }"
-        )
-        .expect("the C-shaped spelling parses")
-        .function_blocks(),
+        first.signature().return_type(),
+        c_first.signature().return_type()
     );
+    let Ensure::Proposition(SyntaxProposition::Comparison {
+        right: SyntaxTerm::Index(base, _),
+        ..
+    }) = first.ensures()[0].ensure()
+    else {
+        panic!("expected a subscript");
+    };
+    assert!(matches!(
+        base.as_ref(),
+        SyntaxTerm::ProgramExpression(ProgramExpression::Cast {
+            target_type,
+            integer_mode: crate::kernel::IntegerCastMode::PointerCoercion,
+            ..
+        }) if *target_type == ProgramType::UInt8.ptr()
+    ));
     // `as` before anything but a scalar type is not a cast.
     parser::parse("verifying \"add.c\"; int32 add(int32 a) { ensures result == a; }")
         .expect("a C sidecar is unchanged");
@@ -4485,7 +4513,7 @@ fn memory_ranges_use_fields_or_correctly_scaled_source_elements() {
         AddressOffset::constant(0),
     );
     let arguments = [ProgramExpression::value(ProgramValue::Pointer(
-        Pointer::new(base.clone(), ProgramType::Int32Pointer),
+        Pointer::new(base.clone(), ProgramType::Int32.ptr()),
     ))];
     for (low, high, width, expected) in [
         (0, 2, 4, "{p->head, p->inner.a}"),
@@ -5212,15 +5240,36 @@ fn a_rust_reference_to_a_box_reads_through_the_box() {
         ensures result == b.value; }",
     )
     .expect("a reference to a box parses");
-    let lowered =
-        |file: &crate::surface::ClickFile| format!("{:?}", file.function_blocks()[0].ensures());
-    let rust = lowered(&rust);
-    for read in [
-        "base: ProgramExpression(Variable(Named(\"b\")))",
-        "TypedLoad { pointer: Subobject { pointer: Load(Variable(Named(\"b\"))), width: 4 }, value_type: UInt32",
-    ] {
-        assert!(rust.contains(read), "{rust}");
-    }
+    let Ensure::Proposition(SyntaxProposition::Comparison {
+        right:
+            SyntaxTerm::Field {
+                base,
+                field,
+                lowered:
+                    ProgramExpression::TypedLoad {
+                        pointer,
+                        value_type,
+                        ..
+                    },
+                ..
+            },
+        ..
+    }) = rust.function_blocks()[0].ensures()[0].ensure()
+    else {
+        panic!("expected a typed field read");
+    };
+    assert_eq!(field, "value");
+    assert_eq!(*value_type, ProgramType::UInt32);
+    let SyntaxTerm::ProgramExpression(binding @ ProgramExpression::Variable(name)) = base.as_ref()
+    else {
+        panic!("expected the box reference");
+    };
+    assert_eq!(name.named(), Some("b"));
+    assert!(matches!(
+        pointer.as_ref(),
+        ProgramExpression::Subobject { pointer, width: 4 }
+            if matches!(pointer.as_ref(), ProgramExpression::Load(value) if value.as_ref() == binding)
+    ));
 }
 
 /// A crate trait's `function`s are its object's fields: the object is a

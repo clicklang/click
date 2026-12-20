@@ -458,7 +458,7 @@ fn pointer_operand_substitution_scales_a_selected_index_without_opening_the_word
             AddressBase::Symbolic(variable),
             scaled_int32_root(index.clone(), 4),
         ),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     );
     let exports = KernelTermExport::machine_export_count();
     let mut rewrite = TermRewrite::for_pointer_variable(variable, &replacement);

@@ -61,7 +61,7 @@ fn logical_enum_read_uses_the_recorded_local_store() {
         point: SpecPoint::Current,
         pointer: Box::new(SpecExpression::value(ProgramValue::typed_pointer(
             slot,
-            ProgramType::PointerTo(crate::kernel::Pointee::Parameter(parameter)),
+            ProgramType::Parameter(parameter).ptr(),
         ))),
         value_type,
         exact: false,
@@ -894,7 +894,7 @@ fn pure_pointer_result_preserves_type_and_unsupported_results_are_explicit() {
         error.contains("invalid result type") && error.contains("Void"),
         "{error}"
     );
-    for result_type in [ProgramType::Int32Pointer, ProgramType::VoidPointer] {
+    for result_type in [ProgramType::Int32.ptr(), ProgramType::Void.ptr()] {
         let expression = SpecExpression::PureFunctionApplication {
             call: crate::kernel::SpecPureCall::fixture(
                 "select".into(),
@@ -1058,7 +1058,8 @@ fn nominal_pointer_constructor_matches_preserve_the_checked_payload() {
     use crate::kernel::effective_type::{CAccessClass, CStructClass};
     use std::sync::Arc;
     let class = CAccessClass::Struct(CStructClass::opaque("node"));
-    let field_type = AlgebraicValueType::ObjectPointer(ProgramType::Int32Pointer, class.clone());
+    let field_type =
+        AlgebraicValueType::ObjectPointer(ProgramType::struct_type("node").ptr(), class.clone());
     let arguments = vec![field_type.clone()];
     let variants: Arc<[AlgebraicVariantType]> = vec![AlgebraicVariantType {
         name: "At".to_string(),
@@ -1076,9 +1077,11 @@ fn nominal_pointer_constructor_matches_preserve_the_checked_payload() {
     ] {
         let missing_domain = actual_class.is_none();
         let kept_path = missing_domain || actual_class.as_ref() == Some(&class);
-        let payload =
-            ProgramValue::typed_pointer(Address::symbolic(Variable(44)), ProgramType::Int32Pointer)
-                .with_pointer_object_class(actual_class);
+        let payload = ProgramValue::typed_pointer(
+            Address::symbolic(Variable(44)),
+            ProgramType::struct_type("node").ptr(),
+        )
+        .with_pointer_object_class(actual_class);
         let typed_payload = payload
             .clone()
             .with_pointer_object_class(Some(class.clone()));

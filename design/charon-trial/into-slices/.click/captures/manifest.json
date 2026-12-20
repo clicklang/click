@@ -6,7 +6,7 @@
       "lock": {
         "envelope": 1,
         "frontend": {
-          "identity": "df7480f0d0ff533c4239edccb00ca77727d5743387aaa485ac5aff933eabca9c",
+          "identity": "f05741721185af4fd7c0a3de38c4d1c6c289652eff909c4b7a2d8a99d0e050a8",
           "name": "charon"
         },
         "rust": {
@@ -15,7 +15,7 @@
             "compiler_commit": "923c95cdf5ba65cea505aa2ea829f578e1506ed8",
             "extractor_revision": "5d6b812e5f77dbf3d7f66c21b9b57091f0e084cb",
             "extractor_version": "0.1.279",
-            "profile": "cd1ca7859f005e20d5211850322a37059b3c50e734584f64d53d513b0210fe76"
+            "profile": "cb500cb9b084542e0d034cde8112f921611fad8feaac4d84490631925567d737"
           },
           "schema": 9,
           "source": "f3ca32a39417d4217e20537e3ca0876cba48220f6ab7fbce051a4693bcadfd83"
@@ -27,7 +27,7 @@
               "path": ".click/captures/iteration/iteration.rs.ullbc",
               "sha256": "3705318c4c46e9c57e9e95b4443081ae7ad81b7f076f0a5f4694dedfce53fbe6"
             },
-            "identity": "4db9bdcd1545f951e7182e9126683e0561588fd4eebd04c0c19dc2863933306e",
+            "identity": "38661c19b004e97f2028e364b35f05d7b2baca7068e780486f0d097affeb850a",
             "inputs": {
               "iteration.rs": "f3ca32a39417d4217e20537e3ca0876cba48220f6ab7fbce051a4693bcadfd83"
             }
@@ -41,7 +41,7 @@
       "lock": {
         "envelope": 1,
         "frontend": {
-          "identity": "df7480f0d0ff533c4239edccb00ca77727d5743387aaa485ac5aff933eabca9c",
+          "identity": "f05741721185af4fd7c0a3de38c4d1c6c289652eff909c4b7a2d8a99d0e050a8",
           "name": "charon"
         },
         "rust": {
@@ -50,7 +50,7 @@
             "compiler_commit": "923c95cdf5ba65cea505aa2ea829f578e1506ed8",
             "extractor_revision": "5d6b812e5f77dbf3d7f66c21b9b57091f0e084cb",
             "extractor_version": "0.1.279",
-            "profile": "cd1ca7859f005e20d5211850322a37059b3c50e734584f64d53d513b0210fe76"
+            "profile": "cb500cb9b084542e0d034cde8112f921611fad8feaac4d84490631925567d737"
           },
           "schema": 9,
           "source": "87313cbf3b3ffa154117f7b1232acc9bc291fa35ce79e88aa791bc21d9819d62"
@@ -62,7 +62,7 @@
               "path": ".click/captures/sum/sum.rs.ullbc",
               "sha256": "d73bc064e215c147ac6810d4f51099d2dafc213ca80770d3c49f92e12377e5bf"
             },
-            "identity": "1fda4ac7a51edfcc904379b652bc654b18c28c960428b86ae6ac0d5a95101e0b",
+            "identity": "f7f7b19b1c69d61694dc7d2a247a3fe8f02ebb31a2dd581ee54f5f12c3174429",
             "inputs": {
               "sum.rs": "87313cbf3b3ffa154117f7b1232acc9bc291fa35ce79e88aa791bc21d9819d62"
             }

@@ -183,7 +183,7 @@ fn evidence_attachment_work_is_independent_of_unrelated_pointers() {
             address.clone(),
             address.clone(),
             ArrayObject::opaque(Some(address)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         )
     };
     let mut costs = Vec::new();

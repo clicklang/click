@@ -113,7 +113,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                 up: g, word: p->__rb_parent_color, color: Color::Red
             });
             let grand_word = fold(sized_rotation_entry_word(g), {
-                up: 0 as (int32*), word: g->__rb_parent_color, color: Color::Black
+                up: 0u64 as (struct rb_node*), word: g->__rb_parent_color, color: Color::Black
             });
             step(); step(); step(); step();
             unfold(parent_word);
@@ -202,7 +202,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                         rewrite(color_bit(Color::Black), 1); close();
                     }
                     let rotating_word = fold(sized_rotation_entry_word(g), {
-                        up: 0 as (int32*), word: 1u64, color: Color::Black
+                        up: 0u64 as (struct rb_node*), word: 1u64, color: Color::Black
                     });
                     step(); step(); step(); step(); step(); step();
                     have gparent == g by close();
@@ -220,10 +220,10 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     have gparent->rb_left == parent by { close(); }
                     step(); step(); step(); // Skip the inner rotation.
                     have gparent->rb_right == 0 by close();
-                    let grand_sibling = fold(sized_rotation_saved_link(&gparent->rb_right), { child: 0 as (int32*) });
+                    let grand_sibling = fold(sized_rotation_saved_link(&gparent->rb_right), { child: 0u64 as (struct rb_node*) });
                     step(); // Replace the grandparent's child link.
                     have gparent->rb_left == 0 by { close(); }
-                    let grand_middle = fold(sized_rotation_saved_link(&gparent->rb_left), { child: 0 as (int32*) });
+                    let grand_middle = fold(sized_rotation_saved_link(&gparent->rb_left), { child: 0u64 as (struct rb_node*) });
                     step(); // Link the demoted grandparent to the promoted parent.
                     have parent->rb_right == gparent by close();
                     have p->rb_right == g by {

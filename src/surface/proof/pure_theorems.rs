@@ -123,7 +123,9 @@ pub(in crate::surface) fn verify_theorem_definition(
         .parameters()
         .iter()
         .filter_map(|parameter| match parameter.click_type() {
-            ClickType::Program(InterfaceType::ParameterPointer(element)) => Some(element.name()),
+            ClickType::Program(InterfaceType::Pointer(
+                interned!(InterfaceType::Parameter(element)),
+            )) => Some(element.name()),
             _ => None,
         })
         .collect::<BTreeSet<_>>();
@@ -133,7 +135,7 @@ pub(in crate::surface) fn verify_theorem_definition(
         .map(|name| {
             (
                 name.clone(),
-                generics::TypeArgument::from(if pointer_elements.contains(name.as_str()) {
+                if pointer_elements.contains(name.as_str()) {
                     ClickType::Program(InterfaceType::Parameter(
                         crate::kernel::TypeParameterName::intern(name),
                     ))
@@ -143,7 +145,7 @@ pub(in crate::surface) fn verify_theorem_definition(
                         name: name.clone(),
                         arguments: Vec::new(),
                     })
-                }),
+                },
             )
         })
         .collect();
@@ -164,10 +166,7 @@ pub(in crate::surface) fn verify_theorem_definition(
     let mut verified = Vec::new();
     for index_type in index_types {
         let mut instance = substitution.clone();
-        instance.insert(
-            index_parameter.to_string(),
-            generics::TypeArgument::from(ClickType::Program(index_type)),
-        );
+        instance.insert(index_parameter.to_string(), ClickType::Program(index_type));
         verified.extend(instantiate(&instance)?);
     }
     Ok(verified)
@@ -339,7 +338,7 @@ impl PureTheoremContext {
                     (SyntaxTerm::Binding(name.clone()), witness)
                 }
                 Some(crate::surface::lowering::ContractLetKind::Native(Some(
-                    ref declared @ (ClickType::Program(_) | ClickType::CObjectPointer { .. }),
+                    ref declared @ ClickType::Program(_),
                 ))) => {
                     let interface_type = declared
                         .interface_type()
@@ -1016,24 +1015,22 @@ fn theorem_symbolic_value(
 /// whole input of [`theorem_parameter_pointer`] besides that variable.
 /// `None` for a parameter whose value is not such a pointer.
 fn theorem_parameter_pointer_shape(interface_type: InterfaceType) -> Option<(ProgramType, i64)> {
-    Some(match interface_type {
-        InterfaceType::VoidPointer | InterfaceType::VoidPointerPointer | InterfaceType::Pointer => {
-            (interface_type.to_kernel_type(), 1)
-        }
+    let element = match interface_type {
+        InterfaceType::Pointer(t) | InterfaceType::Array(t, _) => t.get(),
+        _ => return None,
+    };
+    match element {
+        InterfaceType::Function(_)
+        | InterfaceType::Parameter(_)
+        | InterfaceType::Str
+        | InterfaceType::Slice(_) => None,
         // Plain char parameters always use unsigned bytes at this boundary.
-        InterfaceType::CharPointer(_) | InterfaceType::CharArray(_, _) => {
-            (ProgramType::UInt8Pointer, 1)
+        InterfaceType::Char(_) => Some((ProgramType::UInt8.ptr(), 1)),
+        element => {
+            let ty = element.to_kernel_type().ptr();
+            Some((ty, i64::from(ty.pointee_width().unwrap_or(1))))
         }
-        InterfaceType::PointerArray(_, _, _) => (interface_type.to_kernel_type(), 8),
-        InterfaceType::ParameterPointer(_) => return None,
-        _ => {
-            let element = interface_type.pointee_type()?;
-            (
-                element.pointer_type()?.to_kernel_type(),
-                i64::from(element.to_kernel_type().byte_width()),
-            )
-        }
-    })
+    }
 }
 
 fn theorem_parameter_pointer(
@@ -1113,7 +1110,7 @@ pub(in crate::surface) fn pure_theorem_array_refs(
         .iter()
         .filter_map(|parameter| {
             let interface_type = parameter.click_type().interface_type()?;
-            let element_type = click_array_element_type(interface_type)?;
+            let element_type = interface_type.to_kernel_type().subscript_type()?;
             let pointer = values.get_retained(parameter.name())?.pointer_address()?;
             Some((
                 parameter.name().to_string(),
@@ -1136,26 +1133,9 @@ pub(super) fn theorem_native_parameter_types(
         .parameters()
         .iter()
         .filter_map(|parameter| {
-            // A pointer to a declared struct is an object of that struct.
-            let click_type = match (
-                parameter.click_type_with_object_class(),
-                parameter.struct_name(),
-            ) {
-                (ClickType::Program(interface_type), Some(struct_name))
-                    if interface_type.is_pointer() =>
-                {
-                    ClickType::CObjectPointer {
-                        interface_type,
-                        struct_name: struct_name.to_string(),
-                    }
-                }
-                (click_type, _) => click_type,
-            };
-            matches!(
-                click_type,
-                ClickType::Program(_) | ClickType::CObjectPointer { .. }
-            )
-            .then(|| (parameter.name().to_string(), click_type))
+            let click_type = parameter.click_type().clone();
+            matches!(click_type, ClickType::Program(_))
+                .then(|| (parameter.name().to_string(), click_type))
         })
         .collect()
 }
@@ -1650,7 +1630,7 @@ fn verify_contract_refinement_theorem(
         if parameter.name() != binding
             || !matches!(
                 parameter.interface_type(),
-                InterfaceType::FunctionPointer(_)
+                InterfaceType::Pointer(interned!(InterfaceType::Function(_)))
             )
         {
             return Err(ClickError::new(format!(
@@ -1846,7 +1826,6 @@ fn verify_contract_refinement_theorem(
             crate::languages::interface::ImportedParameter::new(
                 parameter.interface_type(),
                 parameter.name().to_string(),
-                parameter.struct_name().map(str::to_string),
             )
         })
         .collect::<Vec<_>>();
@@ -3330,7 +3309,7 @@ mod tests {
         let selected_point = state.program_point();
         let pointer_address =
             Address::loaded_value_at(&selected_point, &Address::symbolic(Variable(997_108)));
-        let pointer = Pointer::new(pointer_address.clone(), ProgramType::Int32Pointer);
+        let pointer = Pointer::new(pointer_address.clone(), ProgramType::Int32.ptr());
         let root = KernelTerm::retained_pointer_read(&pointer).expect("selected pointer read");
         let mut values = ProgramValueBindings::new();
         values.insert_retained("a".into(), ExecutionValue::Shared(root.clone()));
@@ -4864,8 +4843,8 @@ fn constant_integer(expression: &SyntaxTerm) -> Option<(i128, Option<ConstantTyp
             }
             let pointer = base.pointer_literal()?;
             let signed = match pointer.program_type() {
-                ProgramType::UInt8Pointer => false,
-                ProgramType::Int8Pointer => true,
+                ProgramType::Pointer(interned!(ProgramType::UInt8)) => false,
+                ProgramType::Pointer(interned!(ProgramType::Int8)) => true,
                 _ => return None,
             };
             let address = pointer.address();

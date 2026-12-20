@@ -134,7 +134,7 @@ mod tests {
             );
             assert_eq!(format.signed_of_width().bits(), format.bits());
             let ty = format.program_type();
-            assert_eq!(format.name(), ty.spelling());
+            assert_eq!(format.name(), crate::kernel::program_type_spelling(ty));
             assert_eq!(MachineIntegerType::from_program_type(ty), Some(format));
             let domain = Sort::for_program_value(ty).unwrap();
             assert_eq!(domain, Sort::ProgramInteger(format));

@@ -240,6 +240,14 @@ their `void *` parameters without source-level byte casts. Lowering supplies
 the byte view their contracts use, retaining pointer provenance, subobject
 bounds and qualifiers. For example, `memcpy(&out, &value, sizeof(out))` copies
 a scalar's representation directly (`mdtests/memcpy_typed_scalar_arguments.md`).
+
+Taking `&p` for a pointer parameter `p` selects its local pointer slot.
+`memcpy(&copy, &p, sizeof(copy))` preserves the pointer's declared target,
+bounds and allocation identity. The caller still needs permission to read
+the target. Overwriting `p` through `&p` changes the parameter inside the
+function. Copying only part of the pointer into an unwritten slot leaves
+no usable pointer there. See `mdtests/memcpy_record_pointer_parameter.md`
+and `mdtests/memcpy_partial_record_pointer_parameter.md`.
 The ordinary ownership, initialized-source, separation and destination-write
 requirements still apply.
 
@@ -355,10 +363,11 @@ through two calls to a pointer-taking helper without resetting the state.
 - Pointer-to-pointer forms for all modeled scalar widths, such as `int32**`
   and `uint64**`, including `float**` and `double**`.
 - Pointer-to-pointer forms for named struct pointers, such as `struct node**`.
-  The Click's C front end retains the struct tag alongside the existing eight-byte
-  pointer-cell ABI, so assignments through the cell reject pointers to a
-  different struct type. File-scope struct pointers and pointer-valued
-  function returns retain the same tag metadata.
+  Reading the eight-byte cell through a `struct node **` produces a
+  `struct node *`. The pointee type includes the tag even if the definition
+  is still incomplete. Assigning a pointer to another struct through this
+  cell fails type checking. A global, a field or a function result preserves
+  the same type.
 - Function parameters written as a modeled scalar array, such as `int16 p[]`,
   `uint32 p[3]`, `uint64 p[]`, or `double p[]`, plus pointer arrays such as
   `int64* p[]`, lowered like C array parameters to pointers.
@@ -619,6 +628,13 @@ qualification, and that qualification governs writes through it
 Click does not refuse a conversion that adds a deeper qualifier, although C
 requires a cast for one.
 
+An array parameter adjusts to a pointer to its first element. For example,
+`struct node *children[2]` has type `struct node **`, and
+`struct node *const children[2]` makes the slots read-only. Click rejects
+`const struct node *children[2]` because adjustment would push the qualifier
+beyond the first pointer level.
+
+<!-- verified-example: mdtests/array_of_node_pointers.md -->
 <!-- verified-example: mdtests/const_callback_return.md -->
 <!-- verified-example: mdtests/const_callback_contract.md -->
 <!-- verified-example: mdtests/const_callback_field.md -->
@@ -1043,8 +1059,15 @@ Supported C surface includes:
   row's own bounds. Row offsets use modeled integers up to 32 bits
 <!-- verified-example: mdtests/c_local_row_pointer.md -->
 <!-- verified-example: mdtests/c_local_row_pointer_offset.md -->
-- one-dimensional array parameters of supported structs, with `items[i].field`
-  accesses using the complete ABI struct stride
+- one-dimensional array parameters of supported structs. Both
+  `items[i].field` and `(items + i)->field` use the record's full ABI
+  stride, including padding. After parameter adjustment, `items->field`
+  and `items[0].field` designate the same field. A bare `items[i]` denotes
+  the record. To read a scalar in a contract, select a field explicitly.
+<!-- verified-example: mdtests/adjusted_record_parameter.md -->
+<!-- verified-example: mdtests/struct_array_offset_pointee.md -->
+<!-- verified-example: mdtests/struct_subscript_value.md -->
+<!-- verified-example: mdtests/struct_subscript_first_word.md -->
 - heap arrays of supported structs, allocated with `malloc` or `calloc` using
   `count * sizeof(struct T)` and resized with bounded `realloc`; indexed
   `items[i].field` accesses use the complete ABI struct stride
@@ -1633,9 +1656,11 @@ scalar arrays use nested positional initializer groups, preserve their
 declared shape, and flatten indexes row-major into the same stable element
 block. Extern and tentative definitions must agree on every complete
 dimension; an omitted outer dimension must retain compatible inner bounds.
-All
-scalar arrays expose their array-to-pointer address for indexed expressions and
-contract footprints; contract ranges refer to the flattened storage block.
+For `int32 matrix[2][3]`, the array name decays to a pointer to the first
+three-element row. Moving by one row advances twelve bytes. A complete
+subscript `matrix[i][j]` selects the cell at offset `3*i + j` in units of
+four bytes. A contract range over the same array also counts cells, so
+`owns matrix[0..6]` covers both rows.
 Fixed-size one-dimensional arrays of supported scalar-field structs use the
 same stable linkage and ABI-sized element stride; incomplete, non-literal,
 or dynamically initialized arrays are not supported. An external
@@ -2627,11 +2652,11 @@ declared precondition. Existing inline `extern` blocks in sidecars still
 describe the same assumption during the migration.
 
 An `extern` contract may name the program's externally linked file-scope
-objects, as a verified function's contract does; a file-scope `static`
-belongs to its own translation unit and is not visible to it. A clause reads
-such an object at the call, as it reads a parameter, so a caller proves a
-requirement on it there
-(`mdtests/an_extern_contract_reads_a_c_global.md`,
+objects, including records and arrays of records. A file-scope `static`
+belongs to its own translation unit and remains private. The caller proves
+requirements on globals at the call, when the contract reads their values
+(`mdtests/extern_record_storage.md`,
+`mdtests/an_extern_contract_reads_a_c_global.md`,
 `mdtests/an_extern_contract_requirement_on_a_global_is_checked_at_the_call.md`).
 A contract that owns the object may state the value the call leaves in it
 (`mdtests/an_extern_contract_writes_a_c_global_it_owns.md`).
@@ -3080,7 +3105,7 @@ Direct whole-union values and union-member writes are not supported;
 union-containing struct copies preserve the overlapping member views. The [C ABI documentation](../../internals/kernel.md#c-abi-and-memory-layout)
 describes the layout assumptions. Fixed multidimensional arrays of embedded
 structs are supported through indexed leaf-field access and retain their
-row-major shape in Click's C metadata. Local arrays of those structs also accept
+bounds in the nested array type. Local arrays of those structs also accept
 `[literal] = {...}` element designators, including nested designators for
 multidimensional arrays; omitted elements remain zero-filled.
 

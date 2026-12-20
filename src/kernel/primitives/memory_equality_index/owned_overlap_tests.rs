@@ -96,7 +96,7 @@ fn a_query_read_definition_is_registered_in_the_paired_namespace() {
     let field = at(11);
     let memory = SymbolicMemory::new().store(
         field.clone(),
-        ProgramValue::typed_pointer(pointer, ProgramType::Int32Pointer),
+        ProgramValue::typed_pointer(pointer, ProgramType::Int32.ptr()),
     );
     let retained_state = crate::kernel::intern_memory_ref(&memory);
     let variable = crate::kernel::load_variable_for_cell_with_origin(

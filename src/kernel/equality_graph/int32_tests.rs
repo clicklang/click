@@ -697,7 +697,7 @@ fn complete_pointer_equalities_supply_only_their_true_numeric_consequences() {
     let pointer = |id| {
         Pointer::new(
             Address::new(AddressBase::ExternalArgument, scale_int32_root(var(id), 4)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         )
     };
     let (left, right) = (pointer(941_001), pointer(941_002));

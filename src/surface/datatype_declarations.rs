@@ -48,7 +48,6 @@ impl DatatypeField for AlgebraicFieldType {
         match self {
             Self::Integer => FieldForm::Integer,
             Self::Parameter(name) => FieldForm::Parameter(name),
-            Self::ParameterPointer(name) => FieldForm::ParameterPointer(name),
             Self::Algebraic { name, arguments } => FieldForm::Application(name, arguments),
             Self::C {
                 interface_type,

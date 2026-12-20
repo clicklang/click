@@ -11,7 +11,7 @@ fn token_discovery_follows_a_producer_defined_pointer_read() {
     facts
         .equality_graph
         .register_pointer_read_definition(&value, &memory, &field);
-    let wrap = |pointer| Pointer::from_read(pointer, ProgramType::Int32Pointer, &memory, &field);
+    let wrap = |pointer| Pointer::from_read(pointer, ProgramType::Int32.ptr(), &memory, &field);
     let held = ResourceFact::own_designated_allocation(wrap(read), &AllocationSize::int32(4));
     let required = ResourceFact::own_designated_allocation(wrap(value), &AllocationSize::int32(4));
     assert!(
@@ -38,8 +38,8 @@ fn class_candidates_follow_merges_and_removals_without_leaking_to_siblings() {
     resources.synchronize_memory_equalities(&facts);
     let extended = facts.clone().assume_proposition(Proposition::condition_is(
         StoredConditionTerm::reduced_pointer_equal(
-            &Pointer::new(base, ProgramType::Int32Pointer),
-            &Pointer::new(alias, ProgramType::Int32Pointer),
+            &Pointer::new(base, ProgramType::Int32.ptr()),
+            &Pointer::new(alias, ProgramType::Int32.ptr()),
         ),
         true,
     ));
@@ -73,7 +73,7 @@ fn definitions_registered_after_publication_select_existing_payloads() {
     let field = Address::new("local:late_field".into(), AddressOffset::constant(0));
     let value = Address::symbolic(Variable(976_200));
     let read = Address::loaded_value(&memory, &field);
-    let wrap = |p| Pointer::from_read(p, ProgramType::Int32Pointer, &memory, &field);
+    let wrap = |p| Pointer::from_read(p, ProgramType::Int32.ptr(), &memory, &field);
     let held = ResourceFact::own_designated_allocation(wrap(read), &AllocationSize::int32(4));
     let required =
         ResourceFact::own_designated_allocation(wrap(value.clone()), &AllocationSize::int32(4));

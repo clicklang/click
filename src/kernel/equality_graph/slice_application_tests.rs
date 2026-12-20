@@ -25,8 +25,7 @@ pub(super) fn application(name: &str, id: u64) -> crate::kernel::SharedPureAppli
 pub(super) fn slice_of(name: &str, id: u64) -> Pointer {
     crate::kernel::spec::pure_slice_application_value(
         &application(name, id),
-        crate::kernel::SliceElement::UInt8,
-        ProgramType::SlicePointer(crate::kernel::SliceElement::UInt8),
+        ProgramType::UInt8.slice().ptr(),
     )
 }
 

@@ -44,7 +44,7 @@ fn charon_split_at_preserves_both_shared_slices_and_original_proofs() {
     assert_eq!(
         split_at.return_type,
         Type::Tuple {
-            components: vec![Type::ByteSlice { mutable: false }; 2]
+            components: vec![Type::slice_ref(Type::U8, false); 2]
         }
     );
     for f in export.functions.iter().filter(|f| !f.external) {
@@ -57,8 +57,9 @@ fn charon_split_at_preserves_both_shared_slices_and_original_proofs() {
         );
         for name in ["left", "right"] {
             assert!(
-                mir.locals.iter().any(|p| p.name == name
-                    && p.value_type == (Type::ByteSlice { mutable: false })),
+                mir.locals
+                    .iter()
+                    .any(|p| p.name == name && p.value_type == (Type::slice_ref(Type::U8, false))),
                 "{}: {name}",
                 f.name
             );

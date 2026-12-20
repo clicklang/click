@@ -10,7 +10,7 @@ use super::c::syntax::{
     CStringLiteral, CUnionLayout, DeclarationMap,
 };
 use super::c::target::{LongRank, PlainChar};
-use crate::kernel::ArrayCell;
+use crate::kernel::{BindingName, ProgramType};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A C++ call whose receiver may be a derived object.
@@ -37,11 +37,9 @@ pub struct ImportedFunction {
     pub(super) return_type: InterfaceType,
     pub(super) return_pointee_constant: bool,
     pub(super) return_reference: bool,
-    pub(super) return_struct_name: Option<String>,
     /// A foreign opaque declaration can retain result construction without
     /// carrying an executable body. Ordinary C aggregate results use Copy.
     pub(super) aggregate_return_mode: crate::kernel::AggregateReturnMode,
-    pub(super) return_pointer_struct_name: Option<String>,
     /// The C spelling used by a sidecar contract. Header-provided internal
     /// functions use a translation-unit-qualified kernel name in `name`.
     pub(super) source_name: String,
@@ -106,27 +104,12 @@ pub struct ImportedFunction {
     pub(super) storage_types: std::sync::Arc<StorageTypes>,
     pub(super) static_aggregates: BTreeMap<crate::kernel::BindingName, CStaticAggregate>,
     pub(super) static_aggregate_arrays: BTreeMap<crate::kernel::BindingName, CStaticAggregateArray>,
-    /// The struct name of each automatic local of struct-pointer type, keyed
-    /// by its C spelling. A sidecar names a local by that spelling, so this is
-    /// what gives `have p->value == root->value` a layout for `p`; globals,
-    /// static locals and aggregates already travel in the maps above. A
-    /// spelling declared twice in one function with two struct types is
-    /// dropped rather than guessed.
-    pub(super) local_struct_pointers: BTreeMap<crate::kernel::BindingName, String>,
-    /// Struct type of each unambiguous automatic struct value, indexed by
-    /// the spelling a Click sidecar uses.
-    pub(super) local_struct_values: BTreeMap<crate::kernel::BindingName, String>,
-    /// The layout of the record each result step's pointer value points at,
-    /// by step: a Rust `&mut self` operand staged for a call. A proof reads
-    /// a field through that region's `.result` with it.
-    pub(super) step_pointee_layouts: BTreeMap<u32, crate::kernel::AggregateLayout>,
+    /// The actual type of each automatic declaration, keyed by binding
+    /// identity. Name lookup for sidecars preserves lexical scope.
+    pub(super) local_types: std::sync::Arc<BTreeMap<BindingName, InterfaceType>>,
     /// The automatic locals of reference type, by the name the source gives
     /// each. Its carrying pointer has a typed reference-carrier binding.
     pub(super) local_references: BTreeSet<crate::kernel::BindingName>,
-    /// The automatic locals of pointer type, by C spelling. A sidecar
-    /// comparison doing arithmetic on one keeps its C meaning. A spelling
-    /// declared both as a pointer and not is left out.
-    pub(super) local_pointers: BTreeSet<crate::kernel::BindingName>,
     pub(super) file_literals: std::sync::Arc<[CStringLiteral]>,
     pub(super) string_literals: Vec<CStringLiteral>,
     /// For a Rust function, the iterator each loop advances, by loop index
@@ -141,13 +124,6 @@ pub struct ImportedFunction {
     /// its parameters, the C names a clause about a returned outcome is
     /// written in, since the body's locals have left scope.
     pub(super) parameter_scope: Option<crate::languages::c::syntax::CSourceBindings>,
-    /// For a function made from its signature, the declared type of each
-    /// local it binds by its spelling alone: none for a bare signature, and a
-    /// local of Rust's or C++'s body that its front end records.
-    pub(super) spelled_local_types:
-        Option<std::sync::Arc<BTreeMap<String, crate::kernel::ProgramType>>>,
-    /// For a front end that lowers its own body, the statements as written
-    /// each region of that body comes from.
     pub(super) source_sites: Option<std::sync::Arc<SourceSites>>,
 }
 
@@ -188,23 +164,13 @@ pub struct ImportedParameter {
     /// parameter's type is the pointer that carries it.
     pub(super) reference: bool,
     pub(super) fixed_reference_bounds: Option<crate::kernel::LayoutSize>,
-    pub(super) struct_name: Option<String>,
-    pub(super) union_name: Option<String>,
+    /// The layout of a record value or an immediate record pointee.
+    /// The declared type determines which case applies.
     pub(super) struct_layout: Option<RecordLayout>,
-    /// The layout of the pointee when the parameter is a pointer to a struct,
-    /// so `*p` resources can type the object's cells field by field.
-    /// Distinct from `struct_layout`, which marks struct values and arrays.
-    pub(super) pointee_struct_layout: Option<RecordLayout>,
-    pub(super) function_pointer_signature: Option<CallbackInterface>,
-    /// The ABI width of one element when the source parameter was declared as
-    /// an array of structs. The imported type remains the compatible
-    /// struct-pointer placeholder, while the kernel uses byte addressing for
-    /// the lowered indexed field accesses.
-    pub(super) array_element_width: Option<u32>,
-    /// The struct a struct-pointer parameter points to, as a strict-aliasing
-    /// class (`design/effective-types.md`).
-    pub(super) pointee_struct_class: Option<crate::kernel::effective_type::CAccessClass>,
 }
+
+/// An interned source type and its canonical kernel projection.
+pub type InterfaceTypeId = crate::TypeId<InterfaceType, crate::TypeId<crate::kernel::ProgramType>>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum InterfaceType {
@@ -214,38 +180,18 @@ pub enum InterfaceType {
     /// user space. Its values and kernel representation are those of
     /// [`PlainChar::byte_type`].
     Char(PlainChar),
-    CharPointer(PlainChar),
-    CharPointerPointer(PlainChar),
-    CharArray(PlainChar, u32),
     /// A value of an abstract type parameter, as in a generic Rust trait's
     /// interface; its kernel type is `ProgramType::Parameter`.
     Parameter(crate::kernel::TypeParameterName),
-    /// A pointer to one, a Rust `&T`; its kernel type is
-    /// `ProgramType::ParameterPointer`.
-    ParameterPointer(crate::kernel::TypeParameterName),
     Void,
     Bool,
-    /// An opaque pointer to an object of unknown type. It preserves pointer
-    /// identity and provenance but deliberately has no pointee width, so it
-    /// cannot be indexed, dereferenced, or used in pointer arithmetic until
-    /// an explicit conversion supplies a modeled object type.
-    VoidPointer,
-    /// Opaque pointer to a `void *` result slot. The declaration model keeps
-    /// its exact type without assuming that pthread_join writes through it.
-    VoidPointerPointer,
-    /// Click's untyped pointer `Pointer` ([`crate::kernel::ProgramType::OpaquePointer`]):
-    /// a Click specification type, never a C declaration's type.
-    Pointer,
     Int8,
     Int16,
     Int32,
     UInt8,
     UInt16,
     UInt32,
-    /// `long` or `long long` ([`LongRank`]): distinct, incompatible C types
-    /// with the same LP64 representation, which [`Self::erase_long_rank`]
-    /// gives. The pointer, pointer-pointer and array forms carry the rank of
-    /// their element type.
+    /// Source compatibility retains the rank even under a pointer or array.
     Int64(LongRank),
     UInt64(LongRank),
     /// Kernel wide scalars; source parsing/admission remains unsupported.
@@ -253,86 +199,50 @@ pub enum InterfaceType {
     UInt128,
     Float32,
     Float64,
-    Int8Pointer,
-    Int16Pointer,
-    UInt16Pointer,
-    Int32Pointer,
-    UInt8Pointer,
-    UInt32Pointer,
-    Int64Pointer(LongRank),
-    Int128Pointer,
-    UInt64Pointer(LongRank),
-    UInt128Pointer,
-    Float32Pointer,
-    Float64Pointer,
-    Int8PointerPointer,
-    Int16PointerPointer,
-    UInt16PointerPointer,
-    Int32PointerPointer,
-    UInt8PointerPointer,
-    UInt32PointerPointer,
-    Int64PointerPointer(LongRank),
-    Int128PointerPointer,
-    UInt64PointerPointer(LongRank),
-    UInt128PointerPointer,
-    Float32PointerPointer,
-    Float64PointerPointer,
-    /// A callback signature identified by a stable, structural signature key.
-    /// The key is shared with the kernel type and is deliberately opaque to
-    /// ordinary C expressions: function pointers are callable, not objects.
-    FunctionPointer(crate::kernel::CallbackSignature),
-    Int32Array(u32),
-    UInt8Array(u32),
-    Int8Array(u32),
-    Int16Array(u32),
-    UInt16Array(u32),
-    UInt32Array(u32),
-    Int64Array(LongRank, u32),
-    Int128Array(u32),
-    UInt64Array(LongRank, u32),
-    UInt128Array(u32),
-    Float32Array(u32),
-    Float64Array(u32),
-    /// An array of pointers. The kernel element erases the `long`/`long
-    /// long` rank of a 64-bit integer pointee, which [`LongRank`] keeps (and
-    /// is [`LongRank::Long`] for every other element).
-    PointerArray(crate::kernel::PointerArrayElement, LongRank, u32),
-    /// A Rust slice, `Slice<T>` (`&[T]`) or `Str` (`&str`): one wide
-    /// pointer, its data pointer and its element count
-    /// (`design/rust-slice-values.md`); its kernel type is
-    /// `ProgramType::SlicePointer`.
-    Slice(crate::kernel::SliceElement),
+    /// A declared tag, including incomplete and recursive records.
+    Struct(crate::NominalId),
+    Union(crate::NominalId),
+    /// A child type is canonical, so a pointer or array occupies one
+    /// fixed-size node regardless of the depth of the declarator.
+    Pointer(InterfaceTypeId),
+    Array(InterfaceTypeId, u32),
+    /// The target of Click's untyped `Pointer`. Unlike C `void`, this
+    /// never confers C conversion rules or a byte view.
+    Opaque,
+    /// A function designator. Only its address is a first-class value.
+    Function(Option<crate::TypeId<CallbackInterface>>),
+    /// Unsized pointees. A pointer to either carries an element count.
+    /// Keeping `str` distinct from `[u8]` preserves the UTF-8 invariant.
+    Slice(InterfaceTypeId),
+    Str,
 }
 
-/// The nominal part of a callback signature that the kernel's structural
-/// `ProgramType::FunctionPointer` deliberately does not carry.  The ABI signature
-/// remains structural; these tags are checked while parsing C expressions so
-/// `struct left *` and `struct right *` cannot silently become interchangeable
-/// callback arguments.
-#[derive(Clone, Debug, Eq, PartialEq)]
+/// A callback parameter retains source rank and pointee qualification.
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct CallbackParameter {
     pub(super) interface_type: InterfaceType,
-    pub(super) struct_name: Option<String>,
     pub(super) pointee_constant: bool,
 }
 
-/// Nominal metadata for a function-pointer type.  `interface_type` and the kernel
-/// signature key still describe the ABI shape; `struct_name` retains the C
-/// spelling needed for boundary checks.
-#[derive(Clone, Debug, Eq, PartialEq)]
+/// The source signature, including qualifiers, before ABI projection.
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct CallbackInterface {
     pub(super) return_type: InterfaceType,
-    pub(super) return_struct_name: Option<String>,
     pub(super) return_pointee_constant: bool,
     pub(super) parameters: Vec<CallbackParameter>,
+    exceptional: crate::kernel::ExceptionalSignature,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RecordLayout {
+    /// A definition is attached to its declaration, so recursive fields
+    /// and addresses of materialized copies retain the same identity.
+    pub(super) record: Option<InterfaceType>,
     pub(super) bit_field_bytes: Option<crate::kernel::BitFieldBytes>,
     pub(super) fields: BTreeMap<String, RecordField>,
-    /// Declared embedded-object paths, indexed by byte offset and nominal type.
-    pub(super) embedded_structs: BTreeMap<(u32, String), String>,
+    /// Top-level fields in layout order, including any zero-sized fields
+    /// that share an offset. The field itself holds the nominal type.
+    pub(super) fields_by_offset: Vec<(crate::kernel::LayoutOffset, String)>,
     /// Leaf fields used when a struct value is copied through the kernel.
     /// Embedded struct fields are flattened here while preserving their
     /// declared names as qualified paths and their complete ABI offsets.
@@ -355,18 +265,7 @@ pub struct RecordField {
     pub(super) interface_type: InterfaceType,
     pub(super) long_double: bool,
     pub(super) pointee_constant: bool,
-    pub(super) struct_name: Option<String>,
     pub(super) enum_name: Option<String>,
-    pub(super) union_name: Option<String>,
-    pub(super) function_pointer_signature: Option<CallbackInterface>,
-    /// The ABI width of one element when this is an inline array of embedded
-    /// structs. The imported type remains a byte-array placeholder, while
-    /// member selection uses this metadata to preserve struct indexing.
-    pub(super) array_element_width: Option<u32>,
-    /// The fixed dimensions of a multidimensional inline array, in C's
-    /// declared order. The shape is retained so indexing can be flattened
-    /// with the correct row-major stride.
-    pub(super) array_shape: Option<Vec<u32>>,
     /// A number, or in a symbolic layout the field's `offsetof` term.
     pub(super) offset: crate::kernel::LayoutOffset,
     /// The field's width; 0 for a value of an abstract type, whose extent is
@@ -420,14 +319,9 @@ impl CallbackParameter {
         self.pointee_constant
     }
 
-    pub fn new(
-        interface_type: InterfaceType,
-        struct_name: Option<String>,
-        pointee_constant: bool,
-    ) -> Self {
+    pub fn new(interface_type: InterfaceType, pointee_constant: bool) -> Self {
         Self {
             interface_type,
-            struct_name,
             pointee_constant,
         }
     }
@@ -437,22 +331,73 @@ impl CallbackParameter {
     }
 
     pub fn struct_name(&self) -> Option<&str> {
-        self.struct_name.as_deref()
+        self.interface_type.base_type().struct_name()
+    }
+}
+
+impl crate::types::Component for CallbackInterface {
+    type Projection = ();
+    fn project(&self) {}
+    fn table() -> &'static crate::types::TypeTable<Self> {
+        static SIGNATURES: std::sync::LazyLock<crate::types::TypeTable<CallbackInterface>> =
+            std::sync::LazyLock::new(crate::types::TypeTable::new);
+        &SIGNATURES
     }
 }
 
 impl CallbackInterface {
+    fn intern(self) -> crate::TypeId<Self> {
+        crate::TypeId::of(self)
+    }
+
+    pub fn pointer_type(&self) -> InterfaceType {
+        InterfaceType::Function(Some(self.clone().intern())).ptr()
+    }
+
+    pub fn kernel_signature(&self) -> crate::kernel::CallbackSignature {
+        crate::kernel::CallbackSignature::new(
+            (
+                self.return_type.to_kernel_type(),
+                self.return_pointee_constant,
+            ),
+            &self
+                .parameters
+                .iter()
+                .map(|p| (p.interface_type.to_kernel_type(), p.pointee_constant))
+                .collect::<Vec<_>>(),
+            self.exceptional,
+        )
+        .unwrap_or(crate::kernel::CallbackSignature::UNSPECIFIED)
+    }
+
+    fn from_kernel_signature(
+        signature: crate::kernel::CallbackSignature,
+    ) -> Option<crate::TypeId<Self>> {
+        let declaration = signature.parts()?;
+        Some(
+            Self {
+                return_type: declaration.result.0.into(),
+                return_pointee_constant: declaration.result.1,
+                parameters: declaration
+                    .parameters
+                    .iter()
+                    .map(|&(ty, constant)| CallbackParameter::new(ty.into(), constant))
+                    .collect(),
+                exceptional: declaration.exceptional,
+            }
+            .intern(),
+        )
+    }
     pub fn new(
         return_type: InterfaceType,
-        return_struct_name: Option<String>,
         parameters: Vec<CallbackParameter>,
         return_pointee_constant: bool,
     ) -> Self {
         Self {
             return_type,
-            return_struct_name,
             parameters,
             return_pointee_constant,
+            exceptional: crate::kernel::ExceptionalSignature::None,
         }
     }
 
@@ -461,7 +406,7 @@ impl CallbackInterface {
     }
 
     pub fn return_struct_name(&self) -> Option<&str> {
-        self.return_struct_name.as_deref()
+        self.return_type.base_type().struct_name()
     }
 
     pub fn parameters(&self) -> &[CallbackParameter] {
@@ -476,121 +421,70 @@ impl InterfaceType {
     /// a Click `Pointer` or a Rust slice or type parameter, is spelled as
     /// Click spells it.
     pub fn c_spelling(self) -> String {
-        use crate::kernel::PointerArrayElement as Element;
-        let scalar = |interface_type: Self| -> Option<String> {
-            Some(match interface_type {
-                Self::Char(_) => "char".into(),
-                Self::Void => "void".into(),
-                Self::Bool => "_Bool".into(),
-                Self::Int8 => "signed char".into(),
-                Self::UInt8 => "unsigned char".into(),
-                Self::Int16 => "short".into(),
-                Self::UInt16 => "unsigned short".into(),
-                Self::Int32 => "int".into(),
-                Self::UInt32 => "unsigned int".into(),
-                Self::Int64(rank) => rank.signed_spelling().into(),
-                Self::UInt64(rank) => rank.unsigned_spelling().into(),
-                Self::Int128 => "__int128".into(),
-                Self::UInt128 => "unsigned __int128".into(),
-                Self::Float32 => "float".into(),
-                Self::Float64 => "double".into(),
-                _ => return None,
-            })
-        };
-        let pointer_element = |element: Element, rank: LongRank| -> &'static str {
-            match element {
-                Element::Void => "void *",
-                Element::UnsignedPlainChar | Element::SignedPlainChar => "char *",
-                Element::UnsignedPlainCharPointer | Element::SignedPlainCharPointer => "char **",
-                Element::Int8 => "signed char *",
-                Element::Int16 => "short *",
-                Element::Int32 => "int *",
-                Element::UInt8 => "unsigned char *",
-                Element::UInt16 => "unsigned short *",
-                Element::UInt32 => "unsigned int *",
-                Element::Int64 => match rank {
-                    LongRank::Long => "long *",
-                    LongRank::LongLong => "long long *",
-                },
-                Element::UInt64 => match rank {
-                    LongRank::Long => "unsigned long *",
-                    LongRank::LongLong => "unsigned long long *",
-                },
-                Element::Int128 => "__int128 *",
-                Element::UInt128 => "unsigned __int128 *",
-                Element::Float32 => "float *",
-                Element::Float64 => "double *",
-            }
-        };
-        if let Some(spelling) = scalar(self) {
-            return spelling;
-        }
-        match self {
-            Self::CharPointer(_) => "char *".into(),
-            Self::CharPointerPointer(_) => "char **".into(),
-            Self::CharArray(_, length) => format!("char [{length}]"),
-            Self::VoidPointer => "void *".into(),
-            Self::VoidPointerPointer => "void **".into(),
-            Self::Int8Pointer => "signed char *".into(),
-            Self::Int16Pointer => "short *".into(),
-            Self::UInt16Pointer => "unsigned short *".into(),
-            Self::Int32Pointer => "int *".into(),
-            Self::UInt8Pointer => "unsigned char *".into(),
-            Self::UInt32Pointer => "unsigned int *".into(),
-            Self::Int64Pointer(rank) => format!("{} *", rank.signed_spelling()),
-            Self::UInt64Pointer(rank) => format!("{} *", rank.unsigned_spelling()),
-            Self::Int128Pointer => "__int128 *".into(),
-            Self::UInt128Pointer => "unsigned __int128 *".into(),
-            Self::Float32Pointer => "float *".into(),
-            Self::Float64Pointer => "double *".into(),
-            Self::Int8PointerPointer => "signed char **".into(),
-            Self::Int16PointerPointer => "short **".into(),
-            Self::UInt16PointerPointer => "unsigned short **".into(),
-            Self::Int32PointerPointer => "int **".into(),
-            Self::UInt8PointerPointer => "unsigned char **".into(),
-            Self::UInt32PointerPointer => "unsigned int **".into(),
-            Self::Int64PointerPointer(rank) => format!("{} **", rank.signed_spelling()),
-            Self::UInt64PointerPointer(rank) => format!("{} **", rank.unsigned_spelling()),
-            Self::Int128PointerPointer => "__int128 **".into(),
-            Self::UInt128PointerPointer => "unsigned __int128 **".into(),
-            Self::Float32PointerPointer => "float **".into(),
-            Self::Float64PointerPointer => "double **".into(),
-            Self::FunctionPointer(_) => "function pointer".into(),
-            Self::Int32Array(length) => format!("int [{length}]"),
-            Self::UInt8Array(length) => format!("unsigned char [{length}]"),
-            Self::Int8Array(length) => format!("signed char [{length}]"),
-            Self::Int16Array(length) => format!("short [{length}]"),
-            Self::UInt16Array(length) => format!("unsigned short [{length}]"),
-            Self::UInt32Array(length) => format!("unsigned int [{length}]"),
-            Self::Int64Array(rank, length) => format!("{} [{length}]", rank.signed_spelling()),
-            Self::Int128Array(length) => format!("__int128 [{length}]"),
-            Self::UInt64Array(rank, length) => {
-                format!("{} [{length}]", rank.unsigned_spelling())
-            }
-            Self::UInt128Array(length) => format!("unsigned __int128 [{length}]"),
-            Self::Float32Array(length) => format!("float [{length}]"),
-            Self::Float64Array(length) => format!("double [{length}]"),
-            Self::PointerArray(element, rank, length) => {
-                format!("{}[{length}]", pointer_element(element, rank))
-            }
-            Self::Parameter(_) | Self::ParameterPointer(_) | Self::Pointer | Self::Slice(_) => {
-                crate::kernel::program_type_spelling(self.to_kernel_type()).into()
-            }
-            Self::Char(_)
-            | Self::Void
-            | Self::Bool
-            | Self::Int8
-            | Self::UInt8
-            | Self::Int16
-            | Self::UInt16
-            | Self::Int32
-            | Self::UInt32
-            | Self::Int64(_)
-            | Self::UInt64(_)
-            | Self::Int128
-            | Self::UInt128
-            | Self::Float32
-            | Self::Float64 => unreachable!("spelled as a scalar above"),
+        let mut ty = self;
+        let mut suffix = crate::types::Declarator::default();
+        loop {
+            let base = match ty {
+                Self::Pointer(target) => {
+                    ty = target.get();
+                    if matches!(
+                        ty,
+                        Self::Opaque
+                            | Self::Parameter(_)
+                            | Self::Function(None)
+                            | Self::Slice(_)
+                            | Self::Str
+                    ) {
+                        return format!(
+                            "{}{}",
+                            crate::kernel::program_type_spelling(ty.ptr().to_kernel_type()),
+                            suffix
+                        );
+                    }
+                    suffix.pointer();
+                    continue;
+                }
+                Self::Array(element, length) => {
+                    ty = element.get();
+                    suffix.array(length);
+                    continue;
+                }
+                Self::Function(Some(signature)) => {
+                    let signature = signature.value();
+                    return suffix.function(
+                        (
+                            signature.return_type.c_spelling(),
+                            signature.return_pointee_constant,
+                        ),
+                        signature
+                            .parameters
+                            .iter()
+                            .map(|p| (p.interface_type.c_spelling(), p.pointee_constant)),
+                        None,
+                    );
+                }
+                Self::Char(_) => "char",
+                Self::Void => "void",
+                Self::Bool => "_Bool",
+                Self::Int8 => "signed char",
+                Self::UInt8 => "unsigned char",
+                Self::Int16 => "short",
+                Self::UInt16 => "unsigned short",
+                Self::Int32 => "int",
+                Self::UInt32 => "unsigned int",
+                Self::Int64(rank) => rank.signed_spelling(),
+                Self::UInt64(rank) => rank.unsigned_spelling(),
+                Self::Int128 => "__int128",
+                Self::UInt128 => "unsigned __int128",
+                Self::Float32 => "float",
+                Self::Float64 => "double",
+                _ => crate::kernel::program_type_spelling(ty.to_kernel_type()),
+            };
+            return if suffix.is_empty() {
+                base.into()
+            } else {
+                format!("{base} {suffix}")
+            };
         }
     }
 
@@ -608,36 +502,21 @@ impl InterfaceType {
     /// and matching a Click specification type (`int64`, `uint64`) against
     /// a C type of either rank.
     pub fn erase_long_rank(self) -> Self {
-        const L: LongRank = LongRank::Long;
-        match self {
-            Self::Int64(_) => Self::Int64(L),
-            Self::UInt64(_) => Self::UInt64(L),
-            Self::Int64Pointer(_) => Self::Int64Pointer(L),
-            Self::UInt64Pointer(_) => Self::UInt64Pointer(L),
-            Self::Int64PointerPointer(_) => Self::Int64PointerPointer(L),
-            Self::UInt64PointerPointer(_) => Self::UInt64PointerPointer(L),
-            Self::Int64Array(_, length) => Self::Int64Array(L, length),
-            Self::UInt64Array(_, length) => Self::UInt64Array(L, length),
-            Self::PointerArray(element, _, length) => Self::PointerArray(element, L, length),
+        self.map_leaf(|leaf| match leaf {
+            Self::Int64(_) => Self::Int64(LongRank::Long),
+            Self::UInt64(_) => Self::UInt64(LongRank::Long),
             other => other,
-        }
+        })
     }
 
     /// The `long`/`long long` rank of a 64-bit integer type or of the
     /// element type of its pointer, pointer-pointer, or array forms.
-    pub fn long_rank(self) -> Option<LongRank> {
+    pub fn long_rank(mut self) -> Option<LongRank> {
+        while let Self::Pointer(t) | Self::Array(t, _) | Self::Slice(t) = self {
+            self = t.get();
+        }
         match self {
-            Self::Int64(rank)
-            | Self::UInt64(rank)
-            | Self::Int64Pointer(rank)
-            | Self::UInt64Pointer(rank)
-            | Self::Int64PointerPointer(rank)
-            | Self::UInt64PointerPointer(rank)
-            | Self::Int64Array(rank, _)
-            | Self::UInt64Array(rank, _) => Some(rank),
-            Self::PointerArray(element, rank, _) => {
-                pointer_array_element_type(element, rank).long_rank()
-            }
+            Self::Int64(rank) | Self::UInt64(rank) => Some(rank),
             _ => None,
         }
     }
@@ -650,11 +529,70 @@ impl InterfaceType {
 /// in that order and its later binding of a spelling wins.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct StorageTypes {
-    objects: BTreeMap<crate::kernel::BindingName, crate::kernel::ProgramType>,
-    array_elements: BTreeMap<crate::kernel::BindingName, crate::kernel::ProgramType>,
-    /// The global and static struct objects and arrays of them, which have
-    /// no scalar type, by spelling and kernel name.
-    aggregates: BTreeSet<crate::kernel::BindingName>,
+    declarations: BTreeMap<BindingName, StorageDeclaration>,
+}
+
+/// An external array declaration can lack its outer bound until linking.
+/// Preserve its element type without manufacturing a length.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StorageDeclaration {
+    Complete(ProgramType),
+    IncompleteArray(ProgramType),
+}
+
+impl From<&CGlobalArray> for StorageDeclaration {
+    fn from(array: &CGlobalArray) -> Self {
+        match array.complete_c_type() {
+            Some(ty) => Self::Complete(ty.to_kernel_type()),
+            None => Self::IncompleteArray(array.row_type().to_kernel_type()),
+        }
+    }
+}
+
+impl From<&CGlobalAggregate> for StorageDeclaration {
+    fn from(record: &CGlobalAggregate) -> Self {
+        Self::Complete(ProgramType::struct_type(record.struct_name()))
+    }
+}
+
+impl From<&CGlobalAggregateArray> for StorageDeclaration {
+    fn from(array: &CGlobalAggregateArray) -> Self {
+        match array.complete_c_type() {
+            Some(ty) => Self::Complete(ty.to_kernel_type()),
+            None => Self::IncompleteArray(ProgramType::struct_type(array.struct_name())),
+        }
+    }
+}
+
+impl StorageDeclaration {
+    /// The record stored inline, possibly as an array element. An array
+    /// of pointers to records holds pointer cells.
+    pub fn struct_name(self) -> Option<&'static str> {
+        match self {
+            Self::Complete(ty) | Self::IncompleteArray(ty) => {
+                ty.without_array_bounds().struct_name()
+            }
+        }
+    }
+
+    pub fn array_element_type(self) -> Option<ProgramType> {
+        match self {
+            Self::Complete(ty) => ty.array_element_type(),
+            Self::IncompleteArray(row) => Some(row),
+        }
+    }
+
+    /// Dimensions used to linearize an indexing expression. The outer
+    /// bound is not part of any stride. It may be absent before linking.
+    /// A complete object retains its outer bound. An incomplete declaration
+    /// still specifies the row its decayed pointer addresses.
+    pub fn index_type(self) -> Option<ProgramType> {
+        match self {
+            Self::Complete(ty @ ProgramType::Array(..)) => Some(ty),
+            Self::IncompleteArray(row @ ProgramType::Array(..)) => Some(row.ptr()),
+            _ => None,
+        }
+    }
 }
 
 impl StorageTypes {
@@ -665,65 +603,61 @@ impl StorageTypes {
         static_arrays: &BTreeMap<crate::kernel::BindingName, CStaticArray>,
         aggregates: StorageAggregates<'_>,
     ) -> Self {
+        use StorageDeclaration::Complete;
         let mut types = Self::default();
-        for (spelling, aggregate) in aggregates.globals {
-            types.aggregates.insert(spelling.as_str().into());
-            types.aggregates.insert(aggregate.kernel_name().clone());
-        }
-        for (spelling, aggregate) in aggregates.global_arrays {
-            types.aggregates.insert(spelling.as_str().into());
-            types.aggregates.insert(aggregate.kernel_name().clone());
-        }
-        for aggregate in aggregates.statics.values() {
-            types.aggregates.insert(aggregate.name().into());
-            types.aggregates.insert(aggregate.kernel_name().clone());
-        }
-        for aggregate in aggregates.static_arrays.values() {
-            types.aggregates.insert(aggregate.name().into());
-            types.aggregates.insert(aggregate.kernel_name().clone());
-        }
-        let mut object = |spelling: &str, kernel_name: &crate::kernel::BindingName, ty| {
-            types.objects.insert(kernel_name.clone(), ty);
-            types.objects.insert(spelling.into(), ty);
+        let mut bind = |spelling: &str, name: &BindingName, ty| {
+            types.declarations.insert(name.clone(), ty);
+            types.declarations.insert(spelling.into(), ty);
         };
         for (spelling, global) in globals {
-            object(
+            bind(
                 spelling,
                 global.kernel_name(),
-                global.interface_type().to_kernel_type(),
+                Complete(global.interface_type().to_kernel_type()),
             );
         }
-        for static_local in static_locals.values() {
-            object(
-                static_local.name(),
-                static_local.kernel_name(),
-                static_local.interface_type().to_kernel_type(),
+        for (spelling, array) in global_arrays {
+            bind(spelling, array.kernel_name(), array.into());
+        }
+        for (spelling, record) in aggregates.globals {
+            bind(spelling, record.kernel_name(), record.into());
+        }
+        for (spelling, array) in aggregates.global_arrays {
+            bind(spelling, array.kernel_name(), array.into());
+        }
+        for local in static_locals.values() {
+            bind(
+                local.name(),
+                local.kernel_name(),
+                Complete(local.interface_type().to_kernel_type()),
             );
         }
-        let mut array = |spelling: &str, kernel_name: &crate::kernel::BindingName, ty| {
-            types.array_elements.insert(kernel_name.clone(), ty);
-            types.array_elements.insert(spelling.into(), ty);
-        };
-        for (spelling, global_array) in global_arrays {
-            array(
-                spelling,
-                global_array.kernel_name(),
-                global_array.element_type().to_kernel_type(),
+        for array in static_arrays.values() {
+            bind(
+                array.name(),
+                array.kernel_name(),
+                Complete(array.interface_type().to_kernel_type()),
             );
         }
-        for static_array in static_arrays.values() {
-            array(
-                static_array.name(),
-                static_array.kernel_name(),
-                static_array.element_type().to_kernel_type(),
+        for record in aggregates.statics.values() {
+            bind(
+                record.name(),
+                record.kernel_name(),
+                Complete(ProgramType::struct_type(record.struct_name())),
+            );
+        }
+        for array in aggregates.static_arrays.values() {
+            bind(
+                array.name(),
+                array.kernel_name(),
+                Complete(array.interface_type().to_kernel_type()),
             );
         }
         types
     }
 }
 
-/// The global and static struct objects, and arrays of them, a function
-/// sees, which `StorageTypes` records by name only.
+/// The records and record arrays in the function's declaration environment.
 pub(super) struct StorageAggregates<'a> {
     pub(super) globals: &'a DeclarationMap<CGlobalAggregate>,
     pub(super) global_arrays: &'a DeclarationMap<CGlobalAggregateArray>,
@@ -737,59 +671,91 @@ pub(super) struct StorageAggregates<'a> {
 pub struct GlobalDeclarations(std::sync::Arc<StorageTypes>);
 
 impl GlobalDeclarations {
-    /// The declared type of the global or static scalar `name`.
-    pub fn object_type(
-        &self,
-        name: &crate::kernel::BindingName,
-    ) -> Option<crate::kernel::ProgramType> {
-        self.0.objects.get(name).copied()
+    /// Address-backed declarations visible under source spellings. The
+    /// parser uses these same declarations for layout and array strides.
+    pub fn named_aggregates(&self) -> impl Iterator<Item = (String, StorageDeclaration)> + '_ {
+        self.0
+            .declarations
+            .iter()
+            .filter_map(|(name, &declaration)| {
+                if let StorageDeclaration::Complete(ty) = declaration
+                    && !ty.is_aggregate()
+                {
+                    return None;
+                }
+                Some((name.named()?.to_owned(), declaration))
+            })
     }
 
-    /// The declared element type of the global or static array `name`.
-    pub fn array_element_type(
-        &self,
-        name: &crate::kernel::BindingName,
-    ) -> Option<crate::kernel::ProgramType> {
-        self.0.array_elements.get(name).copied()
+    /// Mirrors a scalar GlobalObject binding in the execution state.
+    pub fn object_type(&self, name: &BindingName) -> Option<ProgramType> {
+        match *self.0.declarations.get(name)? {
+            StorageDeclaration::Complete(ty) if !ty.is_aggregate() => Some(ty),
+            _ => None,
+        }
     }
 
-    /// Whether `name` is a global or static aggregate: a struct, or an
-    /// array whose elements are structs or arrays.
-    pub fn is_aggregate(&self, name: &crate::kernel::BindingName) -> bool {
-        self.0.aggregates.contains(name)
+    /// Mirrors an ArrayObject binding, including arrays of nominal records.
+    pub fn array_element_type(&self, name: &BindingName) -> Option<ProgramType> {
+        self.0.declarations.get(name)?.array_element_type()
     }
 
-    /// Whether `name` is a global or static object of any type: a scalar,
-    /// an array, a struct, or an array of structs.
-    pub fn declares(&self, name: &crate::kernel::BindingName) -> bool {
-        self.0.objects.contains_key(name)
-            || self.0.array_elements.contains_key(name)
-            || self.0.aggregates.contains(name)
+    pub fn record_type(&self, name: &BindingName) -> Option<ProgramType> {
+        match *self.0.declarations.get(name)? {
+            StorageDeclaration::Complete(
+                record @ (ProgramType::Struct(_) | ProgramType::Union(_)),
+            ) => Some(record),
+            _ => None,
+        }
+    }
+    pub fn declares(&self, name: &BindingName) -> bool {
+        self.0.declarations.contains_key(name)
     }
 }
 
-/// The globals with external linkage a program's definitions declare, which
-/// have one type throughout the program.
 #[derive(Clone, Default)]
 pub struct LinkedGlobals {
     globals: DeclarationMap<CGlobal>,
     arrays: DeclarationMap<CGlobalArray>,
+    aggregates: DeclarationMap<CGlobalAggregate>,
+    aggregate_arrays: DeclarationMap<CGlobalAggregateArray>,
 }
 
 impl LinkedGlobals {
     pub fn of<'a>(definitions: impl IntoIterator<Item = &'a ImportedFunction>) -> Self {
+        fn collect<T: Clone>(
+            linked: &mut DeclarationMap<T>,
+            declarations: &DeclarationMap<T>,
+            is_static: fn(&T) -> bool,
+        ) {
+            for (name, object) in declarations {
+                if !is_static(object) && !linked.contains_key(name) {
+                    linked.insert(name.clone(), object.clone());
+                }
+            }
+        }
         let mut linked = Self::default();
         for definition in definitions {
-            for (name, global) in &definition.globals {
-                if !global.is_file_static() && !linked.globals.contains_key(name) {
-                    linked.globals.insert(name.clone(), global.clone());
-                }
-            }
-            for (name, array) in &definition.global_arrays {
-                if !array.is_file_static() && !linked.arrays.contains_key(name) {
-                    linked.arrays.insert(name.clone(), array.clone());
-                }
-            }
+            collect(
+                &mut linked.globals,
+                &definition.globals,
+                CGlobal::is_file_static,
+            );
+            collect(
+                &mut linked.arrays,
+                &definition.global_arrays,
+                CGlobalArray::is_file_static,
+            );
+            collect(
+                &mut linked.aggregates,
+                &definition.global_aggregates,
+                CGlobalAggregate::is_file_static,
+            );
+            collect(
+                &mut linked.aggregate_arrays,
+                &definition.global_aggregate_arrays,
+                CGlobalAggregateArray::is_file_static,
+            );
         }
         linked
     }
@@ -838,10 +804,13 @@ impl ImportedFunction {
     /// This function seeing `globals`, the program's globals with external
     /// linkage ([`LinkedGlobals::of`]): the objects a bodiless function's
     /// contract can name.
-    pub fn with_linked_globals(mut self, globals: &LinkedGlobals) -> Self {
-        self.globals = globals.globals.clone();
-        self.global_arrays = globals.arrays.clone();
-        self.index_storage_types()
+    pub fn with_linked_globals(self, globals: &LinkedGlobals) -> Self {
+        self.with_global_storage(
+            globals.globals.clone(),
+            globals.arrays.clone(),
+            globals.aggregates.clone(),
+            globals.aggregate_arrays.clone(),
+        )
     }
 
     /// Rebuild `storage_types` after the objects it indexes change.
@@ -869,13 +838,14 @@ impl ImportedFunction {
         layouts: &BTreeMap<String, RecordLayout>,
     ) -> Self {
         for parameter in &mut self.parameters {
-            if parameter.interface_type.is_pointer()
+            if parameter.interface_type.is_thin_pointer()
                 && let Some(layout) = parameter
-                    .struct_name
-                    .as_ref()
+                    .interface_type
+                    .pointee()
+                    .and_then(InterfaceType::struct_name)
                     .and_then(|name| layouts.get(name))
             {
-                parameter.pointee_struct_layout = Some(layout.clone());
+                parameter.struct_layout = Some(layout.clone());
             }
         }
         self
@@ -1057,8 +1027,6 @@ impl ImportedFunction {
             Self::external(self.return_type, self.name.clone(), self.parameters.clone());
         alias.return_pointee_constant = self.return_pointee_constant;
         alias.return_reference = self.return_reference;
-        alias.return_struct_name = self.return_struct_name.clone();
-        alias.return_pointer_struct_name = self.return_pointer_struct_name.clone();
         alias.requires_read_only_contract = self.requires_read_only_contract;
         alias.requires_nonthrowing_contract = self.requires_nonthrowing_contract;
         alias
@@ -1073,9 +1041,7 @@ impl ImportedFunction {
             return_type,
             return_pointee_constant: false,
             return_reference: false,
-            return_struct_name: None,
             aggregate_return_mode: crate::kernel::AggregateReturnMode::Copy,
-            return_pointer_struct_name: None,
             source_name: name.clone(),
             name,
             interface_only: false,
@@ -1112,19 +1078,13 @@ impl ImportedFunction {
             storage_types: std::sync::Arc::default(),
             static_aggregates: BTreeMap::new(),
             static_aggregate_arrays: BTreeMap::new(),
-            local_struct_pointers: BTreeMap::new(),
-            local_struct_values: BTreeMap::new(),
-            step_pointee_layouts: BTreeMap::new(),
+            local_types: Default::default(),
             local_references: BTreeSet::new(),
-            local_pointers: BTreeSet::new(),
             file_literals: Default::default(),
             string_literals: Vec::new(),
             loop_iterators: Vec::new(),
             body_end_scope: None,
             parameter_scope: None,
-            // A function made from its signature binds no locals; a front end
-            // that lowers a body records the ones it binds by spelling.
-            spelled_local_types: Some(Default::default()),
             source_sites: None,
         }
     }
@@ -1175,11 +1135,11 @@ impl ImportedFunction {
     }
 
     pub fn return_struct_name(&self) -> Option<&str> {
-        self.return_struct_name.as_deref()
+        self.return_type.struct_name()
     }
 
     pub fn return_pointer_struct_name(&self) -> Option<&str> {
-        self.return_pointer_struct_name.as_deref()
+        self.return_type.pointee()?.base_type().struct_name()
     }
 
     pub fn body(&self) -> &CStatement {
@@ -1190,12 +1150,7 @@ impl ImportedFunction {
         mut self,
         function: crate::kernel::ProgramFunction,
     ) -> Self {
-        // A front end that lowers its own body, as Rust's does, declares its
-        // locals there; a sidecar comparison doing arithmetic on a pointer
-        // one keeps its C meaning, as a C function's does.
-        if self.local_pointers.is_empty() {
-            self.local_pointers = declared_pointer_locals(function.body());
-        }
+        self.local_types = declared_local_types(function.body()).into();
         self.prelowered_kernel_function = Some(function);
         self
     }
@@ -1235,9 +1190,7 @@ impl ImportedFunction {
             && self.return_type == other.return_type
             && self.return_pointee_constant == other.return_pointee_constant
             && self.return_reference == other.return_reference
-            && self.return_struct_name == other.return_struct_name
             && self.aggregate_return_mode == other.aggregate_return_mode
-            && self.return_pointer_struct_name == other.return_pointer_struct_name
             && self.requires_nonthrowing_contract == other.requires_nonthrowing_contract
             && self.positional_parameters == other.positional_parameters
             && self.closure_captures == other.closure_captures
@@ -1259,7 +1212,7 @@ impl ImportedFunction {
                     == crate::kernel::AggregateReturnMode::Construction
             }
             None => {
-                self.return_struct_name.is_some()
+                self.return_type.struct_name().is_some()
                     && self.aggregate_return_mode
                         == crate::kernel::AggregateReturnMode::Construction
             }
@@ -1307,42 +1260,33 @@ impl ImportedFunction {
         &self.global_aggregate_arrays
     }
 
-    /// The struct name of each automatic local of struct-pointer type, by its
-    /// C spelling.
-    pub fn local_struct_pointers(&self) -> &BTreeMap<crate::kernel::BindingName, String> {
-        &self.local_struct_pointers
+    /// The declared type of each automatic local, by lexical binding.
+    pub fn local_types(&self) -> &BTreeMap<BindingName, InterfaceType> {
+        &self.local_types
     }
 
-    pub(crate) fn with_local_struct_pointers(
-        mut self,
-        pointers: BTreeMap<crate::kernel::BindingName, String>,
-    ) -> Self {
-        self.local_struct_pointers = pointers;
-        self
+    pub fn local_struct_pointers(&self) -> impl Iterator<Item = (&BindingName, &'static str)> {
+        self.local_types
+            .iter()
+            .filter_map(|(binding, ty)| Some((binding, ty.pointee()?.struct_name()?)))
     }
 
-    pub(crate) fn with_local_struct_values(
-        mut self,
-        values: BTreeMap<crate::kernel::BindingName, String>,
-    ) -> Self {
-        self.local_struct_values = values;
-        self
+    pub fn local_struct_values(&self) -> impl Iterator<Item = (&BindingName, &'static str)> {
+        self.local_types
+            .iter()
+            .filter_map(|(binding, ty)| Some((binding, ty.struct_name()?)))
     }
 
-    /// A foreign adapter's struct-pointer result, a C++ `Node*`: its
-    /// contract reads `result->field` through the struct's layout.
     pub(crate) fn with_struct_pointer_return(mut self, name: String, layout: RecordLayout) -> Self {
-        self.return_type = InterfaceType::Int32Pointer;
-        self.structs.insert(name.clone(), layout);
-        self.return_pointer_struct_name = Some(name);
+        self.return_type = InterfaceType::struct_type(&name).ptr();
+        self.structs.insert(name, layout);
         self
     }
 
     /// Preserve a foreign adapter's by-value return identity for sidecar checks.
     pub(crate) fn with_struct_return(mut self, name: String, layout: RecordLayout) -> Self {
-        self.return_type = record_value_type(&layout);
-        self.structs.insert(name.clone(), layout);
-        self.return_struct_name = Some(name);
+        self.return_type = InterfaceType::struct_type(&name);
+        self.structs.insert(name, layout);
         self
     }
 
@@ -1352,23 +1296,6 @@ impl ImportedFunction {
     ) -> Self {
         self.aggregate_return_mode = mode;
         self
-    }
-
-    pub fn local_struct_values(&self) -> &BTreeMap<crate::kernel::BindingName, String> {
-        &self.local_struct_values
-    }
-
-    pub(crate) fn with_step_pointee_layouts(
-        mut self,
-        layouts: BTreeMap<u32, crate::kernel::AggregateLayout>,
-    ) -> Self {
-        self.step_pointee_layouts = layouts;
-        self
-    }
-
-    /// The layout of the record result step `step`'s pointer points at.
-    pub fn step_pointee_layouts(&self) -> &BTreeMap<u32, crate::kernel::AggregateLayout> {
-        &self.step_pointee_layouts
     }
 
     pub(crate) fn with_source_sites(mut self, sites: SourceSites) -> Self {
@@ -1386,18 +1313,8 @@ impl ImportedFunction {
         self
     }
 
-    pub(crate) fn with_spelled_local_types(
-        mut self,
-        types: BTreeMap<String, crate::kernel::ProgramType>,
-    ) -> Self {
-        self.spelled_local_types = Some(std::sync::Arc::new(types));
-        self
-    }
-
-    /// The declared type of each local bound by its spelling alone; see the
-    /// field.
-    pub fn spelled_local_types(&self) -> Option<&BTreeMap<String, crate::kernel::ProgramType>> {
-        self.spelled_local_types.as_deref()
+    pub fn shared_local_types(&self) -> std::sync::Arc<BTreeMap<BindingName, InterfaceType>> {
+        self.local_types.clone()
     }
 
     /// The declarations visible at the end of a C function's body; see the
@@ -1431,38 +1348,24 @@ impl ImportedFunction {
         &self.local_references
     }
 
-    pub fn local_pointers(&self) -> &BTreeSet<crate::kernel::BindingName> {
-        &self.local_pointers
-    }
-
     pub fn string_literals(&self) -> &[CStringLiteral] {
         &self.string_literals
     }
 
-    pub fn with_globals(mut self, globals: DeclarationMap<CGlobal>) -> Self {
-        self.globals = globals;
-        self.index_storage_types()
-    }
-
-    pub fn with_global_arrays(mut self, global_arrays: DeclarationMap<CGlobalArray>) -> Self {
-        self.global_arrays = global_arrays;
-        self.index_storage_types()
-    }
-
-    pub fn with_global_aggregates(
+    /// Install the linked objects together so the declaration index is
+    /// built once, after the record declarations and arrays are visible.
+    pub fn with_global_storage(
         mut self,
+        globals: DeclarationMap<CGlobal>,
+        global_arrays: DeclarationMap<CGlobalArray>,
         global_aggregates: DeclarationMap<CGlobalAggregate>,
-    ) -> Self {
-        self.global_aggregates = global_aggregates;
-        self
-    }
-
-    pub fn with_global_aggregate_arrays(
-        mut self,
         global_aggregate_arrays: DeclarationMap<CGlobalAggregateArray>,
     ) -> Self {
+        self.globals = globals;
+        self.global_arrays = global_arrays;
+        self.global_aggregates = global_aggregates;
         self.global_aggregate_arrays = global_aggregate_arrays;
-        self
+        self.index_storage_types()
     }
 
     pub fn body_kernel_statement(&self) -> crate::kernel::ProgramStatement {
@@ -1476,32 +1379,52 @@ impl ImportedFunction {
 }
 
 impl RecordLayout {
-    pub(crate) fn index_embedded_structs(
+    pub fn named(mut self, name: &str) -> Self {
+        self.record = Some(InterfaceType::struct_type(name));
+        self
+    }
+
+    pub fn record_type(&self) -> Option<InterfaceType> {
+        self.record
+    }
+
+    pub(crate) fn index_fields(
         fields: &BTreeMap<String, RecordField>,
-    ) -> BTreeMap<(u32, String), String> {
-        let mut embedded = BTreeMap::new();
-        for (name, field) in fields {
+    ) -> Vec<(crate::kernel::LayoutOffset, String)> {
+        let mut offsets: Vec<_> = fields
+            .iter()
+            .map(|(name, field)| {
+                crate::instrumentation::record_deterministic_work(1);
+                (field.offset(), name.clone())
+            })
+            .collect();
+        offsets.sort_unstable();
+        offsets
+    }
+
+    /// Seek to a member without walking the fields before it. A layout
+    /// with a symbolic suffix orders the known prefix before that suffix.
+    pub fn fields_from_byte_offset(
+        &self,
+        offset: u32,
+    ) -> impl Iterator<Item = (&str, &RecordField)> {
+        let first = self
+            .fields_by_offset
+            .partition_point(|(at, _)| *at < offset.into());
+        self.fields_by_offset[first..].iter().map(|(_, name)| {
             crate::instrumentation::record_deterministic_work(1);
-            if let Some(nominal) = field.struct_name.as_ref().filter(|_| {
-                field.interface_type == InterfaceType::Int32
-                    && field.array_element_width.is_none()
-                    && field.union_name.is_none()
-            }) {
-                embedded.insert((field.offset_bytes(), nominal.clone()), name.clone());
-            }
-        }
-        embedded
+            (name.as_str(), &self.fields[name])
+        })
     }
 
     pub fn embedded_struct_field(&self, offset: u32, target: &str) -> Option<&str> {
-        crate::instrumentation::record_deterministic_work(1);
-        self.embedded_structs
-            .get(&(offset, target.to_string()))
-            .map(String::as_str)
+        self.fields_from_byte_offset(offset)
+            .take_while(|(_, field)| field.offset().bytes() == Some(offset))
+            .find_map(|(name, field)| {
+                (field.interface_type().struct_name() == Some(target)).then_some(name)
+            })
     }
 
-    /// The struct's class for the strict-aliasing check, when it has one
-    /// (`design/effective-types.md`).
     pub fn class(&self) -> Option<&crate::kernel::effective_type::CStructClass> {
         self.class.as_ref()
     }
@@ -1519,10 +1442,7 @@ impl RecordLayout {
         alignment_bytes: u32,
     ) -> Result<Self, String> {
         Self::from_explicit_fields_with_structs(
-            fields
-                .into_iter()
-                .map(|(name, kind, offset, width)| (name, kind, None, offset, width))
-                .collect(),
+            fields,
             size_bytes,
             alignment_bytes,
             &BTreeMap::new(),
@@ -1535,7 +1455,7 @@ impl RecordLayout {
         let field = self
             .fields
             .get_mut(name)
-            .filter(|field| field.interface_type.is_pointer())
+            .filter(|field| field.interface_type.is_thin_pointer())
             .ok_or_else(|| format!("explicit struct field `{name}` is not a pointer"))?;
         field.pointee_constant = true;
         Ok(())
@@ -1552,7 +1472,7 @@ impl RecordLayout {
     /// bound, `alignment_bytes`.
     pub(crate) fn symbolic(
         name: &str,
-        fields: Vec<(String, InterfaceType, Option<String>)>,
+        fields: Vec<(String, InterfaceType)>,
         alignment_bytes: u32,
     ) -> Result<Self, String> {
         if alignment_bytes == 0 || !alignment_bytes.is_power_of_two() {
@@ -1562,85 +1482,72 @@ impl RecordLayout {
             name,
             fields
                 .iter()
-                .map(|(field, interface_type, _)| (field.clone(), interface_type.to_kernel_type()))
+                .map(|(field, interface_type)| (field.clone(), interface_type.to_kernel_type()))
                 .collect(),
         );
-        let mut result = Self {
-            embedded_structs: BTreeMap::new(),
-            fields: BTreeMap::new(),
-            aggregate_fields: Vec::with_capacity(fields.len()),
+        let extents = fields
+            .iter()
+            .map(|(field, interface_type)| {
+                (
+                    field.clone(),
+                    crate::kernel::AccessExtent::of_type(interface_type.to_kernel_type()),
+                )
+            })
+            .collect::<Vec<_>>();
+        let mut named_fields = BTreeMap::new();
+        let mut aggregate_fields = Vec::with_capacity(fields.len());
+        for (index, ((field, interface_type), (_, extent))) in
+            fields.into_iter().zip(extents).enumerate()
+        {
+            if !matches!(
+                interface_type,
+                InterfaceType::Parameter(_)
+                    | InterfaceType::Bool
+                    | InterfaceType::UInt8
+                    | InterfaceType::Int8
+                    | InterfaceType::UInt16
+                    | InterfaceType::Int16
+                    | InterfaceType::Int32
+                    | InterfaceType::UInt32
+                    | InterfaceType::Int64(_)
+                    | InterfaceType::UInt64(_)
+                    | InterfaceType::Pointer(_)
+            ) {
+                return Err(format!(
+                    "symbolic struct field `{field}` has unsupported type"
+                ));
+            }
+            let offset = crate::kernel::LayoutOffset::Field(layout, index as u32);
+            let record_field = RecordField {
+                interface_type,
+                long_double: false,
+                pointee_constant: false,
+                enum_name: None,
+                offset,
+                byte_width: extent.bytes().unwrap_or(0),
+                boxed: None,
+            };
+            if named_fields.insert(field.clone(), record_field).is_some() {
+                return Err(format!("duplicate symbolic struct field `{field}`"));
+            }
+            aggregate_fields.push(RecordScalarField {
+                pointee_constant: false,
+                name: field,
+                offset,
+                interface_type,
+            });
+        }
+        Ok(Self {
+            fields_by_offset: Self::index_fields(&named_fields),
+            fields: named_fields,
+            aggregate_fields,
             aggregate_unions: Vec::new(),
             bit_field_bytes: None,
             size: crate::kernel::LayoutSize::Of(layout),
             alignment_bytes,
             class: None,
-        };
-        for (index, (field, interface_type, struct_name)) in fields.into_iter().enumerate() {
-            Self::validate_symbolic_field(&field, interface_type)?;
-            let offset = crate::kernel::LayoutOffset::Field(layout, index as u32);
-            result.insert_symbolic_field(field, interface_type, struct_name, offset)?;
-        }
-        Ok(result)
-    }
-
-    fn validate_symbolic_field(field: &str, interface_type: InterfaceType) -> Result<(), String> {
-        if !matches!(
-            interface_type,
-            InterfaceType::Parameter(_)
-                | InterfaceType::Bool
-                | InterfaceType::UInt8
-                | InterfaceType::Int8
-                | InterfaceType::UInt16
-                | InterfaceType::Int16
-                | InterfaceType::Int32
-                | InterfaceType::UInt32
-                | InterfaceType::Int64(_)
-                | InterfaceType::UInt64(_)
-                | InterfaceType::Int32Pointer
-                | InterfaceType::UInt8Pointer
-                | InterfaceType::UInt16Pointer
-                | InterfaceType::UInt32Pointer
-        ) {
-            return Err(format!(
-                "symbolic struct field `{field}` has unsupported type"
-            ));
-        }
-        Ok(())
-    }
-
-    fn insert_symbolic_field(
-        &mut self,
-        field: String,
-        interface_type: InterfaceType,
-        struct_name: Option<String>,
-        offset: crate::kernel::LayoutOffset,
-    ) -> Result<(), String> {
-        let record_field = RecordField {
-            interface_type,
-            long_double: false,
-            pointee_constant: false,
-            struct_name,
-            enum_name: None,
-            union_name: None,
-            function_pointer_signature: None,
-            array_element_width: None,
-            array_shape: None,
-            offset,
-            byte_width: crate::kernel::AccessExtent::of_type(interface_type.to_kernel_type())
-                .bytes()
-                .unwrap_or(0),
-            boxed: None,
-        };
-        if self.fields.insert(field.clone(), record_field).is_some() {
-            return Err(format!("duplicate symbolic struct field `{field}`"));
-        }
-        self.aggregate_fields.push(RecordScalarField {
-            pointee_constant: false,
-            name: field,
-            offset,
-            interface_type,
-        });
-        Ok(())
+            record: None,
+        })
     }
 
     /// A class template instance's layout in a language that places fields
@@ -1653,8 +1560,8 @@ impl RecordLayout {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn symbolic_with_prefix(
         name: &str,
-        prefix: Vec<(String, InterfaceType, Option<String>, u32, u32)>,
-        suffix: Vec<(String, InterfaceType, Option<String>)>,
+        prefix: Vec<(String, InterfaceType, u32, u32)>,
+        suffix: Vec<(String, InterfaceType)>,
         reserved_prefix: u32,
         placeholder_size: u32,
         alignment_bytes: u32,
@@ -1666,23 +1573,37 @@ impl RecordLayout {
             alignment_bytes,
             structs,
         )?;
-        let embedded = |struct_name: &Option<String>, interface_type: InterfaceType| {
-            struct_name.is_some() && interface_type != InterfaceType::Int32Pointer
-        };
         let mut fields = prefix
             .iter()
-            .map(|(field, interface_type, struct_name, offset, width)| {
-                crate::kernel::SymbolicField {
+            .map(
+                |(field, interface_type, offset, width)| crate::kernel::SymbolicField {
                     name: field.clone(),
-                    field_type: (!embedded(struct_name, *interface_type))
+                    field_type: (!matches!(interface_type, InterfaceType::Struct(_)))
                         .then(|| interface_type.to_kernel_type()),
                     extent: crate::kernel::AccessExtent::Bytes(*width),
                     fixed_offset: Some(*offset),
-                }
-            })
+                },
+            )
             .collect::<Vec<_>>();
-        for (field, interface_type, _) in &suffix {
-            Self::validate_symbolic_field(field, *interface_type)?;
+        for (field, interface_type) in &suffix {
+            if !matches!(
+                interface_type,
+                InterfaceType::Parameter(_)
+                    | InterfaceType::Bool
+                    | InterfaceType::UInt8
+                    | InterfaceType::Int8
+                    | InterfaceType::UInt16
+                    | InterfaceType::Int16
+                    | InterfaceType::Int32
+                    | InterfaceType::UInt32
+                    | InterfaceType::Int64(_)
+                    | InterfaceType::UInt64(_)
+                    | InterfaceType::Pointer(_)
+            ) {
+                return Err(format!(
+                    "symbolic struct field `{field}` has unsupported type"
+                ));
+            }
             fields.push(crate::kernel::SymbolicField::placed(
                 field.clone(),
                 interface_type.to_kernel_type(),
@@ -1691,16 +1612,36 @@ impl RecordLayout {
         let symbolic =
             crate::kernel::SymbolicLayoutName::intern_fields(name, fields, reserved_prefix);
         let first = prefix.len();
-        for (index, (field, interface_type, struct_name)) in suffix.into_iter().enumerate() {
+        for (index, (field, interface_type)) in suffix.into_iter().enumerate() {
             let offset = crate::kernel::LayoutOffset::Field(symbolic, (first + index) as u32);
-            layout.insert_symbolic_field(field, interface_type, struct_name, offset)?;
+            let record_field = RecordField {
+                interface_type,
+                long_double: false,
+                pointee_constant: false,
+                enum_name: None,
+                offset,
+                byte_width: crate::kernel::AccessExtent::of_type(interface_type.to_kernel_type())
+                    .bytes()
+                    .unwrap_or(0),
+                boxed: None,
+            };
+            if layout.fields.insert(field.clone(), record_field).is_some() {
+                return Err(format!("duplicate symbolic struct field `{field}`"));
+            }
+            layout.fields_by_offset.push((offset, field.clone()));
+            layout.aggregate_fields.push(RecordScalarField {
+                pointee_constant: false,
+                name: field,
+                offset,
+                interface_type,
+            });
         }
         layout.size = crate::kernel::LayoutSize::Of(symbolic);
         Ok(layout)
     }
 
     pub(crate) fn from_explicit_fields_with_structs(
-        fields: Vec<(String, InterfaceType, Option<String>, u32, u32)>,
+        fields: Vec<(String, InterfaceType, u32, u32)>,
         size_bytes: u32,
         alignment_bytes: u32,
         structs: &BTreeMap<String, Self>,
@@ -1718,13 +1659,10 @@ impl RecordLayout {
         let mut named_fields = BTreeMap::new();
         let mut aggregate_fields = Vec::with_capacity(fields.len());
         let mut previous_end = 0u32;
-        for (name, interface_type, struct_name, offset_bytes, byte_width) in fields {
-            // A pointer field's struct name is its pointee's, as a C
-            // `struct node *next` field's is: it embeds nothing, so the
-            // pointee may be this struct itself.
-            let nested = struct_name
-                .as_ref()
-                .filter(|_| interface_type != InterfaceType::Int32Pointer)
+        for (name, interface_type, offset_bytes, byte_width) in fields {
+            // A pointer to this record does not embed a copy of its layout.
+            let nested = interface_type
+                .struct_name()
                 .map(|name| {
                     structs
                         .get(name)
@@ -1732,46 +1670,43 @@ impl RecordLayout {
                 })
                 .transpose()?;
             let (expected_width, expected_alignment) = if let Some(layout) = nested {
-                if interface_type != InterfaceType::Int32 || !layout.aggregate_unions.is_empty() {
+                if !layout.aggregate_unions.is_empty() {
                     return Err(format!(
                         "explicit embedded struct field `{name}` has unsupported storage"
                     ));
                 }
                 (layout.size_bytes(), layout.alignment_bytes)
             } else {
-                match interface_type {
-                    InterfaceType::Int32Array(length) | InterfaceType::UInt32Array(length) => (
-                        length
-                            .checked_mul(4)
-                            .filter(|width| *width <= i32::MAX as u32)
-                            .ok_or_else(|| {
-                                format!(
-                                    "explicit struct field `{name}` array exceeds modeled storage"
-                                )
-                            })?,
-                        4,
-                    ),
-                    InterfaceType::UInt8Array(length) if length <= i32::MAX as u32 => (length, 1),
-                    InterfaceType::UInt8 => (1, 1),
-                    InterfaceType::Int64(_) | InterfaceType::UInt64(_) => (8, 8),
-                    InterfaceType::UInt16 => (2, 2),
-                    InterfaceType::Int32 | InterfaceType::UInt32 => (4, 4),
-                    // A value of an abstract type parameter, a generic Rust
-                    // struct's field, at its model width.
-                    InterfaceType::Parameter(_) => (
-                        crate::kernel::ABSTRACT_VALUE_WIDTH,
-                        crate::kernel::ABSTRACT_VALUE_WIDTH,
-                    ),
-                    InterfaceType::Int32Pointer
-                    | InterfaceType::UInt8Pointer
-                    | InterfaceType::UInt16Pointer
-                    | InterfaceType::UInt32Pointer => (8, 8),
-                    _ => {
-                        return Err(format!(
-                            "explicit struct field `{name}` has unsupported type"
-                        ));
-                    }
+                // The source profile decides which fields are admitted.
+                // Their size and alignment come from the same type as a load.
+                if !matches!(
+                    interface_type,
+                    InterfaceType::Array(
+                        interned!(
+                            InterfaceType::Int32 | InterfaceType::UInt32 | InterfaceType::UInt8
+                        ),
+                        _
+                    ) | InterfaceType::UInt8
+                        | InterfaceType::UInt16
+                        | InterfaceType::Int32
+                        | InterfaceType::UInt32
+                        | InterfaceType::Int64(_)
+                        | InterfaceType::UInt64(_)
+                        | InterfaceType::Parameter(_)
+                        | InterfaceType::Pointer(_)
+                ) {
+                    return Err(format!(
+                        "explicit struct field `{name}` has unsupported type"
+                    ));
                 }
+                let ty = interface_type.to_kernel_type();
+                let width = ty
+                    .checked_byte_width()
+                    .filter(|width| *width <= i32::MAX as u32)
+                    .ok_or_else(|| {
+                        format!("explicit struct field `{name}` array exceeds modeled storage")
+                    })?;
+                (width, ty.abi_alignment())
             };
             let end = offset_bytes
                 .checked_add(byte_width)
@@ -1792,21 +1727,7 @@ impl RecordLayout {
                         interface_type,
                         long_double: false,
                         pointee_constant: false,
-                        struct_name,
                         enum_name: None,
-                        union_name: None,
-                        function_pointer_signature: None,
-                        array_element_width: match interface_type {
-                            InterfaceType::Int32Array(_) | InterfaceType::UInt32Array(_) => Some(4),
-                            InterfaceType::UInt8Array(_) => Some(1),
-                            _ => None,
-                        },
-                        array_shape: match interface_type {
-                            InterfaceType::Int32Array(n)
-                            | InterfaceType::UInt32Array(n)
-                            | InterfaceType::UInt8Array(n) => Some(vec![n]),
-                            _ => None,
-                        },
                         offset: offset_bytes.into(),
                         byte_width,
                         boxed: None,
@@ -1846,7 +1767,7 @@ impl RecordLayout {
             previous_end = previous_end.max(end);
         }
         Ok(Self {
-            embedded_structs: Self::index_embedded_structs(&named_fields),
+            fields_by_offset: Self::index_fields(&named_fields),
             fields: named_fields,
             aggregate_fields,
             aggregate_unions: Vec::new(),
@@ -1854,27 +1775,14 @@ impl RecordLayout {
             size: size_bytes.into(),
             alignment_bytes,
             class: None,
+            record: None,
         })
     }
 
     /// The fields in declaration order: by offset, a fixed prefix's before
     /// the fields at `offsetof` terms, which follow their layout's order.
     pub fn fields_in_order(&self) -> Vec<(&str, &RecordField)> {
-        let mut fields = self
-            .fields
-            .iter()
-            .map(|(name, field)| (name.as_str(), field))
-            .collect::<Vec<_>>();
-        fields.sort_by_key(|(name, field)| {
-            (
-                match field.offset {
-                    crate::kernel::LayoutOffset::Bytes(bytes) => (0, bytes),
-                    crate::kernel::LayoutOffset::Field(_, index) => (1, index),
-                },
-                *name,
-            )
-        });
-        fields
+        self.fields_from_byte_offset(0).collect()
     }
 
     /// The layout with Rust field `field` marked as holding a box, or an
@@ -1947,11 +1855,6 @@ impl RecordLayout {
                         field.offset,
                         field.interface_type.to_kernel_type(),
                     )
-                    .with_array_shape(
-                        self.fields
-                            .get(&field.name)
-                            .and_then(|declared| declared.array_shape()),
-                    )
                 })
                 .collect(),
             self.aggregate_unions
@@ -1976,6 +1879,7 @@ impl RecordLayout {
                 })
                 .collect(),
         )
+        .with_record(self.record.map(InterfaceType::to_kernel_type))
         .with_bit_field_bytes(self.bit_field_bytes.clone())
     }
 
@@ -2079,7 +1983,7 @@ impl RecordField {
     }
 
     pub fn struct_name(&self) -> Option<&str> {
-        self.struct_name.as_deref()
+        self.interface_type.base_type().struct_name()
     }
 
     pub fn enum_name(&self) -> Option<&str> {
@@ -2087,19 +1991,24 @@ impl RecordField {
     }
 
     pub fn union_name(&self) -> Option<&str> {
-        self.union_name.as_deref()
+        self.interface_type.base_type().union_name()
     }
 
     pub fn function_pointer_signature(&self) -> Option<&CallbackInterface> {
-        self.function_pointer_signature.as_ref()
+        self.interface_type.callback()
     }
 
+    /// The stride of an embedded record array in this declaration.
+    /// The checked field extent includes every element, including padding.
     pub fn array_element_width(&self) -> Option<u32> {
-        self.array_element_width
+        let (InterfaceType::Struct(_), count) = self.interface_type.flat_array_parts()? else {
+            return None;
+        };
+        self.byte_width.checked_div(count)
     }
 
-    pub fn array_shape(&self) -> Option<&[u32]> {
-        self.array_shape.as_deref()
+    pub fn array_shape(&self) -> Option<Vec<u32>> {
+        self.interface_type.array_shape()
     }
 
     pub fn byte_width(&self) -> u32 {
@@ -2108,11 +2017,18 @@ impl RecordField {
 }
 
 impl ImportedParameter {
-    /// Retain a declared pointer's nominal pointee for source presentation.
-    pub fn with_pointee_struct_layout(mut self, name: String, layout: RecordLayout) -> Self {
-        assert!(self.interface_type.is_pointer());
-        self.struct_name = Some(name);
-        self.pointee_struct_layout = Some(layout);
+    /// Attach the checked layout of the directly referenced record.
+    pub fn with_pointee_struct_layout(mut self, layout: RecordLayout) -> Self {
+        assert!(matches!(
+            self.interface_type.pointee(),
+            Some(InterfaceType::Struct(_))
+        ));
+        debug_assert!(
+            layout
+                .record_type()
+                .is_none_or(|ty| Some(ty) == self.interface_type.pointee())
+        );
+        self.struct_layout = Some(layout);
         self
     }
 
@@ -2124,9 +2040,13 @@ impl ImportedParameter {
         self
     }
 
-    pub fn with_struct_value(mut self, name: String, layout: RecordLayout) -> Self {
-        self.interface_type = record_value_type(&layout);
-        self.struct_name = Some(name);
+    pub fn with_struct_value(mut self, layout: RecordLayout) -> Self {
+        assert!(matches!(self.interface_type, InterfaceType::Struct(_)));
+        debug_assert!(
+            layout
+                .record_type()
+                .is_none_or(|ty| ty == self.interface_type)
+        );
         self.struct_layout = Some(layout);
         self
     }
@@ -2136,15 +2056,12 @@ impl ImportedParameter {
         name: impl Into<crate::kernel::BindingName>,
         signature: CallbackInterface,
     ) -> Self {
-        let mut parameter = Self::from_binding(signature.pointer_type(), name, None);
-        parameter.function_pointer_signature = Some(signature);
-        parameter
+        Self::from_binding(signature.pointer_type(), name)
     }
 
     pub fn from_binding(
         interface_type: InterfaceType,
         name: impl Into<crate::kernel::BindingName>,
-        struct_name: Option<String>,
     ) -> Self {
         Self {
             interface_type,
@@ -2154,19 +2071,13 @@ impl ImportedParameter {
             constant: false,
             pointee_constant: false,
             reference: false,
-            struct_name,
-            union_name: None,
             struct_layout: None,
-            pointee_struct_layout: None,
-            function_pointer_signature: None,
-            array_element_width: None,
-            pointee_struct_class: None,
             fixed_reference_bounds: None,
         }
     }
 
-    pub fn new(interface_type: InterfaceType, name: String, struct_name: Option<String>) -> Self {
-        Self::from_binding(interface_type, name, struct_name)
+    pub fn new(interface_type: InterfaceType, name: String) -> Self {
+        Self::from_binding(interface_type, name)
     }
 
     pub fn name(&self) -> &str {
@@ -2229,11 +2140,11 @@ impl ImportedParameter {
     }
 
     pub fn struct_name(&self) -> Option<&str> {
-        self.struct_name.as_deref()
+        self.interface_type.base_type().struct_name()
     }
 
     pub fn union_name(&self) -> Option<&str> {
-        self.union_name.as_deref()
+        self.interface_type.base_type().union_name()
     }
 
     pub fn struct_layout(&self) -> Option<&RecordLayout> {
@@ -2241,370 +2152,82 @@ impl ImportedParameter {
     }
 
     pub fn pointee_struct_layout(&self) -> Option<&RecordLayout> {
-        self.pointee_struct_layout.as_ref()
+        self.interface_type.pointee()?.struct_name()?;
+        self.struct_layout()
     }
 
+    /// C adjusts a record array parameter to a pointer but retains the
+    /// source layout for indexing. Value parameters use that layout directly.
     pub fn array_element_width(&self) -> Option<u32> {
-        self.array_element_width
+        self.pointee_struct_layout()?.size().bytes()
     }
 
     pub fn function_pointer_signature(&self) -> Option<&CallbackInterface> {
-        self.function_pointer_signature.as_ref()
+        self.interface_type.callback()
     }
 
     pub fn is_struct_value(&self) -> bool {
-        // A symbolic struct's value is an object of its `sizeof`, typed by
-        // its layout's value type (`record_value_type`).
-        self.struct_name.is_some()
-            && matches!(
-                self.interface_type,
-                InterfaceType::UInt8Array(_) | InterfaceType::Parameter(_)
-            )
+        matches!(self.interface_type, InterfaceType::Struct(_))
     }
 }
 
-impl InterfaceType {
-    pub fn is_non_pointer_array(self) -> bool {
-        self.to_kernel_type().is_non_pointer_array()
-    }
+/// An object whose representation a native Click byte-view cast may
+/// inspect. For a record the layout, not the type alone, supplies the size.
+/// This does not grant read permission or turn a pointer cell into bytes.
+pub fn permits_byte_view(element: crate::kernel::ProgramType) -> bool {
+    use crate::kernel::ProgramType;
+    matches!(element, ProgramType::Struct(_) | ProgramType::Union(_))
+        || (!element.is_pointer() && element.byte_width() > 0)
+}
 
-    /// The length of an array type; `None` for any other type.
-    pub fn array_length(self) -> Option<u32> {
-        self.to_kernel_type()
-            .array_elements()
-            .map(|(_, length)| length)
-    }
-
-    /// Field representations shared by the C and Click struct-by-value rules.
-    pub fn is_common_by_value_field(self) -> bool {
-        super::c::syntax::is_non_bool_integer_type(self)
-            || matches!(
-                self,
-                Self::Float32
-                    | Self::Float64
-                    | Self::Int32Array(_)
-                    | Self::UInt32Array(_)
-                    | Self::Int128Array(_)
-                    | Self::Int64Array(_, _)
-                    | Self::UInt128Array(_)
-                    | Self::UInt64Array(_, _)
-                    | Self::CharArray(_, _)
-                    | Self::UInt8Array(_)
-                    | Self::Float32Array(_)
-                    | Self::Float64Array(_)
-                    | Self::Int32Pointer
-                    | Self::CharPointer(_)
-                    | Self::UInt8Pointer
-                    | Self::UInt32Pointer
-                    | Self::Float32Pointer
-                    | Self::Float64Pointer
-                    | Self::Int32PointerPointer
-                    | Self::CharPointerPointer(_)
-                    | Self::UInt8PointerPointer
-                    | Self::Float32PointerPointer
-                    | Self::Float64PointerPointer
-                    | Self::FunctionPointer(_)
-            )
-    }
-
-    /// A pointer to a numeric pointer, excluding void ** and arrays.
-    pub(crate) fn is_numeric_pointer_pointer(self) -> bool {
-        matches!(
-            self,
-            Self::Int8PointerPointer
-                | Self::Int16PointerPointer
-                | Self::UInt16PointerPointer
-                | Self::Int32PointerPointer
-                | Self::CharPointerPointer(_)
-                | Self::UInt8PointerPointer
-                | Self::UInt32PointerPointer
-                | Self::Int128PointerPointer
-                | Self::Int64PointerPointer(_)
-                | Self::UInt128PointerPointer
-                | Self::UInt64PointerPointer(_)
-                | Self::Float32PointerPointer
-                | Self::Float64PointerPointer
-        )
-    }
-
-    /// The integer and character base types accepted in Click pointer declarations.
-    fn is_click_pointer_base(self) -> bool {
-        super::c::syntax::is_non_bool_integer_type(self)
-            || matches!(self, Self::Int128 | Self::UInt128)
-    }
-
-    /// A Click integer or character type, or a single pointer to one.
-    pub fn is_click_pointer_element(self) -> bool {
-        self.is_click_pointer_base()
-            || (self.is_pointer() && self.pointee_type().is_some_and(Self::is_click_pointer_base))
-    }
-
-    /// Integer types used by C and Click arithmetic conversions, including
-    /// bool and plain char. These conversions exclude 128-bit integers.
-    pub fn is_c_integer(self) -> bool {
-        self == Self::Bool || super::c::syntax::is_non_bool_integer_type(self)
-    }
-
-    pub fn is_c_arithmetic(self) -> bool {
-        self.is_c_integer() || matches!(self, Self::Float32 | Self::Float64)
-    }
-
-    pub fn is_pointer(self) -> bool {
-        self.is_numeric_pointer_pointer()
-            || matches!(
-                self,
-                Self::VoidPointer
-                    | Self::VoidPointerPointer
-                    | Self::Pointer
-                    | Self::Int32Pointer
-                    | Self::Int8Pointer
-                    | Self::Int16Pointer
-                    | Self::UInt16Pointer
-                    | Self::CharPointer(_)
-                    | Self::UInt8Pointer
-                    | Self::UInt32Pointer
-                    | Self::Int128Pointer
-                    | Self::Int64Pointer(_)
-                    | Self::UInt128Pointer
-                    | Self::UInt64Pointer(_)
-                    | Self::Float32Pointer
-                    | Self::Float64Pointer
-                    | Self::FunctionPointer(_)
-            )
-    }
-
-    pub fn is_object_pointer(self) -> bool {
-        self.is_pointer() && !matches!(self, Self::FunctionPointer(_))
-    }
-
-    pub fn pointee_type(self) -> Option<Self> {
-        match self {
-            Self::Parameter(_) => None,
-            Self::ParameterPointer(parameter) => Some(Self::Parameter(parameter)),
-            Self::Int128 | Self::UInt128 => None,
-            Self::CharPointer(plain) | Self::CharArray(plain, _) => Some(Self::Char(plain)),
-            Self::Int8Pointer | Self::Int8Array(_) => Some(Self::Int8),
-            Self::Int16Pointer | Self::Int16Array(_) => Some(Self::Int16),
-            Self::Int32Pointer | Self::Int32Array(_) => Some(Self::Int32),
-            Self::UInt8Pointer | Self::UInt8Array(_) => Some(Self::UInt8),
-            Self::UInt16Pointer | Self::UInt16Array(_) => Some(Self::UInt16),
-            Self::UInt32Pointer | Self::UInt32Array(_) => Some(Self::UInt32),
-            Self::Int64Pointer(rank) | Self::Int64Array(rank, _) => Some(Self::Int64(rank)),
-            Self::Int128Pointer | Self::Int128Array(_) => Some(Self::Int128),
-            Self::UInt64Pointer(rank) | Self::UInt64Array(rank, _) => Some(Self::UInt64(rank)),
-            Self::UInt128Pointer | Self::UInt128Array(_) => Some(Self::UInt128),
-            Self::Float32Pointer | Self::Float32Array(_) => Some(Self::Float32),
-            Self::Float64Pointer | Self::Float64Array(_) => Some(Self::Float64),
-            Self::PointerArray(element, rank, _) => Some(pointer_array_element_type(element, rank)),
-            // A slice is no thin pointer: its element is read through its
-            // data pointer, `s.as_ptr()`.
-            Self::Slice(_) => None,
-            Self::Int8PointerPointer => Some(Self::Int8Pointer),
-            Self::Int16PointerPointer => Some(Self::Int16Pointer),
-            Self::UInt16PointerPointer => Some(Self::UInt16Pointer),
-            Self::Int32PointerPointer => Some(Self::Int32Pointer),
-            Self::CharPointerPointer(plain) => Some(Self::CharPointer(plain)),
-            Self::UInt8PointerPointer => Some(Self::UInt8Pointer),
-            Self::UInt32PointerPointer => Some(Self::UInt32Pointer),
-            Self::Int64PointerPointer(rank) => Some(Self::Int64Pointer(rank)),
-            Self::Int128PointerPointer => Some(Self::Int128Pointer),
-            Self::UInt64PointerPointer(rank) => Some(Self::UInt64Pointer(rank)),
-            Self::UInt128PointerPointer => Some(Self::UInt128Pointer),
-            Self::Float32PointerPointer => Some(Self::Float32Pointer),
-            Self::Float64PointerPointer => Some(Self::Float64Pointer),
-            Self::VoidPointerPointer => Some(Self::VoidPointer),
-            Self::Int8 => None,
-            Self::Void
-            | Self::VoidPointer
-            | Self::Pointer
-            | Self::Bool
-            | Self::Int16
-            | Self::Int32
-            | Self::Char(_)
-            | Self::UInt8
-            | Self::UInt16
-            | Self::UInt32
-            | Self::Int64(_)
-            | Self::UInt64(_)
-            | Self::Float32
-            | Self::Float64
-            | Self::FunctionPointer(_) => None,
+/// A canonical spelling of a kernel type when no source spelling is available.
+/// Kernel types intentionally forget plain char and the rank of 64-bit integers.
+impl From<ProgramType> for InterfaceType {
+    fn from(mut ty: ProgramType) -> Self {
+        let mut parents = Vec::new();
+        while let ProgramType::Pointer(child)
+        | ProgramType::Slice(child)
+        | ProgramType::Array(child, _) = ty
+        {
+            parents.push(ty);
+            ty = child.get();
         }
-    }
-
-    pub fn pointer_type(self) -> Option<Self> {
-        Some(match self {
-            Self::Parameter(parameter) => Self::ParameterPointer(parameter),
-            Self::ParameterPointer(_) => return None,
-            Self::Int8 => Self::Int8Pointer,
-            Self::Int16 => Self::Int16Pointer,
-            Self::Int32 => Self::Int32Pointer,
-            Self::Char(plain) => Self::CharPointer(plain),
-            Self::UInt8 => Self::UInt8Pointer,
-            Self::UInt16 => Self::UInt16Pointer,
-            Self::UInt32 => Self::UInt32Pointer,
-            Self::Int64(rank) => Self::Int64Pointer(rank),
-            Self::Int128 => Self::Int128Pointer,
-            Self::UInt64(rank) => Self::UInt64Pointer(rank),
-            Self::UInt128 => Self::UInt128Pointer,
-            Self::Float32 => Self::Float32Pointer,
-            Self::Float64 => Self::Float64Pointer,
-            Self::Int8Pointer => Self::Int8PointerPointer,
-            Self::Int16Pointer => Self::Int16PointerPointer,
-            Self::UInt16Pointer => Self::UInt16PointerPointer,
-            Self::Int32Pointer => Self::Int32PointerPointer,
-            Self::CharPointer(plain) => Self::CharPointerPointer(plain),
-            Self::UInt8Pointer => Self::UInt8PointerPointer,
-            Self::UInt32Pointer => Self::UInt32PointerPointer,
-            Self::Int64Pointer(rank) => Self::Int64PointerPointer(rank),
-            Self::Int128Pointer => Self::Int128PointerPointer,
-            Self::UInt64Pointer(rank) => Self::UInt64PointerPointer(rank),
-            Self::UInt128Pointer => Self::UInt128PointerPointer,
-            Self::Float32Pointer => Self::Float32PointerPointer,
-            Self::Float64Pointer => Self::Float64PointerPointer,
-            Self::VoidPointer => Self::VoidPointerPointer,
-            Self::Int8PointerPointer | Self::Int8Array(_) => return None,
-            Self::Void
-            | Self::VoidPointerPointer
-            | Self::Pointer
-            | Self::Bool
-            | Self::Int16PointerPointer
-            | Self::UInt16PointerPointer
-            | Self::Int32PointerPointer
-            | Self::CharPointerPointer(_)
-            | Self::UInt8PointerPointer
-            | Self::UInt32PointerPointer
-            | Self::Int128PointerPointer
-            | Self::Int64PointerPointer(_)
-            | Self::UInt128PointerPointer
-            | Self::UInt64PointerPointer(_)
-            | Self::Float32PointerPointer
-            | Self::Float64PointerPointer
-            | Self::FunctionPointer(_)
-            | Self::Int32Array(_)
-            | Self::CharArray(_, _)
-            | Self::UInt8Array(_)
-            | Self::Int16Array(_)
-            | Self::UInt16Array(_)
-            | Self::UInt32Array(_)
-            | Self::Int128Array(_)
-            | Self::Int64Array(_, _)
-            | Self::UInt128Array(_)
-            | Self::UInt64Array(_, _)
-            | Self::Float32Array(_)
-            | Self::Float64Array(_) => return None,
-            Self::PointerArray(_, _, _) | Self::Slice(_) => return None,
-        })
-    }
-
-    /// The kernel type of a pointer to a byte type (`uint8` or `int8`).
-    pub(super) fn pointer_kernel_type(self) -> crate::kernel::ProgramType {
-        match self {
-            Self::Int8 => crate::kernel::ProgramType::Int8Pointer,
-            _ => crate::kernel::ProgramType::UInt8Pointer,
-        }
-    }
-
-    /// The kernel type of a value of this C type. Plain `char` types take
-    /// the representation of their target's [`PlainChar::byte_type`], so
-    /// this mapping needs no target of its own.
-    pub fn to_kernel_type(self) -> crate::kernel::ProgramType {
-        match self {
-            Self::Parameter(name) => crate::kernel::ProgramType::Parameter(name),
-            Self::ParameterPointer(name) => {
-                crate::kernel::ProgramType::PointerTo(crate::kernel::Pointee::Parameter(name))
+        let leaf = match ty {
+            ProgramType::Parameter(name) => InterfaceType::Parameter(name),
+            ProgramType::Struct(id) => InterfaceType::Struct(id),
+            ProgramType::Union(id) => InterfaceType::Union(id),
+            ProgramType::Pointer(_) | ProgramType::Array(..) | ProgramType::Slice(_) => {
+                unreachable!("stripped constructors")
             }
-            Self::Void => crate::kernel::ProgramType::Void,
-            Self::Bool => crate::kernel::ProgramType::Bool,
-            Self::VoidPointer => crate::kernel::ProgramType::VoidPointer,
-            Self::VoidPointerPointer => crate::kernel::ProgramType::VoidPointerPointer,
-            Self::Pointer => crate::kernel::ProgramType::OpaquePointer,
-            Self::Int8 => crate::kernel::ProgramType::Int8,
-            Self::Int16 => crate::kernel::ProgramType::Int16,
-            Self::Int32 => crate::kernel::ProgramType::Int32,
-            Self::Char(plain) => plain.byte_type().to_kernel_type(),
-            Self::UInt8 => crate::kernel::ProgramType::UInt8,
-            Self::UInt16 => crate::kernel::ProgramType::UInt16,
-            Self::UInt32 => crate::kernel::ProgramType::UInt32,
-            Self::Int64(_) => crate::kernel::ProgramType::Int64,
-            Self::UInt64(_) => crate::kernel::ProgramType::UInt64,
-            Self::Int128 => crate::kernel::ProgramType::Int128,
-            Self::UInt128 => crate::kernel::ProgramType::UInt128,
-            Self::Float32 => crate::kernel::ProgramType::Float32,
-            Self::Float64 => crate::kernel::ProgramType::Float64,
-            Self::Int32Pointer => crate::kernel::ProgramType::Int32Pointer,
-            Self::Int8Pointer => crate::kernel::ProgramType::Int8Pointer,
-            Self::Int16Pointer => crate::kernel::ProgramType::Int16Pointer,
-            Self::UInt16Pointer => crate::kernel::ProgramType::UInt16Pointer,
-            Self::CharPointer(plain) => plain.byte_type().pointer_kernel_type(),
-            Self::UInt8Pointer => crate::kernel::ProgramType::UInt8Pointer,
-            Self::UInt32Pointer => crate::kernel::ProgramType::UInt32Pointer,
-            Self::Int64Pointer(_) => crate::kernel::ProgramType::Int64Pointer,
-            Self::Int128Pointer => crate::kernel::ProgramType::Int128Pointer,
-            Self::UInt64Pointer(_) => crate::kernel::ProgramType::UInt64Pointer,
-            Self::UInt128Pointer => crate::kernel::ProgramType::UInt128Pointer,
-            Self::Float32Pointer => crate::kernel::ProgramType::Float32Pointer,
-            Self::Float64Pointer => crate::kernel::ProgramType::Float64Pointer,
-            Self::Int8PointerPointer => crate::kernel::ProgramType::Int8PointerPointer,
-            Self::Int16PointerPointer => crate::kernel::ProgramType::Int16PointerPointer,
-            Self::UInt16PointerPointer => crate::kernel::ProgramType::UInt16PointerPointer,
-            Self::Int32PointerPointer => crate::kernel::ProgramType::Int32PointerPointer,
-            Self::CharPointerPointer(PlainChar::Unsigned) => {
-                crate::kernel::ProgramType::UInt8PointerPointer
+            ProgramType::Opaque => InterfaceType::Opaque,
+            ProgramType::Function(signature) => {
+                InterfaceType::Function(CallbackInterface::from_kernel_signature(signature))
             }
-            Self::CharPointerPointer(PlainChar::Signed) => {
-                crate::kernel::ProgramType::Int8PointerPointer
-            }
-            Self::UInt8PointerPointer => crate::kernel::ProgramType::UInt8PointerPointer,
-            Self::UInt32PointerPointer => crate::kernel::ProgramType::UInt32PointerPointer,
-            Self::Int64PointerPointer(_) => crate::kernel::ProgramType::Int64PointerPointer,
-            Self::Int128PointerPointer => crate::kernel::ProgramType::Int128PointerPointer,
-            Self::UInt64PointerPointer(_) => crate::kernel::ProgramType::UInt64PointerPointer,
-            Self::UInt128PointerPointer => crate::kernel::ProgramType::UInt128PointerPointer,
-            Self::Float32PointerPointer => crate::kernel::ProgramType::Float32PointerPointer,
-            Self::Float64PointerPointer => crate::kernel::ProgramType::Float64PointerPointer,
-            Self::FunctionPointer(signature) => {
-                crate::kernel::ProgramType::FunctionPointer(signature)
-            }
-            Self::Int32Array(length) => crate::kernel::ProgramType::Array(ArrayCell::Int32, length),
-            Self::CharArray(PlainChar::Unsigned, length) => {
-                crate::kernel::ProgramType::Array(ArrayCell::UInt8, length)
-            }
-            Self::CharArray(PlainChar::Signed, length) => {
-                crate::kernel::ProgramType::Array(ArrayCell::Int8, length)
-            }
-            Self::UInt8Array(length) => crate::kernel::ProgramType::Array(ArrayCell::UInt8, length),
-            Self::Int8Array(length) => crate::kernel::ProgramType::Array(ArrayCell::Int8, length),
-            Self::Int16Array(length) => crate::kernel::ProgramType::Array(ArrayCell::Int16, length),
-            Self::UInt16Array(length) => {
-                crate::kernel::ProgramType::Array(ArrayCell::UInt16, length)
-            }
-            Self::UInt32Array(length) => {
-                crate::kernel::ProgramType::Array(ArrayCell::UInt32, length)
-            }
-            Self::Int64Array(_, length) => {
-                crate::kernel::ProgramType::Array(ArrayCell::Int64, length)
-            }
-            Self::Int128Array(length) => {
-                crate::kernel::ProgramType::Array(ArrayCell::Int128, length)
-            }
-            Self::UInt64Array(_, length) => {
-                crate::kernel::ProgramType::Array(ArrayCell::UInt64, length)
-            }
-            Self::UInt128Array(length) => {
-                crate::kernel::ProgramType::Array(ArrayCell::UInt128, length)
-            }
-            Self::Float32Array(length) => {
-                crate::kernel::ProgramType::Array(ArrayCell::Float32, length)
-            }
-            Self::Float64Array(length) => {
-                crate::kernel::ProgramType::Array(ArrayCell::Float64, length)
-            }
-            Self::PointerArray(element, _, length) => {
-                crate::kernel::ProgramType::Array(ArrayCell::Pointer(element), length)
-            }
-            Self::Slice(element) => crate::kernel::ProgramType::SlicePointer(element),
-        }
+            ProgramType::Void => InterfaceType::Void,
+            ProgramType::Bool => InterfaceType::Bool,
+            ProgramType::Int8 => InterfaceType::Int8,
+            ProgramType::Int16 => InterfaceType::Int16,
+            ProgramType::Int32 => InterfaceType::Int32,
+            ProgramType::UInt8 => InterfaceType::UInt8,
+            ProgramType::UInt16 => InterfaceType::UInt16,
+            ProgramType::UInt32 => InterfaceType::UInt32,
+            ProgramType::Int64 => InterfaceType::Int64(LongRank::Long),
+            ProgramType::UInt64 => InterfaceType::UInt64(LongRank::Long),
+            ProgramType::Int128 => InterfaceType::Int128,
+            ProgramType::UInt128 => InterfaceType::UInt128,
+            ProgramType::Float32 => InterfaceType::Float32,
+            ProgramType::Float64 => InterfaceType::Float64,
+            ProgramType::Str => InterfaceType::Str,
+        };
+        parents
+            .into_iter()
+            .rev()
+            .fold(leaf, |child, parent| match parent {
+                ProgramType::Pointer(_) => child.ptr(),
+                ProgramType::Array(_, n) => child.array(n),
+                ProgramType::Slice(_) => child.slice(),
+                _ => unreachable!("declarator constructor"),
+            })
     }
 }
 
@@ -2631,62 +2254,123 @@ pub fn integer_array_element(ty: crate::kernel::ProgramType) -> Option<crate::ke
         .filter(|&element| crate::kernel::MachineIntegerType::from_program_type(element).is_some())
 }
 
-pub(super) fn pointer_array_element_type(
-    element: crate::kernel::PointerArrayElement,
-    rank: LongRank,
-) -> InterfaceType {
-    use crate::kernel::PointerArrayElement as Element;
-    match element {
-        Element::Void => InterfaceType::VoidPointer,
-        Element::UnsignedPlainChar => InterfaceType::CharPointer(PlainChar::Unsigned),
-        Element::SignedPlainChar => InterfaceType::CharPointer(PlainChar::Signed),
-        Element::UnsignedPlainCharPointer => InterfaceType::CharPointerPointer(PlainChar::Unsigned),
-        Element::SignedPlainCharPointer => InterfaceType::CharPointerPointer(PlainChar::Signed),
-        Element::Int8 => InterfaceType::Int8Pointer,
-        Element::Int16 => InterfaceType::Int16Pointer,
-        Element::Int32 => InterfaceType::Int32Pointer,
-        Element::UInt8 => InterfaceType::UInt8Pointer,
-        Element::UInt16 => InterfaceType::UInt16Pointer,
-        Element::UInt32 => InterfaceType::UInt32Pointer,
-        Element::Int64 => InterfaceType::Int64Pointer(rank),
-        Element::Int128 => InterfaceType::Int128Pointer,
-        Element::UInt64 => InterfaceType::UInt64Pointer(rank),
-        Element::UInt128 => InterfaceType::UInt128Pointer,
-        Element::Float32 => InterfaceType::Float32Pointer,
-        Element::Float64 => InterfaceType::Float64Pointer,
+impl InterfaceType {
+    /// Integer types used by C and Click arithmetic conversions, including
+    /// bool and plain char. These conversions exclude 128-bit integers.
+    pub fn is_c_integer(self) -> bool {
+        self == Self::Bool || super::c::syntax::is_non_bool_integer_type(self)
+    }
+
+    pub fn is_c_arithmetic(self) -> bool {
+        self.is_c_integer() || matches!(self, Self::Float32 | Self::Float64)
+    }
+
+    pub fn callback(self) -> Option<&'static CallbackInterface> {
+        match self.pointee()? {
+            Self::Function(Some(signature)) => Some(signature.value()),
+            _ => None,
+        }
+    }
+
+    /// A by-value record is carried by the address of its result object.
+    /// The signature also carries the object's checked layout and copy mode.
+    pub fn kernel_result_type(self) -> crate::kernel::ProgramType {
+        let ty = self.to_kernel_type();
+        if matches!(self, Self::Struct(_)) {
+            ty.ptr()
+        } else {
+            ty
+        }
+    }
+
+    /// The kernel type of a value of this C type. Plain `char` types take
+    /// the representation of their target's [`PlainChar::byte_type`], so
+    /// this mapping needs no target of its own.
+    pub fn to_kernel_type(self) -> crate::kernel::ProgramType {
+        use crate::kernel::ProgramType;
+        match self {
+            Self::Parameter(name) => ProgramType::Parameter(name),
+            Self::Struct(id) => ProgramType::Struct(id),
+            Self::Union(id) => ProgramType::Union(id),
+            Self::Pointer(target) => ProgramType::Pointer(target.projection()),
+            Self::Array(element, length) => ProgramType::Array(element.projection(), length),
+            Self::Opaque => ProgramType::Opaque,
+            Self::Function(signature) => ProgramType::Function(
+                signature.map_or(crate::kernel::CallbackSignature::UNSPECIFIED, |s| {
+                    s.value().kernel_signature()
+                }),
+            ),
+            Self::Void => ProgramType::Void,
+            Self::Bool => ProgramType::Bool,
+            Self::Int8 => ProgramType::Int8,
+            Self::Int16 => ProgramType::Int16,
+            Self::Int32 => ProgramType::Int32,
+            Self::Char(plain) => plain.byte_type().to_kernel_type(),
+            Self::UInt8 => ProgramType::UInt8,
+            Self::UInt16 => ProgramType::UInt16,
+            Self::UInt32 => ProgramType::UInt32,
+            Self::Int64(_) => ProgramType::Int64,
+            Self::UInt64(_) => ProgramType::UInt64,
+            Self::Int128 => ProgramType::Int128,
+            Self::UInt128 => ProgramType::UInt128,
+            Self::Float32 => ProgramType::Float32,
+            Self::Float64 => ProgramType::Float64,
+            Self::Slice(element) => ProgramType::Slice(element.projection()),
+            Self::Str => ProgramType::Str,
+        }
     }
 }
 
 pub fn record_value_type(layout: &RecordLayout) -> InterfaceType {
-    match layout.size {
-        crate::kernel::LayoutSize::Bytes(bytes) => InterfaceType::UInt8Array(bytes),
-        // A symbolic struct's value is an object of its `sizeof`.
-        crate::kernel::LayoutSize::Of(symbolic) => InterfaceType::Parameter(symbolic.value_type()),
-    }
+    layout
+        .record_type()
+        .expect("a record declaration has a nominal type")
 }
 
-pub(super) fn declared_pointer_locals(
+/// Prelowered frontends declare their locals in the program itself. Index
+/// scalars, references and aggregates together, without resolving a nominal
+/// type through its layout or flattening its pointer depth.
+fn declared_local_types(
     body: &crate::kernel::ProgramStatement,
-) -> BTreeSet<crate::kernel::BindingName> {
+) -> BTreeMap<BindingName, InterfaceType> {
     use crate::kernel::ProgramStatement;
-    let mut pointers = BTreeMap::<crate::kernel::BindingName, bool>::new();
+    let mut locals = BTreeMap::<BindingName, Option<ProgramType>>::new();
+    let mut declare = |name: &BindingName, ty: Option<ProgramType>| {
+        locals
+            .entry(name.clone())
+            .and_modify(|prior| {
+                if *prior != ty {
+                    *prior = None;
+                }
+            })
+            .or_insert(ty);
+    };
     let mut pending = vec![body];
     while let Some(statement) = pending.pop() {
-        if let ProgramStatement::Declare {
-            name, program_type, ..
-        } = statement
-        {
-            let pointer = program_type.is_pointer();
-            pointers
-                .entry(name.binding().clone())
-                .and_modify(|existing| *existing &= pointer)
-                .or_insert(pointer);
+        crate::instrumentation::record_deterministic_work(1);
+        match statement {
+            ProgramStatement::Declare {
+                name, program_type, ..
+            } => declare(name.binding(), Some(*program_type)),
+            ProgramStatement::DeclareAggregate { name, layout, .. } => {
+                declare(
+                    name.binding(),
+                    match layout.program_type() {
+                        ProgramType::Opaque => name.binding().program_type(),
+                        ty => Some(ty),
+                    },
+                );
+            }
+            ProgramStatement::TryCatchInt32 { binding, .. } => {
+                declare(binding, Some(ProgramType::Int32))
+            }
+            _ => {}
         }
         crate::kernel::for_each_statement_child(statement, |child| pending.push(child));
     }
-    pointers
+    locals
         .into_iter()
-        .filter_map(|(name, pointer)| pointer.then_some(name))
+        .filter_map(|(name, ty)| Some((name, InterfaceType::from(ty?))))
         .collect()
 }
 
@@ -2750,6 +2434,11 @@ pub enum RustIteratorKind {
     User,
 }
 
+#[cfg(test)]
+mod scaling_tests {
+    include!("../scaling_tests/languages/interface.rs");
+}
+
 #[cfg(feature = "test-support")]
 impl ImportedFunction {
     pub fn with_test_body(self, function: crate::kernel::ProgramFunction) -> Self {
@@ -2759,27 +2448,20 @@ impl ImportedFunction {
     pub fn with_test_struct_return(self, name: String, layout: RecordLayout) -> Self {
         self.with_struct_return(name, layout)
     }
-
-    pub fn with_test_local_struct_values(
-        self,
-        values: BTreeMap<crate::kernel::BindingName, String>,
-    ) -> Self {
-        self.with_local_struct_values(values)
-    }
 }
 
 #[cfg(feature = "test-support")]
 impl RecordLayout {
     pub fn symbolic_for_test(
         name: &str,
-        fields: Vec<(String, InterfaceType, Option<String>)>,
+        fields: Vec<(String, InterfaceType)>,
         alignment_bytes: u32,
     ) -> Result<Self, String> {
         Self::symbolic(name, fields, alignment_bytes)
     }
 
     pub fn with_structs_for_test(
-        fields: Vec<(String, InterfaceType, Option<String>, u32, u32)>,
+        fields: Vec<(String, InterfaceType, u32, u32)>,
         size_bytes: u32,
         alignment_bytes: u32,
         structs: &BTreeMap<String, Self>,

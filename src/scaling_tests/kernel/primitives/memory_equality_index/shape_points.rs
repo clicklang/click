@@ -38,11 +38,11 @@ fn iterated_clause_at_an_equal_base_is_found_by_its_class() {
             StoredConditionTerm::written_pointer_equal(
                 &Pointer::new(
                     Address::symbolic(Variable(988_001)),
-                    ProgramType::Int32Pointer,
+                    ProgramType::Int32.ptr(),
                 ),
                 &Pointer::new(
                     Address::symbolic(Variable(988_002)),
-                    ProgramType::Int32Pointer,
+                    ProgramType::Int32.ptr(),
                 ),
             ),
             true,
@@ -76,7 +76,7 @@ fn iterated_clause_at_an_equal_base_is_found_by_its_class() {
 
 #[test]
 fn equal_pointer_view_lookup_is_independent_of_other_views() {
-    let pointer = |base| Pointer::new(Address::symbolic(Variable(base)), ProgramType::UInt8Pointer);
+    let pointer = |base| Pointer::new(Address::symbolic(Variable(base)), ProgramType::UInt8.ptr());
     let view = |base| {
         ResourceFact::view_composite("text".into(), vec![ProgramValue::Pointer(pointer(base))])
     };

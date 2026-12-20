@@ -4,7 +4,7 @@ use super::*;
 fn unindexed_boolean_loads_use_their_certified_observation_point() {
     let _session = crate::kernel::VerificationSession::enter();
     let address = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
-    let pointer = ProgramValue::typed_pointer(address.clone(), ProgramType::UInt8Pointer);
+    let pointer = ProgramValue::typed_pointer(address.clone(), ProgramType::UInt8.ptr());
     let first = ExecutionState::new()
         .begin_function_entry_memory()
         .with_resource_context(ResourceContext::new().unchecked_with_fact(
@@ -71,10 +71,11 @@ fn unindexed_boolean_loads_use_their_certified_observation_point() {
 fn caller_callback_reads_keep_the_entry_point() {
     let _session = crate::kernel::VerificationSession::enter();
     let address = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
-    let ty = ProgramType::FunctionPointer(ProgramType::function_pointer_signature(
+    let ty = ProgramType::Function(ProgramType::function_pointer_signature(
         ProgramType::Int32,
         &[ProgramType::Int32],
-    ));
+    ))
+    .ptr();
     let entry = ExecutionState::new()
         .begin_function_entry_memory()
         .with_resource_context(ResourceContext::new().unchecked_with_fact(
@@ -85,7 +86,7 @@ fn caller_callback_reads_keep_the_entry_point() {
         .clone()
         .with_memory(entry.memory().clone().with_block(local.base.clone(), 2));
     assert_ne!(entry.program_point_id(), state.observation_point_id());
-    let pointer = ProgramValue::typed_pointer(address.clone(), ProgramType::UInt8Pointer);
+    let pointer = ProgramValue::typed_pointer(address.clone(), ProgramType::UInt8.ptr());
     let check = |read: &ProgramValue| {
         let ProgramValue::Pointer(pointer) = read else {
             panic!("expected a complete callback read");
@@ -98,7 +99,7 @@ fn caller_callback_reads_keep_the_entry_point() {
         assert!(load.identity.is_point_named());
         assert!(matches!(
             pointer.program_type(),
-            ProgramType::FunctionPointer(_)
+            ProgramType::Pointer(interned!(ProgramType::Function(_)))
         ));
     };
     let assumptions = PureFactContext::new();
@@ -178,7 +179,7 @@ fn assert_caller_integer_reads_keep_the_entry_point(value_types: &[ProgramType])
     let address = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
     let local = crate::kernel::SymbolicMemory::local_pointer("unrelated");
     for &ty in value_types {
-        let pointer_type = ty.pointer_to().unwrap();
+        let pointer_type = ty.ptr();
         let entry = ExecutionState::new()
             .begin_function_entry_memory()
             .with_resource_context(ResourceContext::new().unchecked_with_fact(
@@ -261,7 +262,7 @@ fn logical_pointer_field_uses_current_pointee_memory() {
         AggregateLayout::new(
             8,
             8,
-            vec![AggregateField::new("data", 0, ProgramType::Int32Pointer)],
+            vec![AggregateField::new("data", 0, ProgramType::Int32.ptr())],
         ),
         slot.clone(),
     );
@@ -272,7 +273,7 @@ fn logical_pointer_field_uses_current_pointee_memory() {
             pointer: Box::new(SpecExpression::ProgramExpression(
                 ProgramExpression::Variable(("input".to_string()).into()),
             )),
-            value_type: ProgramType::Int32Pointer,
+            value_type: ProgramType::Int32.ptr(),
         }),
         value_type: ProgramType::Int32,
         exact: false,

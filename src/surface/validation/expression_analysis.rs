@@ -1024,10 +1024,11 @@ impl RecursionValidator<'_> {
     ) -> Result<(), ClickError> {
         let expressions = match &segment.surface {
             ContractSegmentSurface::Range { base, start, end }
-            | ContractSegmentSurface::StructRange {
+            | ContractSegmentSurface::RecordRange {
                 base, start, end, ..
             } => [base, start, end],
             ContractSegmentSurface::Field { .. }
+            | ContractSegmentSurface::FieldSpan { .. }
             | ContractSegmentSurface::Object(_)
             | ContractSegmentSurface::ObjectPlace { .. } => return Ok(()),
         };

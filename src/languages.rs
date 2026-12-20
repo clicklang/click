@@ -211,7 +211,9 @@ impl ExecutionCache {
 #[derive(Clone, Debug)]
 pub struct PreparedExecution {
     pub functions: Vec<crate::languages::interface::ImportedFunction>,
-    pub layouts: std::collections::BTreeMap<String, crate::languages::interface::RecordLayout>,
+    pub layouts: std::sync::Arc<
+        std::collections::BTreeMap<String, crate::languages::interface::RecordLayout>,
+    >,
     /// Click `extern` contracts the frontend supplies for library functions
     /// the program calls but does not define, parsed with the sidecar.
     pub library_contracts: String,

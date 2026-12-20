@@ -1,11 +1,10 @@
-# An undecided pointer subtraction owes `same_allocation`
+# A separate byte store preserves the buffer pointer used in a subtraction
 
-C defines `end - b->content` only for two pointers into one array object
-(C11 6.5.6p9). After the store into `out`, `b->content` is a new read the
-proof has not related to the one `end` was formed from, so the step cannot
-decide it. That was reported as undefined behavior the step produced, with no
-goal. The precondition is an obligation at the subtraction, stated as
-`same_allocation`, which the proof may establish.
+The buffer contains a pointer and two `size_t` fields. Their full-sized
+slots form one contiguous view. The byte `get_buffer` produces is separate
+from that view, so `*out = 0` preserves the pointer used to form `end`.
+Click can establish `same_allocation(end, b->content)` without an explicit
+frame proof. The subtraction still needs this fact (C11 6.5.6p9).
 
 ```c filename=an_undecided_pointer_subtraction_owes_same_allocation.c
 #include <stddef.h>
@@ -45,5 +44,5 @@ uint64 consumed(parse_buffer * const b) {
 ```
 
 ```expect
-fail: `step()` requires an explicit prerequisite proof (pointer subtraction requires both pointers in one object (C11 6.5.6p9))
+pass
 ```

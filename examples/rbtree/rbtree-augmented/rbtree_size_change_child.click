@@ -22,21 +22,21 @@ resource change_child_parent_tag(node: struct rb_node*, parent: struct rb_node*)
 
 resource change_child_old_tag(node: struct rb_node*) {
     field word: uint64;
-    field parent: int32*;
+    field parent: struct rb_node*;
     owns node->__rb_parent_color;
     fact node->__rb_parent_color == word;
     fact ((node->__rb_parent_color & ~3) as (struct rb_node *)) == parent;
 }
 
 resource change_child_sibling_link(node: struct rb_node*, slot: struct rb_node**) {
-    field child: int32*;
+    field child: struct rb_node*;
     owns *slot;
     fact *slot == child;
     fact *slot != node;
 }
 
 resource change_child_root_link(root: struct rb_root*) {
-    field node: int32*;
+    field node: struct rb_node*;
     owns root->rb_node;
     fact root->rb_node == node;
 }
@@ -138,7 +138,7 @@ void insert::__rb_change_child(struct rb_node* old, struct rb_node* new,
                     }
                     let sibling = fold(sized_at(0), { model: SizedTree::Empty });
                     let tag = fold(change_child_parent_tag(a, above), { color: shade });
-                    let sibling_link = fold(change_child_sibling_link(a, &a->rb_left), { child: 0 as (int32*) });
+                    let sibling_link = fold(change_child_sibling_link(a, &a->rb_left), { child: 0u64 as (struct rb_node*) });
                     let root_link = fold(change_child_root_link(root), { node: old(root->rb_node) });
                     step(); step(); step();
                     step_until(function.exit);

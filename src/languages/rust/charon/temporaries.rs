@@ -869,11 +869,7 @@ pub(super) fn bind_component_places(
     let candidates: BTreeSet<&MirLocalId> = locals
         .iter()
         .filter(|local| {
-            temporaries.contains(&local.name)
-                && matches!(
-                    local.value_type,
-                    Type::ByteSlice { .. } | Type::ScalarSlice { .. }
-                )
+            temporaries.contains(&local.name) && local.value_type.as_slice_ref().is_some()
         })
         .map(|local| &local.name)
         .collect();
@@ -1047,12 +1043,7 @@ fn fold_adjacent_slice_borrows(
             }
             // A slice reborrowed again, as `&mut *bytes` returned
             // (`_2 = &mut *_1; _0 = &mut *_2`), reborrows the first place.
-            let slice = |t: &Type| {
-                matches!(
-                    t,
-                    Type::ByteSlice { .. } | Type::ScalarSlice { .. } | Type::StrSlice
-                )
-            };
+            let slice = Type::is_wide_reference;
             if slice(value_type)
                 && source_markers.is_empty()
                 && let Some(S::Assign {
@@ -1084,16 +1075,17 @@ fn fold_adjacent_slice_borrows(
                     }),
                 ) if matches!(pointee.as_ref(), Type::Array { .. }) => Some(array.as_mut()),
                 (
-                    Type::ByteSlice { mutable: false } | Type::ScalarSlice { mutable: false, .. },
+                    ty,
                     Some(S::Assign {
                         target: E::Local { .. },
                         value: E::SliceLength { slice },
                     }),
-                ) if source_markers.is_empty() => Some(slice.as_mut()),
-                (
-                    Type::ByteSlice { mutable: false } | Type::ScalarSlice { mutable: false, .. },
-                    Some(S::SharedArrayInitialize { source, .. }),
-                ) if source_markers.is_empty() => Some(source),
+                ) if ty.is_shared_slice() && source_markers.is_empty() => Some(slice.as_mut()),
+                (ty, Some(S::SharedArrayInitialize { source, .. }))
+                    if ty.is_shared_slice() && source_markers.is_empty() =>
+                {
+                    Some(source)
+                }
                 _ => None,
             };
             if let Some(operand) = operand
@@ -1484,11 +1476,8 @@ fn is_movable_scalar_intrinsic(value: &E) -> bool {
     match value {
         E::SliceLength { slice } => matches!(
             slice.as_ref(),
-            E::Borrow {
-                place,
-                value_type: Type::ByteSlice { mutable: false }
-                    | Type::ScalarSlice { mutable: false, .. },
-            } if matches!(place.as_ref(), E::Local { .. })
+            E::Borrow { place, value_type }
+                if value_type.is_shared_slice() && matches!(place.as_ref(), E::Local { .. })
         ),
         E::IntegerFrom {
             value,
@@ -1781,17 +1770,9 @@ fn put_back(expression: &mut E, values: &BTreeMap<MirLocalId, E>) {
         *expression = std::mem::replace(place.as_mut(), E::NoneBox);
     }
     // A shared reborrow of a shared slice borrow is that borrow.
-    if let E::Borrow {
-        place,
-        value_type: super::super::schema::Type::ByteSlice { mutable: false },
-    } = expression
-        && matches!(
-            place.as_ref(),
-            E::Borrow {
-                value_type: super::super::schema::Type::ByteSlice { mutable: false },
-                ..
-            }
-        )
+    if let E::Borrow { place, value_type } = expression
+        && value_type.is_shared_slice()
+        && matches!(place.as_ref(), E::Borrow { value_type: inner, .. } if inner == value_type)
     {
         *expression = std::mem::replace(place.as_mut(), E::NoneBox);
     }
@@ -1848,7 +1829,7 @@ fn resolve(
     }
     let unchanging = match &value {
         E::Borrow { place, value_type } => match temporary_type {
-            Some(Type::Reference { .. }) => {
+            Some(ty @ super::super::schema::Type::Reference { .. }) if !ty.is_wide_reference() => {
                 place_root(place).is_some()
                     || matches!(place.as_ref(), E::Field { base, .. }
                         if matches!(base.as_ref(), E::Deref { reference, value_type: Type::Record { .. } }
@@ -1856,14 +1837,10 @@ fn resolve(
             }
             // A shared slice borrow of a shared slice local: its pointer
             // and length never change while the borrow lives.
-            Some(super::super::schema::Type::ByteSlice { mutable: false }) => {
-                matches!(
-                    value_type,
-                    super::super::schema::Type::ByteSlice { mutable: false }
-                ) && matches!(place.as_ref(), E::Local { name } if matches!(
-                    types.get(name),
-                    Some(super::super::schema::Type::ByteSlice { mutable: false })
-                ))
+            Some(ty) if ty.is_shared_slice() => {
+                ty == value_type
+                    && matches!(place.as_ref(), E::Local { name }
+                    if types.get(name).copied() == Some(ty))
             }
             _ => false,
         },
@@ -1873,16 +1850,11 @@ fn resolve(
             array,
             mutable: false,
         } => {
-            matches!(
-                temporary_type,
-                Some(
-                    super::super::schema::Type::ByteSlice { mutable: false }
-                        | super::super::schema::Type::ScalarSlice { mutable: false, .. }
-                )
-            ) && match array.as_ref() {
-                E::Borrow { place, .. } => place_root(place).is_some(),
-                _ => false,
-            }
+            temporary_type.is_some_and(|ty| ty.is_shared_slice())
+                && match array.as_ref() {
+                    E::Borrow { place, .. } => place_root(place).is_some(),
+                    _ => false,
+                }
         }
         value => unchanging_scalar(value, unchanged),
     };
@@ -1935,11 +1907,7 @@ fn unchanged_parameters(
     let pointer_like = |name: &MirLocalId| {
         matches!(
             parameters.get(name),
-            Some(
-                super::super::schema::Type::Reference { .. }
-                    | super::super::schema::Type::ByteSlice { .. }
-                    | super::super::schema::Type::ScalarSlice { .. }
-            )
+            Some(super::super::schema::Type::Reference { .. })
         )
     };
     fn borrowed(
@@ -1953,8 +1921,6 @@ fn unchanged_parameters(
             let shared = matches!(
                 value_type,
                 super::super::schema::Type::Reference { mutable: false, .. }
-                    | super::super::schema::Type::ByteSlice { mutable: false }
-                    | super::super::schema::Type::ScalarSlice { mutable: false, .. }
             );
             if !(shared && pointer_like(root)) {
                 out.insert(root.clone());
@@ -2076,7 +2042,7 @@ pub(super) fn fold_returned_slice_lengths(
     let slices: BTreeSet<_> = locals
         .iter()
         .filter(|local| {
-            local.value_type == (Type::ByteSlice { mutable: false })
+            local.value_type == (Type::slice_ref(Type::U8, false))
                 && temporaries.contains(&local.name)
         })
         .map(|local| &local.name)
@@ -2109,10 +2075,11 @@ pub(super) fn fold_returned_slice_lengths(
             continue;
         };
         let operand = match slice.as_ref() {
-            E::Borrow {
-                place,
-                value_type: Type::ByteSlice { mutable: false },
-            } => place.as_ref(),
+            E::Borrow { place, value_type }
+                if value_type.as_slice_ref() == Some((&Type::U8, false)) =>
+            {
+                place.as_ref()
+            }
             operand => operand,
         };
         let E::Local { name } = operand else { continue };
@@ -3139,10 +3106,7 @@ pub(super) fn fold_callback_copies(
     temporaries: &BTreeSet<MirLocalId>,
     parameters: &BTreeMap<MirLocalId, Type>,
 ) {
-    if !parameters
-        .values()
-        .any(|ty| matches!(ty, Type::FnPointer { .. }))
-    {
+    if !parameters.values().any(Type::is_function_pointer) {
         return;
     }
     let mut reads = BTreeMap::new();
@@ -3162,7 +3126,9 @@ pub(super) fn fold_callback_copies(
                     *writes.entry(name.clone()).or_default() += 1;
                     if let E::Local { name: source } = value
                         && temporaries.contains(name)
-                        && matches!(parameters.get(source), Some(Type::FnPointer { .. }))
+                        && parameters
+                            .get(source)
+                            .is_some_and(Type::is_function_pointer)
                     {
                         copies.insert(name.clone(), (index, source.clone()));
                     }
@@ -3499,33 +3465,27 @@ pub(super) fn call_steps(
         // A slice result its continuation only reborrows, as `f(x)` in tail
         // position does (`_0 = &*_2`), is the call's one wide value
         // (`design/rust-slice-values.md`, step 3c): the reborrow reads it.
-        if matches!(
-            ty,
-            Type::ByteSlice { .. } | Type::ScalarSlice { .. } | Type::StrSlice
-        ) && !through_pointer
+        if ty.is_wide_reference()
+            && !through_pointer
             && temporaries.contains(&destination)
             && assigned.get(&destination) == Some(&1)
             && mentions.get(&destination) == Some(&1)
             && !reads.contains_key(&destination)
             && target != index
             && predecessors.get(target) == Some(&1)
-            && let Some(place) =
-                blocks[target]
-                    .statements
-                    .iter_mut()
-                    .find_map(|statement| match statement {
-                        S::Assign {
-                            target: E::Local { .. },
-                            value: E::Borrow { place, value_type },
-                        } if matches!(
-                            value_type,
-                            Type::ByteSlice { .. } | Type::ScalarSlice { .. } | Type::StrSlice
-                        ) && matches!(place.as_ref(), E::Local { name } if *name == destination) =>
-                        {
-                            Some(place)
-                        }
-                        _ => None,
-                    })
+            && let Some(place) = blocks[target].statements.iter_mut().find_map(|statement| {
+                match statement {
+                    S::Assign {
+                        target: E::Local { .. },
+                        value: E::Borrow { place, value_type },
+                    } if value_type.is_wide_reference()
+                        && matches!(place.as_ref(), E::Local { name } if *name == destination) =>
+                    {
+                        Some(place)
+                    }
+                    _ => None,
+                }
+            })
         {
             **place = E::CallResult {
                 call: next_step,
@@ -3561,14 +3521,8 @@ pub(super) fn call_steps(
         };
         // A slice result is one wide value (`design/rust-slice-values.md`,
         // step 3c), retained to the immediate continuation as a box is.
-        let boxed = matches!(
-            ty,
-            Type::Box { .. }
-                | Type::OptionBox { .. }
-                | Type::ByteSlice { .. }
-                | Type::ScalarSlice { .. }
-                | Type::StrSlice
-        );
+        let boxed =
+            matches!(ty, Type::Box { .. } | Type::OptionBox { .. }) || ty.is_wide_reference();
         if !(ty.is_scalar() || matches!(ty, Type::Enum { .. }) || boxed)
             || (through_pointer && (!ty.is_scalar() || reader != target))
             || target == index
@@ -4668,10 +4622,11 @@ mod tests {
 
     #[test]
     fn callback_copy_only_folds_when_the_source_cannot_change() {
-        let pointer = Type::FnPointer {
+        let pointer = Type::Function {
             parameters: vec![],
             result: Box::new(Type::Unit),
-        };
+        }
+        .ptr();
         let parameters = BTreeMap::from([("f".into(), pointer.clone())]);
         let borrowed = E::Borrow {
             place: Box::new(local("f")),
@@ -4777,10 +4732,11 @@ mod tests {
                 expression: crate::kernel::ClosureExpression::Initializer,
             },
             captures: vec![local("a")],
-            value_type: Type::FnPointer {
+            value_type: Type::Function {
                 parameters: vec![Type::U32],
                 result: Box::new(Type::U32),
-            },
+            }
+            .ptr(),
         };
         for (arguments, intervening_write, folded) in [
             (vec![local("t1"), local("b")], false, true),
@@ -4881,7 +4837,7 @@ mod tests {
         let length = E::SliceLength {
             slice: Box::new(E::Borrow {
                 place: Box::new(local("source")),
-                value_type: Type::ByteSlice { mutable: false },
+                value_type: Type::slice_ref(Type::U8, false),
             }),
         };
         let conversion = E::IntegerFrom {
@@ -4894,7 +4850,7 @@ mod tests {
             value_type: Type::U32,
         };
         for (intrinsic, source_type, temporary_type) in [
-            (length, Type::ByteSlice { mutable: false }, Type::Usize),
+            (length, Type::slice_ref(Type::U8, false), Type::Usize),
             (conversion, Type::U8, Type::U32),
             (local("source"), Type::U32, Type::U32),
         ] {
@@ -4955,7 +4911,7 @@ mod tests {
     fn the_slice_length_does_not_rebind_a_copied_loop_index() {
         let borrow = E::Borrow {
             place: Box::new(local("bytes")),
-            value_type: Type::ByteSlice { mutable: false },
+            value_type: Type::slice_ref(Type::U8, false),
         };
         for length_target in ["x", "a"] {
             let mut locals = ["a", "x", "t1", "t2"].map(place).to_vec();
@@ -5631,7 +5587,7 @@ mod tests {
 
     #[test]
     fn a_returned_length_keeps_the_slice_snapshot_across_a_write() {
-        let shared = Type::ByteSlice { mutable: false };
+        let shared = Type::slice_ref(Type::U8, false);
         for write in [false, true] {
             let mut locals = vec![Place {
                 value_type: shared.clone(),
@@ -5938,7 +5894,7 @@ mod tests {
     /// Runs `bind_component_places` over one block whose slice temporary
     /// `t1` copies component 1 of the tuple local `pair`.
     fn component_bound(statements: Vec<S>, terminator: T) -> (Vec<MirLocalId>, MirBlock) {
-        let slice = Type::ByteSlice { mutable: true };
+        let slice = Type::slice_ref(Type::U8, true);
         let mut locals = vec![
             Place {
                 value_type: Type::Tuple {
@@ -5961,7 +5917,7 @@ mod tests {
     fn pair_component() -> E {
         E::TupleField {
             base: Box::new(local("pair")),
-            components: vec![Type::ByteSlice { mutable: true }; 2],
+            components: vec![Type::slice_ref(Type::U8, true); 2],
             index: 1,
         }
     }
@@ -6204,7 +6160,7 @@ mod tests {
     fn a_shared_slice_borrow_and_its_length_are_read_in_place() {
         // `t1 = &bytes; t2 = len(t1); x = t2`, with `bytes: &[u8]` a
         // parameter only borrowed shared, is `x = len(&bytes)`.
-        let slice = Type::ByteSlice { mutable: false };
+        let slice = Type::slice_ref(Type::U8, false);
         let mut locals = vec![
             place("x"),
             Place {
@@ -6336,10 +6292,7 @@ mod tests {
     #[test]
     fn a_shared_slice_of_a_local_array_is_read_in_place() {
         // `t1 = &words[..]; x = len(t1)` is `x = len(&words[..])`.
-        let slice = Type::ScalarSlice {
-            element: Box::new(Type::U32),
-            mutable: false,
-        };
+        let slice = Type::slice_ref(Type::U32, false);
         let mut locals = vec![
             place("x"),
             place("words"),

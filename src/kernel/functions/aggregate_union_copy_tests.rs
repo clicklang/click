@@ -152,11 +152,7 @@ fn aggregate_copy_array_keeps_its_caller_source_point_after_an_earlier_field() {
         4,
         vec![
             AggregateField::new("tag", 0, ProgramType::UInt32),
-            AggregateField::new(
-                "data",
-                4,
-                ProgramType::Array(crate::kernel::ArrayCell::UInt32, 4),
-            ),
+            AggregateField::new("data", 4, ProgramType::UInt32.array(4)),
         ],
     );
     let entry = ExecutionState::new().begin_function_entry_memory();
@@ -339,7 +335,7 @@ fn aggregate_copy_names_forgotten_pointer_fields_by_the_complete_typed_store() {
     let source = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
     let field = source.offset_by_bytes(8);
     let target = SymbolicMemory::frame_local_pointer(1, "pointer_record_copy");
-    for ty in [ProgramType::UInt8Pointer, ProgramType::UInt32Pointer] {
+    for ty in [ProgramType::UInt8.ptr(), ProgramType::UInt32.ptr()] {
         let layout = AggregateLayout::new(
             16,
             8,
@@ -402,7 +398,7 @@ fn aggregate_copy_union_reads_keep_the_caller_versions() {
     let source_member = source.offset_by_bytes(8);
     let target = SymbolicMemory::frame_local_pointer(1, "union_record_copy");
     let target_member = target.offset_by_bytes(8);
-    let pointer_type = ProgramType::UInt32Pointer;
+    let pointer_type = ProgramType::UInt32.ptr();
     let layout = AggregateLayout::with_unions(
         16,
         8,
@@ -497,12 +493,10 @@ fn verified_aggregate_argument_keeps_caller_entry_read() {
     let function = program_function(
         ProgramType::Void,
         "by_value",
-        vec![
-            ProgramParameter::new("input", ProgramType::VoidPointer).with_aggregate_layout(layout),
-        ],
+        vec![ProgramParameter::new("input", ProgramType::Void.ptr()).with_aggregate_layout(layout)],
         program_return(program_void_value()),
     );
-    let argument = ProgramValue::typed_pointer(source.clone(), ProgramType::VoidPointer);
+    let argument = ProgramValue::typed_pointer(source.clone(), ProgramType::Void.ptr());
     let bound = bind_contract_arguments(
         &caller,
         function.contract_interface(),
@@ -535,11 +529,11 @@ fn aggregate_and_union_copies_keep_retained_pointer_producers() {
     let target = SymbolicMemory::local_pointer("retained_copy_target");
     let pointer = Pointer::new(
         Address::symbolic(Variable(1027800)),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     );
     let root = KernelTerm::shared_pointer_call(
         KernelTerm::fixture_call(
-            KernelType::Program(ProgramType::Int32Pointer),
+            KernelType::Program(ProgramType::Int32.ptr()),
             "copied".into(),
             vec![],
         ),
@@ -552,7 +546,7 @@ fn aggregate_and_union_copies_keep_retained_pointer_producers() {
     let layout = AggregateLayout::new(
         8,
         8,
-        vec![AggregateField::new("pointer", 0, ProgramType::Int32Pointer)],
+        vec![AggregateField::new("pointer", 0, ProgramType::Int32.ptr())],
     );
     let copied = copy_aggregate_fields(
         memory.clone(),
@@ -576,7 +570,7 @@ fn aggregate_and_union_copies_keep_retained_pointer_producers() {
             vec![AggregateUnionField::new(
                 "pointer",
                 0,
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )],
         )],
     );
@@ -584,7 +578,7 @@ fn aggregate_and_union_copies_keep_retained_pointer_producers() {
     let copied = copy_aggregate_fields(memory, &site, &source, &target, &layout);
     assert_eq!(
         copied
-            .known_retained_union_value(&target, ProgramType::Int32Pointer)
+            .known_retained_union_value(&target, ProgramType::Int32.ptr())
             .unwrap()
             .shared(),
         Some(&root)
@@ -592,7 +586,7 @@ fn aggregate_and_union_copies_keep_retained_pointer_producers() {
     let paths = crate::kernel::eval::evaluate_retained_memory_load_paths(
         &crate::kernel::ProgramPoint::of_memory(&copied),
         target.clone(),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
         ExecutionFacts::new(),
         vec![],
         &PureFactContext::new(),
@@ -613,7 +607,7 @@ fn aggregate_and_union_copies_keep_retained_pointer_producers() {
     );
     assert!(
         overwritten
-            .known_retained_union_value(&target, ProgramType::Int32Pointer)
+            .known_retained_union_value(&target, ProgramType::Int32.ptr())
             .is_none()
     );
 }

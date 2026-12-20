@@ -54,6 +54,9 @@ void *fill_range(void *argument) {
     step();
     step();
     step();
+    // The live view contains the output pointer and the three adjacent integers.
+    have separate(memory(job->output[index..job->end]),
+                  memory(job->output) * memory({job->begin, job->end, job->value})) by { close(); }
     loop fill {
         decreases to_integer(job->end) - to_integer(index);
         views job->output;

@@ -79,8 +79,8 @@ fn unfolding_the_declaring_resource_is_constant_in_the_range_size() {
         let folded = ResourceFact::own(Resource::Composite {
             name: "cells".into(),
             arguments: vec![
-                ProgramValue::pointer(heap_base(DATA)).into(),
-                ProgramValue::pointer(heap_base(OCCUPIED)).into(),
+                crate::kernel::test_terms::int32_pointer(heap_base(DATA)).into(),
+                crate::kernel::test_terms::int32_pointer(heap_base(OCCUPIED)).into(),
                 int32(size).into(),
             ]
             .into(),

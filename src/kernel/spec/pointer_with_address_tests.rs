@@ -9,7 +9,7 @@ fn value(value: ProgramValue) -> Box<SpecExpression> {
 
 fn thin(id: u64) -> Pointer {
     let ProgramValue::Pointer(pointer) =
-        crate::kernel::symbolic_call_result(ProgramType::UInt8Pointer, Variable(id))
+        crate::kernel::symbolic_call_result(ProgramType::UInt8.ptr(), Variable(id))
     else {
         panic!("a pointer value");
     };

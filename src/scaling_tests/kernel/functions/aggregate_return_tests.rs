@@ -108,13 +108,13 @@ fn construction_completion_work_scales_with_value_fields() {
                 program_function(
                     ProgramType::Void,
                     "wide_constructor",
-                    vec![program_parameter("destination", ProgramType::Int32Pointer)],
+                    vec![program_parameter("destination", ProgramType::Int32.ptr())],
                     program_skip(),
                 )
                 .with_construction_parameter(0, layout)
             } else {
                 program_function(
-                    ProgramType::VoidPointer,
+                    ProgramType::Void.ptr(),
                     "wide_result",
                     vec![],
                     program_skip(),
@@ -124,7 +124,7 @@ fn construction_completion_work_scales_with_value_fields() {
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
                 let mut state = caller.clone().with_local(
                     "destination",
-                    ProgramValue::typed_pointer(at.clone(), ProgramType::Int32Pointer),
+                    ProgramValue::typed_pointer(at.clone(), ProgramType::Int32.ptr()),
                 );
                 construction_return::bind(&caller, function.contract_interface(), &mut state, None)
                     .unwrap();
@@ -141,7 +141,7 @@ fn construction_completion_work_scales_with_value_fields() {
                     construction_return::complete(
                         &state,
                         function.contract_interface(),
-                        ProgramValue::typed_pointer(at.clone(), ProgramType::VoidPointer),
+                        ProgramValue::typed_pointer(at.clone(), ProgramType::Void.ptr()),
                     )
                     .unwrap();
                 }
@@ -191,7 +191,7 @@ fn aggregate_return_copy_permission_ignores_unrelated_storage() {
             memory = memory.with_block(AddressBase::Heap(880_000 + index), 16);
         }
         let state = ExecutionState::new().with_memory(memory);
-        let source = Pointer::new(temporary, ProgramType::UInt8Pointer);
+        let source = Pointer::new(temporary, ProgramType::UInt8.ptr());
         let layout = node_layout();
         let assumptions = PureFactContext::new();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -224,7 +224,7 @@ fn materialized_return_storage_ignores_unrelated_local_declarations() {
                 .with_block(source.base.clone(), 16)
                 .store(
                     source.clone(),
-                    ProgramValue::typed_pointer(Address::null(), ProgramType::Int32Pointer),
+                    ProgramValue::typed_pointer(Address::null(), ProgramType::Int32.ptr()),
                 )
                 .store(source.offset_by_bytes(8), int32(37)),
         );
@@ -243,7 +243,7 @@ fn materialized_return_storage_ignores_unrelated_local_declarations() {
             complete_aggregate_return(
                 &mut state,
                 &function,
-                ProgramValue::typed_pointer(source.clone(), ProgramType::VoidPointer),
+                ProgramValue::typed_pointer(source.clone(), ProgramType::Void.ptr()),
             )
             .unwrap()
         });

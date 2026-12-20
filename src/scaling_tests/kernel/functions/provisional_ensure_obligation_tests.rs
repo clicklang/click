@@ -35,7 +35,7 @@ fn provisional_ensure_loadability_work_ignores_unrelated_facts() {
     let function = program_function(
         ProgramType::Int32,
         "provisional_loadability_probe",
-        vec![program_parameter("data", ProgramType::Int32Pointer)],
+        vec![program_parameter("data", ProgramType::Int32.ptr())],
         program_return(crate::kernel::program_expression::int32_literal(0)),
     )
     .with_contract(Vec::new(), vec![ensure], Vec::new(), Vec::new(), true);

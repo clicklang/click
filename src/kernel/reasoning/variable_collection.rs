@@ -3704,7 +3704,7 @@ impl WordVariables<'_, '_> {
                                         .iter()
                                         .copied(),
                                 );
-                            } else if !matches!(arg.ty(), KernelType::Program(ty) if ty.is_pointer() || ty.is_slice_pointer())
+                            } else if !matches!(arg.ty(), KernelType::Program(ty) if ty.is_pointer())
                             {
                                 ConversionLeaf::Call(arg)
                                     .collect(WordVariables::Integer(out, seen));
@@ -7392,7 +7392,7 @@ mod expression_pointer_value_tests {
                 AddressBase::PureFunctionApplication(base),
                 AddressOffset::constant(0),
             ),
-            ProgramType::UInt8Pointer,
+            ProgramType::UInt8.ptr(),
         )
         .with_provenance(Address::symbolic(origin))
         .with_application_count(&length);
@@ -7469,7 +7469,7 @@ mod expression_pointer_value_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let [numeric, base, float, integer, count] =
             [1_099_610, 1_099_611, 1_099_612, 1_099_613, 1_099_614].map(Variable);
-        let pointer = Pointer::new(Address::symbolic(base), ProgramType::Int32Pointer)
+        let pointer = Pointer::new(Address::symbolic(base), ProgramType::Int32.ptr())
             .with_element_count_variable(count);
         let recorded = ProgramValue::PointerInteger(PointerIntegerValue {
             numeric: Box::new(MachineIntegerType::UInt64.symbolic_value(numeric)),
@@ -7559,7 +7559,7 @@ mod expression_pointer_value_tests {
     fn a_retained_pointer_value_keeps_its_variables() {
         let _session = crate::kernel::VerificationSession::enter();
         let address = |variable| Address::symbolic(Variable(variable));
-        let plain = Pointer::new(address(1_099_600), ProgramType::Int32Pointer);
+        let plain = Pointer::new(address(1_099_600), ProgramType::Int32.ptr());
         let mut walked = 0;
         for (pointer, expected) in [
             (plain.clone(), vec![1_099_600]),

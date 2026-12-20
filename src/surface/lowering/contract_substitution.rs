@@ -1298,7 +1298,7 @@ fn rewrite_contract_expression_exact(
         SyntaxTerm::ArrayIndex {
             base,
             indexes,
-            dimensions,
+            array_type,
             lowered,
         } => {
             let (base, base_changed) = unary(base);
@@ -1326,7 +1326,10 @@ fn rewrite_contract_expression_exact(
                 return (expression.clone(), false);
             };
             let offset = if indexes_changed {
-                crate::surface::parser::flatten_array_indices(lowered_indexes, dimensions)
+                let Some(strides) = array_type.index_strides() else {
+                    return (expression.clone(), false);
+                };
+                crate::surface::parser::flatten_array_indices(lowered_indexes, &strides)
             } else {
                 match lowered {
                     ProgramExpression::Index(_, offset) => (**offset).clone(),
@@ -1341,7 +1344,9 @@ fn rewrite_contract_expression_exact(
             };
             let lowered = match lowered {
                 ProgramExpression::Index(_, _) => {
-                    ProgramExpression::Index(Box::new(lowered_base), Box::new(offset))
+                    let pointer =
+                        crate::surface::parser::flattened_array_base(lowered_base, *array_type);
+                    ProgramExpression::Index(Box::new(pointer), Box::new(offset))
                 }
                 ProgramExpression::Add(_, stride) => {
                     let ProgramExpression::Multiply(_, width) = stride.as_ref() else {
@@ -1358,7 +1363,7 @@ fn rewrite_contract_expression_exact(
                 SyntaxTerm::ArrayIndex {
                     base: Box::new(base),
                     indexes,
-                    dimensions: dimensions.clone(),
+                    array_type: *array_type,
                     lowered,
                 },
                 changed,
@@ -1540,32 +1545,31 @@ fn substitute_contract_segment(
             start: substitute_contract_expression_in(start, substitutions)?,
             end: substitute_contract_expression_in(end, substitutions)?,
         },
-        ContractSegmentSurface::StructRange {
+        ContractSegmentSurface::RecordRange {
             base,
             start,
             end,
             layout,
-        } => ContractSegmentSurface::StructRange {
+        } => ContractSegmentSurface::RecordRange {
             base: substitute_contract_expression_in(base, substitutions)?,
             start: substitute_contract_expression_in(start, substitutions)?,
             end: substitute_contract_expression_in(end, substitutions)?,
             layout: layout.clone(),
         },
-        ContractSegmentSurface::Field {
-            base,
-            name,
-            element_width,
-            element_type,
-            value_bytes,
-        } => ContractSegmentSurface::Field {
+        ContractSegmentSurface::Field { base, name, ty } => ContractSegmentSurface::Field {
             base: base
                 .as_ref()
                 .map(|base| substitute_contract_expression_in(base, substitutions).map(Box::new))
                 .transpose()?,
             name: name.clone(),
-            element_width: *element_width,
-            element_type: *element_type,
-            value_bytes: *value_bytes,
+            ty: *ty,
+        },
+        ContractSegmentSurface::FieldSpan { base, fields } => ContractSegmentSurface::FieldSpan {
+            base: base
+                .as_ref()
+                .map(|base| substitute_contract_expression_in(base, substitutions).map(Box::new))
+                .transpose()?,
+            fields: fields.clone(),
         },
         surface => surface.clone(),
     };
@@ -2619,7 +2623,7 @@ fn collect_resource_subject_referenced_bindings<N: ReferencedBinding>(
             collect_program_expression_referenced_bindings(&segment.end, names);
             match &segment.surface {
                 ContractSegmentSurface::Range { base, start, end }
-                | ContractSegmentSurface::StructRange {
+                | ContractSegmentSurface::RecordRange {
                     base, start, end, ..
                 } => {
                     for expression in [base, start, end] {
@@ -2627,6 +2631,9 @@ fn collect_resource_subject_referenced_bindings<N: ReferencedBinding>(
                     }
                 }
                 ContractSegmentSurface::Field {
+                    base: Some(base), ..
+                }
+                | ContractSegmentSurface::FieldSpan {
                     base: Some(base), ..
                 } => {
                     collect_contract_expression_referenced_bindings(base, names);
@@ -3280,7 +3287,6 @@ pub(in crate::surface) fn pure_function_result_value(
         } else {
             crate::kernel::IntegerCastMode::CConversion
         },
-        pointee_struct: None,
         pointee_struct_size: None,
         pointee_volatile: false,
         pointee_constant: false,
@@ -3316,7 +3322,7 @@ pub(in crate::surface) fn pure_function_parameter_argument_of_type(
         return SyntaxTerm::CUnary {
             operand: Box::new(argument.clone()),
             op: CUnaryOp::Cast(CastShape::new(
-                crate::kernel::ProgramType::UInt8Pointer,
+                crate::kernel::ProgramType::UInt8.ptr(),
                 crate::kernel::IntegerCastMode::PointerCoercion,
             )),
         };
@@ -3357,7 +3363,8 @@ pub(in crate::surface) fn pure_function_parameter_conversion(
     let kernel_type = parameter.click_type().interface_type()?.to_kernel_type();
     if matches!(
         kernel_type,
-        ProgramType::VoidPointer | ProgramType::OpaquePointer
+        ProgramType::Pointer(interned!(ProgramType::Void))
+            | ProgramType::Pointer(interned!(ProgramType::Opaque))
     ) {
         Some((kernel_type, crate::kernel::IntegerCastMode::PointerCoercion))
     } else {
@@ -3380,7 +3387,7 @@ pub(in crate::surface) fn character_byte_view(
             name.clone(),
         ))),
         op: CUnaryOp::Cast(CastShape::new(
-            crate::kernel::ProgramType::UInt8Pointer,
+            crate::kernel::ProgramType::UInt8.ptr(),
             crate::kernel::IntegerCastMode::PointerCoercion,
         )),
     }
@@ -3394,8 +3401,8 @@ pub(in crate::surface) fn character_byte_view_name(expression: &SyntaxTerm) -> O
     let (
         SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)),
         CUnaryOp::Cast(CastShape {
-            target_type: crate::kernel::ProgramType::UInt8Pointer,
-            pointee_struct: None,
+            target_type:
+                crate::kernel::ProgramType::Pointer(interned!(crate::kernel::ProgramType::UInt8)),
             pointee_volatile: false,
             ..
         }),
@@ -3416,14 +3423,14 @@ pub(in crate::surface) fn needs_character_byte_view(
     use crate::languages::c::syntax::PlainChar;
     matches!(
         expected,
-        crate::kernel::ProgramType::UInt8Pointer
-            | crate::kernel::ProgramType::Array(crate::kernel::ArrayCell::UInt8, _)
+        crate::kernel::ProgramType::Pointer(interned!(crate::kernel::ProgramType::UInt8))
+            | crate::kernel::ProgramType::Array(interned!(crate::kernel::ProgramType::UInt8), _)
     ) && matches!(
         actual,
-        InterfaceType::CharPointer(PlainChar::Signed)
-            | InterfaceType::CharArray(PlainChar::Signed, _)
-            | InterfaceType::Int8Pointer
-            | InterfaceType::Int8Array(_)
+        InterfaceType::Pointer(interned!(InterfaceType::Char(PlainChar::Signed)))
+            | InterfaceType::Array(interned!(InterfaceType::Char(PlainChar::Signed)), _)
+            | InterfaceType::Pointer(interned!(InterfaceType::Int8))
+            | InterfaceType::Array(interned!(InterfaceType::Int8), _)
     )
 }
 
@@ -3519,12 +3526,11 @@ pub(in crate::surface) fn click_cast_term(
             // marker also used for inserted pointer coercions, so a
             // byte pointer cast from `void *` forms the byte view as
             // the C conversion does (C11 6.3.2.3p7).
-            integer_mode: if target_type.is_pointer() {
+            integer_mode: if target_type.is_thin_pointer() {
                 crate::kernel::IntegerCastMode::Standard
             } else {
                 crate::kernel::IntegerCastMode::CConversion
             },
-            pointee_struct: None,
             pointee_struct_size: None,
             pointee_volatile,
             pointee_constant,
@@ -3709,7 +3715,7 @@ fn substitute_contract_expression_node(
             if substitutions.current_program_values
                 && matches!(
                     op,
-                    CUnaryOp::AddressOf { .. } | CUnaryOp::CheckedObjectAddress
+                    CUnaryOp::AddressOf { .. } | CUnaryOp::CheckedObjectAddress(_)
                 )
                 && matches!(
                     contract_expression_as_program_expression(operand),
@@ -3813,7 +3819,7 @@ fn substitute_contract_expression_node(
         SyntaxTerm::ArrayIndex {
             base,
             indexes,
-            dimensions,
+            array_type,
             lowered,
         } => Ok(SyntaxTerm::ArrayIndex {
             base: boxed(base)?,
@@ -3821,7 +3827,7 @@ fn substitute_contract_expression_node(
                 .iter()
                 .map(|index| substitute_contract_expression_in(index, substitutions))
                 .collect::<Result<Vec<_>, _>>()?,
-            dimensions: dimensions.clone(),
+            array_type: *array_type,
             lowered: if substitutions.is_contract_result_binding()
                 && (contract_expression_has_explicit_program_result_reference(base)
                     || indexes
@@ -3888,7 +3894,6 @@ fn substitute_contract_expression_node(
             field_type,
             lowered,
             offset_bytes,
-            pointee_struct,
         } => {
             let substituted_base = substitute_contract_expression_in(base, substitutions)?;
             // SymbolicMemory state field lowering uses the Surface base and only the
@@ -3905,7 +3910,6 @@ fn substitute_contract_expression_node(
             ) || super::annotations::region_parameter_read(&substituted_base)
                 .is_some();
             Ok(SyntaxTerm::Field {
-                pointee_struct: pointee_struct.clone(),
                 base: Box::new(substituted_base),
                 field: field.clone(),
                 field_type: *field_type,
@@ -4272,7 +4276,6 @@ pub(in crate::surface) fn substitute_program_expression_in(
             expression,
             target_type,
             integer_mode,
-            pointee_struct,
             pointee_struct_size,
             pointee_volatile,
             pointee_constant,
@@ -4281,7 +4284,6 @@ pub(in crate::surface) fn substitute_program_expression_in(
             expression: boxed(expression)?,
             target_type: *target_type,
             integer_mode: *integer_mode,
-            pointee_struct: pointee_struct.clone(),
             pointee_struct_size: *pointee_struct_size,
             pointee_volatile: *pointee_volatile,
             pointee_constant: *pointee_constant,
@@ -4340,16 +4342,16 @@ pub(in crate::surface) fn substitute_program_expression_in(
             then_branch: boxed(then_branch)?,
             else_branch: boxed(else_branch)?,
         }),
-        ProgramExpression::AddressOf(body) | ProgramExpression::CheckedObjectAddress(body)
+        ProgramExpression::AddressOf(body) | ProgramExpression::CheckedObjectAddress(_, body)
             if substitutions.current_program_values
                 && matches!(body.as_ref(), ProgramExpression::Variable(_)) =>
         {
             Ok(expression.clone())
         }
         ProgramExpression::AddressOf(body) => Ok(ProgramExpression::AddressOf(boxed(body)?)),
-        ProgramExpression::CheckedObjectAddress(body) => {
-            Ok(ProgramExpression::CheckedObjectAddress(boxed(body)?))
-        }
+        ProgramExpression::CheckedObjectAddress(extent, body) => Ok(
+            ProgramExpression::CheckedObjectAddress(*extent, boxed(body)?),
+        ),
         ProgramExpression::PointerOffsetBytes { pointer, bytes } => {
             Ok(ProgramExpression::PointerOffsetBytes {
                 pointer: boxed(pointer)?,
@@ -4901,9 +4903,12 @@ mod tests {
                 SyntaxTerm::ProgramExpression(crate::kernel::program_expression::int32_literal(0)),
                 SyntaxTerm::ProgramExpression(crate::kernel::program_expression::int32_literal(1)),
             ],
-            dimensions: vec![2, 2],
+            array_type: ProgramType::Int32.array(2).array(2),
             lowered: ProgramExpression::Index(
-                Box::new(ProgramExpression::Variable("old".into())),
+                Box::new(crate::kernel::program_expression::array_data(
+                    ProgramExpression::Variable("old".into()),
+                    ProgramType::Int32,
+                )),
                 Box::new(crate::kernel::program_expression::int32_literal(1)),
             ),
         };
@@ -4916,7 +4921,10 @@ mod tests {
         assert_eq!(
             lowered,
             ProgramExpression::Index(
-                Box::new(ProgramExpression::Variable("new".into())),
+                Box::new(crate::kernel::program_expression::array_data(
+                    ProgramExpression::Variable("new".into()),
+                    ProgramType::Int32
+                )),
                 Box::new(crate::kernel::program_expression::int32_literal(1)),
             )
         );
@@ -4931,9 +4939,12 @@ mod tests {
                 SyntaxTerm::ProgramExpression(crate::kernel::program_expression::int32_literal(0)),
                 SyntaxTerm::ProgramExpression(crate::kernel::program_expression::int32_literal(1)),
             ],
-            dimensions: vec![2, 2],
+            array_type: ProgramType::Int32.array(2).array(2),
             lowered: ProgramExpression::Index(
-                Box::new(ProgramExpression::Variable("old".into())),
+                Box::new(crate::kernel::program_expression::array_data(
+                    ProgramExpression::Variable("old".into()),
+                    ProgramType::Int32,
+                )),
                 Box::new(crate::kernel::program_expression::int32_literal(1)),
             ),
         };

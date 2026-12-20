@@ -1118,7 +1118,7 @@ mod pointer_observation_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = Pointer::new(
             Address::symbolic(Variable(1024900)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let numeric =
             crate::kernel::test_terms::uint64_value(KernelTerm::rewritten_integer_address(
@@ -1229,7 +1229,7 @@ mod condition_output_tests {
         let ty = ProgramType::UInt32;
         let pointer = SpecValue::Native(ProgramValue::typed_pointer(
             cell.clone(),
-            ProgramType::UInt32Pointer,
+            ProgramType::UInt32.ptr(),
         ))
         .retain_pointer_result();
         let pointer_root = pointer.shared().unwrap();

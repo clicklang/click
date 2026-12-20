@@ -4095,7 +4095,7 @@ mod tests {
         let format = MachineIntegerType::Int32;
         let pointer = Pointer::new(
             Address::symbolic(Variable(995_812)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let application = SharedPureApplication::intern_carried(
             "pointer_consistent".into(),
@@ -4553,7 +4553,7 @@ mod tests {
             .for_exact_read();
         let address = Address::symbolic(Variable(998855));
         let class = CAccessClass::Scalar(CScalarClass::Int);
-        let pointer = Pointer::new(address.clone(), ProgramType::Int32Pointer)
+        let pointer = Pointer::new(address.clone(), ProgramType::Int32.ptr())
             .with_declared_object_class(Some(class.clone()));
         let arguments = vec![
             PureFunctionArgument::from(
@@ -4649,7 +4649,7 @@ mod tests {
             let point = state.program_point();
             let pointer = ProgramValue::Pointer(Pointer::new(
                 Address::symbolic(Variable(998854)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             ));
             let make = |exact| {
                 let at = if exact {
@@ -4826,7 +4826,7 @@ mod tests {
                 .program_point();
             let pointer = ProgramValue::Pointer(Pointer::new(
                 crate::kernel::Address::symbolic(Variable(994315)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             ));
             let make = |exact| {
                 let at = if exact {

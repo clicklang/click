@@ -1335,17 +1335,13 @@ fn walk_execution_state<S: VariableSubstitution + ?Sized>(
                     pointee_constant: *pointee_constant,
                 },
                 LocalBinding::ArrayObject {
-                    element_type,
-                    length,
+                    program_type,
                     slot,
                     constant,
-                    struct_elements,
                 } => LocalBinding::ArrayObject {
-                    element_type: *element_type,
-                    length: *length,
+                    program_type: *program_type,
                     slot: s.local_slot(slot),
                     constant: *constant,
-                    struct_elements: *struct_elements,
                 },
                 LocalBinding::AggregateObject {
                     layout,
@@ -2367,7 +2363,7 @@ mod resource_frame_substitution_tests {
                             },
                             offset.clone(),
                         ),
-                        ProgramType::Int32Pointer,
+                        ProgramType::Int32.ptr(),
                     )
                     .with_provenance(Address::symbolic(from))
                 };
@@ -2394,7 +2390,7 @@ mod resource_frame_substitution_tests {
                 let renamed = crate::kernel::quantifiers::close_forall(
                     BinderName::written("p"),
                     from,
-                    Sort::for_pointer(ProgramType::Int32Pointer, None).unwrap(),
+                    Sort::for_pointer(ProgramType::Int32.ptr(), None).unwrap(),
                     &body,
                 )
                 .unwrap();
@@ -2469,7 +2465,7 @@ mod resource_frame_substitution_tests {
                         },
                         offset.clone(),
                     );
-                    Pointer::new(address, ProgramType::Int32Pointer)
+                    Pointer::new(address, ProgramType::Int32.ptr())
                         .with_provenance(Address::symbolic(provenance))
                         .with_bounds(Some(SubobjectBounds::new(
                             Address::symbolic(provenance),
@@ -3521,7 +3517,7 @@ fn collect_expression_value_bound_variables(
     }
     match value {
         ExecutionValue::Native(value) => collect_program_value_bound_variables(value, variables),
-        ExecutionValue::Shared(root) if matches!(root.ty(), KernelType::Program(ty) if ty.is_pointer() || ty.is_slice_pointer()) =>
+        ExecutionValue::Shared(root) if matches!(root.ty(), KernelType::Program(ty) if ty.is_pointer()) =>
         {
             // An address variable is reserved together with its pointer's
             // provenance, offsets and metadata. A word variable is free.
@@ -4404,7 +4400,7 @@ fn collect_root_bound_variables(mut pending: Vec<&KernelTerm>, variables: &mut B
             ) || matches!(
                 root.ty(),
                 crate::kernel::KernelType::Program(ty)
-                    if ty.is_pointer() || ty.is_slice_pointer()
+                    if ty.is_pointer()
             ) =>
             {
                 // Only bound names in the address components and stored
@@ -5482,7 +5478,7 @@ fn rewrite_integer_memory_loadable_with_walker(
     {
         integer_work(1)?;
         let term_source_0 @ Term::ProgramValue(_) = walker.term(&Term::ProgramValue(
-            ProgramValue::Pointer(Pointer::new(pointer.clone(), ProgramType::VoidPointer)).into(),
+            ProgramValue::Pointer(Pointer::new(pointer.clone(), ProgramType::Void.ptr())).into(),
         )) else {
             unreachable!("pointer rewrite changed its carrier")
         };
@@ -5510,7 +5506,7 @@ fn rewrite_integer_memory_loadable_with_walker(
         unreachable!("memory-viewable helper called for another proposition carrier")
     };
     integer_work(1)?;
-    let pointer = ProgramValue::Pointer(Pointer::new(base.clone(), ProgramType::VoidPointer));
+    let pointer = ProgramValue::Pointer(Pointer::new(base.clone(), ProgramType::Void.ptr()));
     let term_source_0 @ Term::ProgramValue(_) = walker.term(&Term::ProgramValue(pointer.into()))
     else {
         unreachable!("pointer rewrite changed its carrier")
@@ -5736,7 +5732,6 @@ fn walk_program_expression<S: VariableSubstitution + ?Sized>(
             expression,
             target_type,
             integer_mode,
-            pointee_struct,
             pointee_struct_size,
             pointee_volatile,
             pointee_constant,
@@ -5745,7 +5740,6 @@ fn walk_program_expression<S: VariableSubstitution + ?Sized>(
             expression: boxed(expression),
             target_type: *target_type,
             integer_mode: *integer_mode,
-            pointee_struct: pointee_struct.clone(),
             pointee_struct_size: *pointee_struct_size,
             pointee_volatile: *pointee_volatile,
             pointee_constant: *pointee_constant,
@@ -5805,8 +5799,8 @@ fn walk_program_expression<S: VariableSubstitution + ?Sized>(
             }
         }
         ProgramExpression::AddressOf(body) => ProgramExpression::AddressOf(boxed(body)),
-        ProgramExpression::CheckedObjectAddress(body) => {
-            ProgramExpression::CheckedObjectAddress(boxed(body))
+        ProgramExpression::CheckedObjectAddress(extent, body) => {
+            ProgramExpression::CheckedObjectAddress(*extent, boxed(body))
         }
         ProgramExpression::PointerOffsetBytes { pointer, bytes } => {
             ProgramExpression::PointerOffsetBytes {
@@ -7245,7 +7239,7 @@ fn slice_count_substitution_preserves_the_unsigned_word() {
     let _session = crate::kernel::VerificationSession::enter();
     let from = Variable(84001);
     let slice =
-        Pointer::new(Address::null(), ProgramType::Int32Pointer).with_element_count_variable(from);
+        Pointer::new(Address::null(), ProgramType::Int32.ptr()).with_element_count_variable(from);
     let length = crate::kernel::test_terms::uint64_literal(1 << 40);
     let change = BitvectorSubstitution::from_operand(from, &length);
     let unchanged = BitvectorSubstitution::from_operand(Variable(84002), &length);
@@ -8771,10 +8765,8 @@ mod pointee_const_return_tests {
 
     #[test]
     fn pointee_const_return_value_substitution_preserves_qualifiers_and_identity() {
-        let value = ProgramValue::typed_pointer(
-            Address::symbolic(Variable(918)),
-            ProgramType::Int32Pointer,
-        );
+        let value =
+            ProgramValue::typed_pointer(Address::symbolic(Variable(918)), ProgramType::Int32.ptr());
         assert_eq!(
             substitute_bitvector_variable_in_program_value(
                 &value,
@@ -8796,7 +8788,7 @@ mod pointee_const_return_tests {
     #[test]
     fn pointee_const_return_survives_both_substitutions() {
         let function = ProgramFunction::new(
-            ProgramType::UInt8Pointer,
+            ProgramType::UInt8.ptr(),
             "text",
             Vec::new(),
             program_return(crate::kernel::program_expression::int32_literal(0)),
@@ -10179,7 +10171,7 @@ mod integer_mixed_quantifier_tests {
             Term::ProgramValue(
                 ProgramValue::Pointer(Pointer::new(
                     Address::symbolic(variable),
-                    ProgramType::Int32Pointer,
+                    ProgramType::Int32.ptr(),
                 ))
                 .into(),
             )
@@ -10195,7 +10187,7 @@ mod integer_mixed_quantifier_tests {
                 crate::kernel::quantifiers::test_forall(
                     Default::default(),
                     inner_pointer,
-                    Sort::for_pointer(ProgramType::Int32Pointer, None).unwrap(),
+                    Sort::for_pointer(ProgramType::Int32.ptr(), None).unwrap(),
                     Proposition::And(
                         Box::new(Proposition::Equal(
                             Term::Integer(IntegerTerm::var(source).into()),
@@ -10968,7 +10960,7 @@ mod checked_singleton_substitution_tests {
     use crate::instrumentation::{self, TacticEvent, TacticWorkLimits, VerificationEvent};
 
     fn pointer_value(variable: Variable) -> Pointer {
-        Pointer::new(Address::symbolic(variable), ProgramType::Int32Pointer)
+        Pointer::new(Address::symbolic(variable), ProgramType::Int32.ptr())
     }
 
     fn pointer_term(variable: Variable) -> Term {
@@ -11000,7 +10992,7 @@ mod checked_singleton_substitution_tests {
         let source = crate::kernel::quantifiers::test_forall(
             Default::default(),
             captured,
-            Sort::for_pointer(ProgramType::Int32Pointer, None).unwrap(),
+            Sort::for_pointer(ProgramType::Int32.ptr(), None).unwrap(),
             leaf.clone(),
         );
         let Proposition::ForAll { var, body, .. } =
@@ -11018,7 +11010,7 @@ mod checked_singleton_substitution_tests {
         let shadowed = crate::kernel::quantifiers::test_exists(
             "shadowed".into(),
             from,
-            Sort::for_pointer(ProgramType::Int32Pointer, None).unwrap(),
+            Sort::for_pointer(ProgramType::Int32.ptr(), None).unwrap(),
             leaf,
         );
         assert_eq!(
@@ -11462,7 +11454,6 @@ fn float_conversion_substitution_matches_direct_constant_cast() {
             expression: Box::new(ProgramExpression::value(value)),
             target_type,
             integer_mode: crate::kernel::IntegerCastMode::CConversion,
-            pointee_struct: None,
             pointee_struct_size: None,
             pointee_volatile: false,
             pointee_constant: false,
@@ -11709,10 +11700,10 @@ fn pointer_condition_freshness_reads_offsets_and_slice_counts() {
     };
     let offset = scaled_int32_node(fold(51), 4);
     let address = Address::symbolic(Variable(56)).with_offset(offset.clone());
-    let pointer = Pointer::new(address.clone(), ProgramType::Int32Pointer)
+    let pointer = Pointer::new(address.clone(), ProgramType::Int32.ptr())
         .with_element_count(fold(53).with_machine_observation_type(MachineIntegerType::UInt64));
     let null = Address::null();
-    let empty = Pointer::new(null.clone(), ProgramType::Int32Pointer)
+    let empty = Pointer::new(null.clone(), ProgramType::Int32.ptr())
         .with_element_count(crate::kernel::test_terms::uint64_literal(0));
     for (condition, expected) in [
         (
@@ -11973,7 +11964,7 @@ mod scalar_producer_bound_variable_tests {
         };
         let pointer = Pointer::new(
             Address::symbolic(Variable(1_012_900)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let numeric = ProgramValue::machine_call(
             MachineIntegerType::UInt64,
@@ -12006,7 +11997,7 @@ mod scalar_producer_bound_variable_tests {
             }),
             ProgramValue::PointerInteger(PointerIntegerValue {
                 numeric: Box::new(numeric),
-                pointer: Box::new(pointer.with_type(ProgramType::VoidPointer)),
+                pointer: Box::new(pointer.with_type(ProgramType::Void.ptr())),
                 kind: PointerIntegerKind::Tagged,
             }),
         ]
@@ -12050,7 +12041,7 @@ mod scalar_producer_bound_variable_tests {
     fn a_retained_pointer_field_keeps_its_exported_bound_variables() {
         let _session = crate::kernel::VerificationSession::enter();
         let address = |variable| Address::symbolic(Variable(variable));
-        let plain = Pointer::new(address(1_099_500), ProgramType::Int32Pointer);
+        let plain = Pointer::new(address(1_099_500), ProgramType::Int32.ptr());
         let pointers = vec![
             plain.clone(),
             plain.clone().with_test_provenance(address(1_099_501)),

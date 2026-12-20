@@ -5,9 +5,7 @@ use crate::kernel::{
     StaticBindingMetadata, StaticBindingOwner,
 };
 use crate::languages::interface::record_value_type;
-use crate::languages::interface::{
-    array_shape_element_count, integer_array_element, row_major_index_path,
-};
+use crate::languages::interface::{array_shape_element_count, row_major_index_path};
 
 pub use crate::languages::interface::{
     CallbackInterface, CallbackParameter, ImportedFunction, ImportedParameter, InterfaceType,
@@ -183,11 +181,7 @@ fn checked_static_pointer_initializer<T>(
     let Some((target_type, target_is_constant, resolved)) = target else {
         return Err("static pointer initializers currently support only null or the address of a declared object or subobject".into());
     };
-    let Some(expected_type) = target_type.pointer_type() else {
-        return Err(String::from(
-            "static pointer initializers currently support only addresses of scalar objects or scalar subobjects",
-        ));
-    };
+    let expected_type = target_type.ptr();
     if expected_type != declared_type {
         return Err(format!(
             "address initializer has type `{expected_type:?}`, but `{declared_type:?}` is required"
@@ -257,7 +251,6 @@ pub struct CGlobal {
     name: String,
     kernel_name: BindingName,
     interface_type: InterfaceType,
-    struct_name: Option<String>,
     initializer: Option<CExpression>,
     /// The address an externally linked pointer's initializer names,
     /// resolved in its defining translation unit. Another unit may not see
@@ -275,16 +268,11 @@ pub struct CGlobal {
 }
 
 impl CGlobal {
-    fn declaration(
-        name: String,
-        interface_type: InterfaceType,
-        struct_name: Option<String>,
-    ) -> Self {
+    fn declaration(name: String, interface_type: InterfaceType) -> Self {
         Self {
             kernel_name: name.clone().into(),
             name,
             interface_type,
-            struct_name,
             initializer: None,
             resolved_address: None,
             hosted_stdout: false,
@@ -298,17 +286,11 @@ impl CGlobal {
         }
     }
 
-    fn definition(
-        name: String,
-        interface_type: InterfaceType,
-        struct_name: Option<String>,
-        initializer: CExpression,
-    ) -> Self {
+    fn definition(name: String, interface_type: InterfaceType, initializer: CExpression) -> Self {
         Self {
             kernel_name: name.clone().into(),
             name,
             interface_type,
-            struct_name,
             initializer: Some(initializer),
             resolved_address: None,
             hosted_stdout: false,
@@ -326,14 +308,12 @@ impl CGlobal {
         name: String,
         kernel_name: BindingName,
         interface_type: InterfaceType,
-        struct_name: Option<String>,
         initializer: CExpression,
     ) -> Self {
         Self {
             name,
             kernel_name,
             interface_type,
-            struct_name,
             initializer: Some(initializer),
             resolved_address: None,
             hosted_stdout: false,
@@ -367,7 +347,7 @@ impl CGlobal {
     }
 
     pub fn struct_name(&self) -> Option<&str> {
-        self.struct_name.as_deref()
+        self.interface_type.base_type().struct_name()
     }
 
     pub fn is_defined(&self) -> bool {
@@ -494,17 +474,14 @@ impl CGlobal {
     /// struct pointer's class names its struct by tag, which is all a
     /// pointer class compares.
     fn declared_class(&self) -> Option<crate::kernel::effective_type::CAccessClass> {
-        match self.struct_name.as_deref() {
+        match self.struct_name() {
             Some(name) => struct_pointer_class(
                 self.interface_type,
                 crate::kernel::effective_type::CPointeeBase::Struct(
                     crate::kernel::effective_type::CStructClass::opaque(name),
                 ),
             ),
-            None => self
-                .interface_type
-                .access_class()
-                .or_else(|| int_pointer_class(self.interface_type)),
+            None => self.interface_type.access_class(),
         }
     }
 }
@@ -521,10 +498,10 @@ impl CGlobal {
 pub struct CGlobalArray {
     name: String,
     kernel_name: BindingName,
-    element_type: InterfaceType,
-    length: Option<u32>,
-    shape: Option<Vec<u32>>,
-    incomplete_shape: Option<Vec<u32>>,
+    /// An incomplete declaration omits only the outer bound. Its immediate
+    /// element (possibly itself a complete array) is still known.
+    row_type: InterfaceType,
+    outer_bound: Option<u32>,
     initializer: Option<CArrayInitializer>,
     /// An externally linked pointer array lowered by its defining
     /// translation unit, whose element initializers may name objects private
@@ -540,20 +517,18 @@ impl CGlobalArray {
         name: String,
         kernel_name: BindingName,
         element_type: InterfaceType,
-        shape: Option<Vec<u32>>,
-        incomplete_shape: Option<Vec<u32>>,
+        dimensions: GlobalArrayLength,
         file_static: bool,
     ) -> Self {
-        let length = shape
-            .as_deref()
-            .map(|shape| array_shape_element_count(shape).expect("validated global array shape"));
+        let (outer_bound, inner) = match &dimensions {
+            GlobalArrayLength::Complete(shape) => (Some(shape[0]), &shape[1..]),
+            GlobalArrayLength::Incomplete(inner) => (None, inner.as_slice()),
+        };
         Self {
             name,
             kernel_name,
-            element_type,
-            length,
-            shape,
-            incomplete_shape,
+            row_type: element_type.array_with_shape(inner),
+            outer_bound,
             initializer: None,
             resolved: None,
             tentative: false,
@@ -576,19 +551,15 @@ impl CGlobalArray {
             length,
             "a global array initializer covers its declared length"
         );
-        Self {
+        let mut declaration = Self::declaration(
             name,
             kernel_name,
             element_type,
-            length: Some(length),
-            shape: Some(shape),
-            incomplete_shape: None,
-            initializer: Some(initializer),
-            resolved: None,
-            tentative: false,
+            GlobalArrayLength::Complete(shape),
             file_static,
-            constant: false,
-        }
+        );
+        declaration.initializer = Some(initializer);
+        declaration
     }
 
     pub fn name(&self) -> &str {
@@ -605,53 +576,42 @@ impl CGlobalArray {
         &self.kernel_name
     }
 
+    /// Type of one storage cell, after linearizing all dimensions.
     pub fn element_type(&self) -> InterfaceType {
-        self.element_type
+        self.row_type.without_array_bounds()
+    }
+
+    pub fn row_type(&self) -> InterfaceType {
+        self.row_type
     }
 
     pub fn length(&self) -> u32 {
-        self.length
+        self.array_length()
             .expect("incomplete external array has no source-level length")
     }
 
-    #[cfg(test)]
     pub fn array_length(&self) -> Option<u32> {
-        self.length
+        self.complete_c_type()?
+            .flat_array_parts()
+            .map(|(_, length)| length)
     }
 
-    pub fn shape(&self) -> Option<&[u32]> {
-        self.shape.as_deref()
+    pub fn shape(&self) -> Option<Vec<u32>> {
+        self.complete_c_type()?.array_shape()
     }
 
-    pub(crate) fn incomplete_shape(&self) -> Option<&[u32]> {
-        self.incomplete_shape.as_deref()
-    }
-
-    /// Returns the dimensions needed to flatten an indexed source access.
-    /// An incomplete outer dimension uses `1` as a placeholder because it
-    /// affects no inner stride; the linked complete definition supplies the
-    /// actual storage length later.
-    pub fn index_shape(&self) -> Option<Vec<u32>> {
-        if let Some(shape) = &self.shape {
-            return Some(shape.clone());
-        }
-        self.incomplete_shape
-            .as_ref()
-            .filter(|shape| !shape.is_empty())
-            .map(|shape| {
-                let mut index_shape = Vec::with_capacity(shape.len() + 1);
-                index_shape.push(1);
-                index_shape.extend(shape.iter().copied());
-                index_shape
-            })
+    #[cfg(test)]
+    pub(crate) fn incomplete_shape(&self) -> Option<Vec<u32>> {
+        self.is_incomplete()
+            .then(|| self.row_type.array_shape().unwrap_or_default())
     }
 
     pub fn is_incomplete(&self) -> bool {
-        self.length.is_none()
+        self.outer_bound.is_none()
     }
 
-    pub(crate) fn complete_c_type(&self) -> Option<InterfaceType> {
-        array_type_for_element(self.element_type, self.length?)
+    pub fn complete_c_type(&self) -> Option<InterfaceType> {
+        Some(self.row_type.array(self.outer_bound?))
     }
 
     pub fn is_defined(&self) -> bool {
@@ -699,12 +659,12 @@ impl CGlobalArray {
         crate::kernel::GlobalArray::new_with_kernel_name(
             self.name.clone(),
             self.kernel_name.clone(),
-            self.element_type.to_kernel_type(),
-            self.length(),
+            self.row_type.to_kernel_type(),
+            self.outer_bound.expect("complete global array"),
             values,
         )
         .with_constant(self.is_constant())
-        .with_declared_class(self.element_type.access_class())
+        .with_declared_class(self.element_type().access_class())
     }
 }
 
@@ -718,7 +678,6 @@ impl CGlobalArray {
 pub struct CGlobalAggregate {
     name: String,
     kernel_name: BindingName,
-    struct_name: String,
     layout: RecordLayout,
     initializer: Option<Vec<CAggregateInitializer>>,
     defined: bool,
@@ -735,7 +694,6 @@ pub struct CGlobalAggregate {
 pub struct CGlobalAggregateArray {
     name: String,
     kernel_name: BindingName,
-    struct_name: String,
     layout: RecordLayout,
     length: Option<u32>,
     initializer: Option<Vec<CAggregateInitializer>>,
@@ -744,11 +702,18 @@ pub struct CGlobalAggregateArray {
     constant: bool,
 }
 
+// Static C objects use their declaration's nominal type, including when
+// an array's outer bound is completed by a later declaration.
+fn declared_struct_tag(layout: &RecordLayout) -> &'static str {
+    record_value_type(layout)
+        .struct_name()
+        .expect("C struct storage has a struct layout")
+}
+
 impl CGlobalAggregateArray {
     fn declaration(
         name: String,
         kernel_name: BindingName,
-        struct_name: String,
         layout: RecordLayout,
         length: Option<u32>,
         file_static: bool,
@@ -756,7 +721,6 @@ impl CGlobalAggregateArray {
         Self {
             name,
             kernel_name,
-            struct_name,
             layout,
             length,
             initializer: None,
@@ -769,7 +733,6 @@ impl CGlobalAggregateArray {
     fn definition(
         name: String,
         kernel_name: BindingName,
-        struct_name: String,
         layout: RecordLayout,
         length: u32,
         initializer: Vec<CAggregateInitializer>,
@@ -778,7 +741,6 @@ impl CGlobalAggregateArray {
         Self {
             name,
             kernel_name,
-            struct_name,
             layout,
             length: Some(length),
             initializer: Some(initializer),
@@ -797,7 +759,7 @@ impl CGlobalAggregateArray {
     }
 
     pub fn struct_name(&self) -> &str {
-        &self.struct_name
+        declared_struct_tag(&self.layout)
     }
 
     pub fn layout(&self) -> &RecordLayout {
@@ -823,11 +785,7 @@ impl CGlobalAggregateArray {
     }
 
     pub(crate) fn complete_c_type(&self) -> Option<InterfaceType> {
-        Some(InterfaceType::UInt8Array(
-            self.length?
-                .checked_mul(self.layout.size_bytes())
-                .expect("validated aggregate array size"),
-        ))
+        Some(record_value_type(&self.layout).array(self.length?))
     }
 
     pub fn is_defined(&self) -> bool {
@@ -895,14 +853,12 @@ impl CGlobalAggregate {
     fn declaration(
         name: String,
         kernel_name: BindingName,
-        struct_name: String,
         layout: RecordLayout,
         file_static: bool,
     ) -> Self {
         Self {
             name,
             kernel_name,
-            struct_name,
             layout,
             initializer: None,
             defined: false,
@@ -915,7 +871,6 @@ impl CGlobalAggregate {
     fn definition(
         name: String,
         kernel_name: BindingName,
-        struct_name: String,
         layout: RecordLayout,
         initializer: Vec<CAggregateInitializer>,
         file_static: bool,
@@ -923,7 +878,6 @@ impl CGlobalAggregate {
         Self {
             name,
             kernel_name,
-            struct_name,
             layout,
             initializer: Some(initializer),
             defined: true,
@@ -942,7 +896,7 @@ impl CGlobalAggregate {
     }
 
     pub fn struct_name(&self) -> &str {
-        &self.struct_name
+        declared_struct_tag(&self.layout)
     }
 
     pub fn layout(&self) -> &RecordLayout {
@@ -1009,54 +963,23 @@ impl CGlobalAggregate {
 
 fn supports_local_array_initializer(interface_type: InterfaceType) -> bool {
     matches!(
-        interface_type,
-        InterfaceType::Int32Array(_)
-            | InterfaceType::UInt32Array(_)
-            | InterfaceType::CharArray(_, _)
-            | InterfaceType::UInt8Array(_)
-            | InterfaceType::Float32Array(_)
-            | InterfaceType::Float64Array(_)
-            | InterfaceType::PointerArray(_, _, _)
+        interface_type.array_leaf_type(),
+        Some(
+            InterfaceType::Struct(_)
+                | InterfaceType::Int32
+                | InterfaceType::UInt32
+                | InterfaceType::Char(_)
+                | InterfaceType::UInt8
+                | InterfaceType::Float32
+                | InterfaceType::Float64
+                | InterfaceType::Pointer(_)
+        )
     )
 }
 
 fn array_type_for_element(element_type: InterfaceType, length: u32) -> Option<InterfaceType> {
-    if let Some(pointer_element) = pointer_array_element(element_type) {
-        return Some(InterfaceType::PointerArray(
-            pointer_element,
-            element_type.long_rank().unwrap_or(LongRank::Long),
-            length,
-        ));
-    }
-    Some(match element_type {
-        InterfaceType::Int8 => InterfaceType::Int8Array(length),
-        InterfaceType::Int16 => InterfaceType::Int16Array(length),
-        InterfaceType::Int32 => InterfaceType::Int32Array(length),
-        InterfaceType::Char(plain) => InterfaceType::CharArray(plain, length),
-        InterfaceType::UInt8 => InterfaceType::UInt8Array(length),
-        InterfaceType::UInt16 => InterfaceType::UInt16Array(length),
-        InterfaceType::UInt32 => InterfaceType::UInt32Array(length),
-        InterfaceType::Int64(rank) => InterfaceType::Int64Array(rank, length),
-        InterfaceType::Int128 => InterfaceType::Int128Array(length),
-        InterfaceType::UInt64(rank) => InterfaceType::UInt64Array(rank, length),
-        InterfaceType::UInt128 => InterfaceType::UInt128Array(length),
-        InterfaceType::Float32 => InterfaceType::Float32Array(length),
-        InterfaceType::Float64 => InterfaceType::Float64Array(length),
-        _ => return None,
-    })
-}
-
-fn pointer_array_element(
-    interface_type: InterfaceType,
-) -> Option<crate::kernel::PointerArrayElement> {
-    use crate::kernel::PointerArrayElement as Element;
-    Some(match interface_type {
-        InterfaceType::CharPointer(PlainChar::Unsigned) => Element::UnsignedPlainChar,
-        InterfaceType::CharPointer(PlainChar::Signed) => Element::SignedPlainChar,
-        InterfaceType::CharPointerPointer(PlainChar::Unsigned) => Element::UnsignedPlainCharPointer,
-        InterfaceType::CharPointerPointer(PlainChar::Signed) => Element::SignedPlainCharPointer,
-        _ => return Element::from_pointer_type(interface_type.to_kernel_type()),
-    })
+    (element_type.is_c_arithmetic() || element_type.is_object_pointer())
+        .then(|| element_type.array(length))
 }
 
 /// A literal initializer's kernel value at its declared interface type.
@@ -1113,46 +1036,7 @@ fn kernel_stored_literal_value(
             };
             KernelTerm::written_machine_literal(format, u128::from(bits))
         }
-        InterfaceType::VoidPointer
-        | InterfaceType::VoidPointerPointer
-        | InterfaceType::Int8Pointer
-        | InterfaceType::Int8PointerPointer
-            if matches!(initializer, CExpression::Int32Literal(0)) =>
-        {
-            return Some(
-                crate::kernel::ProgramValue::typed_pointer(
-                    crate::kernel::Address::null(),
-                    interface_type.to_kernel_type(),
-                )
-                .into(),
-            );
-        }
-        InterfaceType::Int16Pointer
-        | InterfaceType::UInt16Pointer
-        | InterfaceType::Int32Pointer
-        | InterfaceType::CharPointer(_)
-        | InterfaceType::UInt8Pointer
-        | InterfaceType::UInt32Pointer
-        | InterfaceType::Int128Pointer
-        | InterfaceType::Int64Pointer(_)
-        | InterfaceType::UInt128Pointer
-        | InterfaceType::UInt64Pointer(_)
-        | InterfaceType::Float32Pointer
-        | InterfaceType::Float64Pointer
-        | InterfaceType::Int16PointerPointer
-        | InterfaceType::UInt16PointerPointer
-        | InterfaceType::Int32PointerPointer
-        | InterfaceType::CharPointerPointer(_)
-        | InterfaceType::UInt8PointerPointer
-        | InterfaceType::UInt32PointerPointer
-        | InterfaceType::Int128PointerPointer
-        | InterfaceType::Int64PointerPointer(_)
-        | InterfaceType::UInt128PointerPointer
-        | InterfaceType::UInt64PointerPointer(_)
-        | InterfaceType::Float32PointerPointer
-        | InterfaceType::Float64PointerPointer
-            if matches!(initializer, CExpression::Int32Literal(0)) =>
-        {
+        InterfaceType::Pointer(_) if matches!(initializer, CExpression::Int32Literal(0)) => {
             return Some(
                 crate::kernel::ProgramValue::typed_pointer(
                     crate::kernel::Address::null(),
@@ -1166,30 +1050,12 @@ fn kernel_stored_literal_value(
     Some(ExecutionValue::Shared(root).into())
 }
 
-fn supports_null_aggregate_initializer(ty: InterfaceType) -> bool {
-    matches!(
-        ty,
-        InterfaceType::Int32Pointer
-            | InterfaceType::CharPointer(_)
-            | InterfaceType::UInt8Pointer
-            | InterfaceType::Float32Pointer
-            | InterfaceType::Float64Pointer
-            | InterfaceType::Int32PointerPointer
-            | InterfaceType::CharPointerPointer(_)
-            | InterfaceType::UInt8PointerPointer
-            | InterfaceType::Float32PointerPointer
-            | InterfaceType::Float64PointerPointer
-    )
-}
-
 fn kernel_aggregate_initializer_value(
     interface_type: InterfaceType,
     initializer: &CExpression,
 ) -> Option<crate::kernel::ProgramValue> {
     match interface_type {
-        ty if supports_null_aggregate_initializer(ty)
-            && matches!(initializer, CExpression::Int32Literal(0)) =>
-        {
+        InterfaceType::Pointer(_) if matches!(initializer, CExpression::Int32Literal(0)) => {
             Some(crate::kernel::ProgramValue::typed_pointer(
                 crate::kernel::Address::null(),
                 interface_type.to_kernel_type(),
@@ -1199,7 +1065,7 @@ fn kernel_aggregate_initializer_value(
         // address is stored already retagged with the field's declared
         // signature, exactly as a store through a pointer coerces `&f` before
         // writing the cell, so a later load dispatches to the concrete target.
-        InterfaceType::FunctionPointer(_) => match initializer {
+        InterfaceType::Pointer(interned!(InterfaceType::Function(_))) => match initializer {
             CExpression::Int32Literal(0) => Some(crate::kernel::ProgramValue::typed_pointer(
                 crate::kernel::Address::null(),
                 interface_type.to_kernel_type(),
@@ -1237,9 +1103,7 @@ pub struct CStaticLocal {
 pub struct CStaticArray {
     source_name: String,
     kernel_name: BindingName,
-    element_type: InterfaceType,
-    length: u32,
-    shape: Vec<u32>,
+    interface_type: InterfaceType,
     initializer: CArrayInitializer,
     constant: bool,
     /// Whether a pointer element's pointee is const-qualified.
@@ -1250,21 +1114,21 @@ impl CStaticArray {
     fn new(
         source_name: String,
         kernel_name: BindingName,
-        element_type: InterfaceType,
-        length: u32,
+        interface_type: InterfaceType,
         initializer: CArrayInitializer,
     ) -> Self {
         assert_eq!(
             initializer.length(),
-            length,
+            interface_type
+                .flat_array_parts()
+                .expect("validated static array")
+                .1,
             "a static array initializer covers its declared length"
         );
         Self {
             source_name,
             kernel_name,
-            element_type,
-            length,
-            shape: vec![length],
+            interface_type,
             initializer,
             constant: false,
             pointee_constant: false,
@@ -1275,13 +1139,8 @@ impl CStaticArray {
         &self.source_name
     }
 
-    pub fn shape(&self) -> &[u32] {
-        &self.shape
-    }
-
-    fn with_shape(mut self, shape: Vec<u32>) -> Self {
-        self.shape = shape;
-        self
+    pub fn shape(&self) -> Vec<u32> {
+        self.interface_type.array_shape().expect("static array")
     }
 
     pub fn kernel_name(&self) -> &BindingName {
@@ -1289,16 +1148,18 @@ impl CStaticArray {
     }
 
     pub fn element_type(&self) -> InterfaceType {
-        self.element_type
+        self.interface_type.array_leaf_type().expect("static array")
     }
 
     pub fn length(&self) -> u32 {
-        self.length
+        self.interface_type
+            .flat_array_parts()
+            .expect("static array")
+            .1
     }
 
     pub fn interface_type(&self) -> InterfaceType {
-        array_type_for_element(self.element_type, self.length)
-            .expect("validated static array element type")
+        self.interface_type
     }
 
     pub fn initializer(&self) -> &CArrayInitializer {
@@ -1327,11 +1188,12 @@ impl CStaticArray {
         &self,
         values: crate::kernel::ArrayContents,
     ) -> crate::kernel::StaticArray {
+        let (row, length) = self.interface_type.array_parts().expect("static array");
         crate::kernel::StaticArray::new(
             self.source_name.clone(),
             self.kernel_name.clone(),
-            self.element_type.to_kernel_type(),
-            self.length,
+            row.to_kernel_type(),
+            length,
             values,
         )
         .with_constant(self.is_constant())
@@ -1712,8 +1574,19 @@ fn typed_store_at(
             CExpression::Subobject { pointer: inner, .. } => pointer = inner,
             // Only the element store `base + index` of a scalar array, whose
             // index scales by the stored element type.
-            CExpression::Add(inner, index) if matches!(inner.as_ref(), CExpression::Variable(name) if name == &base) =>
-            {
+            CExpression::Add(inner, index) => {
+                let inner = match inner.as_ref() {
+                    CExpression::Cast {
+                        expression,
+                        interface_type,
+                        explicit_qualification: false,
+                        ..
+                    } if interface_type.pointee() == Some(*value_type) => expression.as_ref(),
+                    other => other,
+                };
+                if !matches!(inner, CExpression::Variable(name) if name == &base) {
+                    return None;
+                }
                 let CExpression::Int32Literal(index) = index.as_ref() else {
                     return None;
                 };
@@ -1756,7 +1629,6 @@ fn zero_initializer(interface_type: InterfaceType) -> CExpression {
 pub struct CStaticAggregate {
     source_name: String,
     kernel_name: BindingName,
-    struct_name: String,
     layout: RecordLayout,
     initializer: Vec<CAggregateInitializer>,
     constant: bool,
@@ -1769,7 +1641,6 @@ pub struct CStaticAggregate {
 pub struct CStaticAggregateArray {
     source_name: String,
     kernel_name: BindingName,
-    struct_name: String,
     layout: RecordLayout,
     length: u32,
     initializer: Vec<CAggregateInitializer>,
@@ -1780,7 +1651,6 @@ impl CStaticAggregateArray {
     fn new(
         source_name: String,
         kernel_name: BindingName,
-        struct_name: String,
         layout: RecordLayout,
         length: u32,
         initializer: Vec<CAggregateInitializer>,
@@ -1788,7 +1658,6 @@ impl CStaticAggregateArray {
         Self {
             source_name,
             kernel_name,
-            struct_name,
             layout,
             length,
             initializer,
@@ -1805,7 +1674,7 @@ impl CStaticAggregateArray {
     }
 
     pub fn struct_name(&self) -> &str {
-        &self.struct_name
+        declared_struct_tag(&self.layout)
     }
 
     pub fn length(&self) -> u32 {
@@ -1813,11 +1682,7 @@ impl CStaticAggregateArray {
     }
 
     pub fn interface_type(&self) -> InterfaceType {
-        InterfaceType::UInt8Array(
-            self.length
-                .checked_mul(self.layout.size_bytes())
-                .expect("validated static aggregate array size"),
-        )
+        record_value_type(&self.layout).array(self.length)
     }
 
     pub fn initializer(&self) -> &[CAggregateInitializer] {
@@ -1853,14 +1718,12 @@ impl CStaticAggregate {
     fn new(
         source_name: String,
         kernel_name: BindingName,
-        struct_name: String,
         layout: RecordLayout,
         initializer: Vec<CAggregateInitializer>,
     ) -> Self {
         Self {
             source_name,
             kernel_name,
-            struct_name,
             layout,
             initializer,
             constant: false,
@@ -1876,7 +1739,7 @@ impl CStaticAggregate {
     }
 
     pub fn struct_name(&self) -> &str {
-        &self.struct_name
+        declared_struct_tag(&self.layout)
     }
 
     pub fn layout(&self) -> &RecordLayout {
@@ -1911,16 +1774,6 @@ impl CStaticAggregate {
     }
 }
 
-impl CallbackInterface {
-    /// The function-pointer type of this signature.
-    pub fn pointer_type(&self) -> InterfaceType {
-        function_pointer_type(self)
-    }
-}
-
-// The C type keeps integer rank (`long` and `long long` are distinct), but
-// some typeof metadata is erased. Keep enough source identity for
-// compile-time compatibility, or refuse the query.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum CompatibilityIdentity {
     Direct,
@@ -1949,11 +1802,7 @@ struct ParsedType {
     /// Declaration-only compiler type. No layout, value or call ABI is granted.
     /// Kept only in typedef aliases and signatures of unusable prototypes.
     opaque_builtin: bool,
-    /// Full callback ABI, including nominal pointee tags, retained by aliases.
-    function_pointer_signature: Option<CallbackInterface>,
-    struct_name: Option<String>,
     enum_name: Option<String>,
-    union_name: Option<String>,
     is_volatile: bool,
     /// Volatile qualifiers indexed from the outermost object type. Bit 0 is
     /// the declared object, bit 1 its immediate pointee, and deeper bits are
@@ -1965,7 +1814,8 @@ struct ParsedType {
     /// declaration list can tell `struct rb_node *parent, *tmp;` — where every
     /// declarator repeats the same depth — from a list that would give two
     /// declarators different types.
-    pointer_depth: u8,
+    /// Number of explicit stars on this declarator (excluding typedefs).
+    declarator_stars: usize,
 }
 
 impl ParsedType {
@@ -2054,10 +1904,6 @@ pub struct CUnionField {
     long_double: bool,
     pointee_constant: bool,
     enum_name: Option<String>,
-    struct_name: Option<String>,
-    union_name: Option<String>,
-    array_element_width: Option<u32>,
-    array_shape: Option<Vec<u32>>,
     offset_bytes: u32,
     byte_width: u32,
 }
@@ -2149,15 +1995,9 @@ impl CAbi {
         match (self, interface_type) {
             (_, InterfaceType::Parameter(_)) => unreachable!("an abstract type has no layout"),
             (Self::Lp64, InterfaceType::Void) => (0, 1),
-            // A slice has two words but is aligned like one pointer.
-            (Self::Lp64, InterfaceType::Slice(_)) => (16, 8),
             (Self::Lp64, ty) => {
-                let ty = ty.to_kernel_type();
-                let width = ty.byte_width();
-                let alignment = ty
-                    .array_element_type()
-                    .map_or(width, |element| element.byte_width());
-                (width, alignment)
+                let kernel = ty.to_kernel_type();
+                (kernel.byte_width(), kernel.abi_alignment())
             }
         }
     }
@@ -2264,7 +2104,7 @@ fn is_null_pointer_constant(expression: &CExpression) -> bool {
         CExpression::Int32Literal(0) => true,
         CExpression::Cast {
             expression,
-            interface_type: InterfaceType::VoidPointer,
+            interface_type: InterfaceType::Pointer(interned!(InterfaceType::Void)),
             pointee_constant: false,
             pointee_volatile: false,
             ..
@@ -2501,9 +2341,8 @@ pub enum CStatement {
         /// automatic array before the elements it writes; absent for an
         /// object declared without one, which stays uninitialized.
         zero_fill: Option<CZeroFill>,
-        /// The object's strict-aliasing class when the parser knows more
-        /// than `interface_type` says: an `int *` versus a struct pointer, or a byte
-        /// array versus an array of structs (`design/effective-types.md`).
+        /// Strict-aliasing class, including the membership of complete
+        /// record definitions (`design/effective-types.md`).
         declared_class: Option<crate::kernel::effective_type::CAccessClass>,
         /// Where the source statement was written; see [`CSite`].
         site: CSite,
@@ -2773,7 +2612,6 @@ fn widened_stride(index: CExpression, width: u32) -> CExpression {
         Box::new(CExpression::Cast {
             expression: Box::new(index),
             interface_type: InterfaceType::Int64(LongRank::Long),
-            struct_name: None,
             struct_size: None,
             pointee_volatile: false,
             pointee_constant: false,
@@ -2804,7 +2642,7 @@ impl CCallee {
     fn to_kernel(&self) -> crate::kernel::Callee {
         crate::kernel::Callee {
             pointer: self.pointer.to_kernel_expression(),
-            pointer_type: function_pointer_type(&self.signature).to_kernel_type(),
+            pointer_type: self.signature.pointer_type().to_kernel_type(),
         }
     }
 }
@@ -2881,7 +2719,6 @@ pub enum CExpression {
         /// only later in the translation unit, or not at all.
         interface_type: Option<InterfaceType>,
         pointee_constant: bool,
-        struct_name: Option<String>,
     },
     /// The variable arguments of a call to a variadic function, each after
     /// the default argument promotions and named by the `VarArg` variant
@@ -2917,7 +2754,6 @@ pub enum CExpression {
         target: CAssignmentTarget,
         value: Box<CExpression>,
         interface_type: InterfaceType,
-        struct_name: Option<String>,
         pointee_constant: bool,
         position: Option<SourcePosition>,
     },
@@ -2930,7 +2766,6 @@ pub enum CExpression {
         prefix: bool,
         volatile_access: bool,
         interface_type: InterfaceType,
-        struct_name: Option<String>,
         pointee_constant: bool,
         position: Option<SourcePosition>,
     },
@@ -2940,7 +2775,6 @@ pub enum CExpression {
         interface_type: InterfaceType,
         /// The struct tag of a pointer cast target, so field access through
         /// the cast result resolves the same layout as a declared pointer.
-        struct_name: Option<String>,
         /// `sizeof` that struct, for C11 6.7.2.1p15: a pointer to its
         /// initial member, converted, points to the struct.
         struct_size: Option<u32>,
@@ -2977,8 +2811,6 @@ pub enum CExpression {
         body: Box<CStatement>,
         value: Box<CExpression>,
         interface_type: InterfaceType,
-        struct_name: Option<String>,
-        function_pointer_signature: Option<CallbackInterface>,
         pointee_constant: bool,
     },
     FloatNegate(Box<CExpression>),
@@ -3010,7 +2842,6 @@ pub enum CExpression {
     },
     SizeOfType {
         interface_type: InterfaceType,
-        struct_name: Option<String>,
         bytes: u32,
     },
     LessThan(Box<CExpression>, Box<CExpression>),
@@ -3042,7 +2873,6 @@ pub enum CExpression {
         pointee_constant: bool,
         target: Box<CExpression>,
         interface_type: InterfaceType,
-        struct_name: Option<String>,
     },
     /// Expression form of a sequential write. Lowering materializes its
     /// result after the ordered store so the target and value are evaluated
@@ -3051,7 +2881,6 @@ pub enum CExpression {
         target: Box<CExpression>,
         value: Box<CExpression>,
         interface_type: InterfaceType,
-        struct_name: Option<String>,
     },
     /// Address of an embedded struct field. Aggregate objects have no
     /// runtime `ProgramValue`; this node carries the aggregate place through nested
@@ -3071,9 +2900,6 @@ pub enum CExpression {
         pointer: Box<CExpression>,
         field_type: InterfaceType,
         pointee_constant: bool,
-        field_struct_name: Option<String>,
-        function_pointer_signature: Option<CallbackInterface>,
-        array_shape: Option<Vec<u32>>,
         /// Source origin minted by the C parser.  This is absent on
         /// parser-synthesized field loads used by aggregate copies.
         source: Option<CFieldSource>,
@@ -3301,10 +3127,8 @@ impl ImportedFunction {
                     &literal.identity,
                     literal.bytes(),
                 ),
-                interface_type: InterfaceType::CharArray(
-                    literal.plain_char(),
-                    u32::try_from(literal.bytes().len()).expect("literal length fits u32"),
-                ),
+                interface_type: InterfaceType::Char(literal.plain_char())
+                    .array(u32::try_from(literal.bytes().len()).expect("literal length fits u32")),
                 constant: false,
                 bounds: None,
             }),
@@ -3325,7 +3149,7 @@ impl ImportedFunction {
             }
             CExpression::Index(base, index, _) => {
                 let mut address = self.static_address_expression(base)?;
-                let element_type = address.interface_type.pointee_type()?;
+                let element_type = address.interface_type.indexed_leaf_type()?;
                 let index = static_integer_value(index)?;
                 let bytes = index.checked_mul(element_type.abi_size_bytes())?;
                 address.pointer = address.pointer.offset_by_bytes(bytes);
@@ -3365,8 +3189,8 @@ impl ImportedFunction {
                 union_name,
             } => {
                 let mut address = self.static_address_expression(pointer)?;
-                address.interface_type =
-                    InterfaceType::UInt8Array(self.unions.get(union_name)?.size_bytes);
+                self.unions.get(union_name)?;
+                address.interface_type = InterfaceType::union_type(union_name);
                 Some(address)
             }
             CExpression::Cast {
@@ -3391,7 +3215,7 @@ impl ImportedFunction {
             return None;
         };
         let address = self.static_address_expression(target)?;
-        if address.interface_type.pointer_type()? != declared_type {
+        if address.interface_type.ptr() != declared_type {
             return None;
         }
         Some(address.into_pointer_value(declared_type))
@@ -3601,11 +3425,7 @@ impl ImportedFunction {
             }
         }
         let mut function = crate::kernel::program_function(
-            if self.return_struct_name.is_some() {
-                crate::kernel::ProgramType::UInt8Pointer
-            } else {
-                self.return_type.to_kernel_type()
-            },
+            self.return_type.kernel_result_type(),
             self.name.clone(),
             self.parameters
                 .iter()
@@ -3621,7 +3441,7 @@ impl ImportedFunction {
         if self.inline_body {
             function = function.with_inline_body();
         }
-        if let Some(name) = &self.return_struct_name {
+        if let Some(name) = self.return_type.struct_name() {
             let layout = self
                 .structs
                 .get(name)
@@ -3818,6 +3638,39 @@ impl CEnumDefinition {
 }
 
 impl CUnionLayout {
+    fn aggregate_member(&self, name: &str, offset_bytes: u32) -> RecordUnionLayout {
+        RecordUnionLayout {
+            name: name.to_owned(),
+            offset_bytes,
+            size_bytes: self.size_bytes,
+            fields: self
+                .fields
+                .iter()
+                .map(|(name, member)| RecordUnionField {
+                    name: name.clone(),
+                    offset_bytes: member.offset_bytes,
+                    interface_type: member.interface_type,
+                })
+                .collect(),
+        }
+    }
+
+    /// An entire union owns one overlapping region. None of its alternative
+    /// members is a separately owned scalar cell or an assumed active field.
+    pub fn record_layout(&self, tag: &str) -> RecordLayout {
+        RecordLayout {
+            record: Some(InterfaceType::union_type(tag)),
+            fields: BTreeMap::new(),
+            fields_by_offset: Vec::new(),
+            aggregate_fields: Vec::new(),
+            aggregate_unions: vec![self.aggregate_member(tag, 0)],
+            size: crate::kernel::LayoutSize::Bytes(self.size_bytes),
+            alignment_bytes: self.alignment_bytes,
+            bit_field_bytes: None,
+            class: None,
+        }
+    }
+
     pub fn fields(&self) -> &BTreeMap<String, CUnionField> {
         &self.fields
     }
@@ -3857,100 +3710,62 @@ impl CUnionField {
     }
 
     pub fn struct_name(&self) -> Option<&str> {
-        self.struct_name.as_deref()
+        self.interface_type.base_type().struct_name()
     }
 
-    pub fn array_shape(&self) -> Option<&[u32]> {
-        self.array_shape.as_deref()
+    pub fn array_shape(&self) -> Option<Vec<u32>> {
+        self.interface_type.array_shape()
     }
 
     fn kernel_copyable(&self) -> bool {
-        self.struct_name.is_none()
-            && self.union_name.is_none()
-            && self.array_element_width.is_none()
-            && matches!(
-                self.interface_type,
-                InterfaceType::Int32
-                    | InterfaceType::UInt8
-                    | InterfaceType::Int32Pointer
-                    | InterfaceType::UInt8Pointer
-                    | InterfaceType::Int32PointerPointer
-                    | InterfaceType::UInt8PointerPointer
-            )
+        matches!(
+            self.interface_type,
+            InterfaceType::Int32 | InterfaceType::UInt8
+        ) || self.interface_type.is_object_pointer()
     }
 }
 
 impl InterfaceType {
-    /// The access class of an object or lvalue of this type, or of an
-    /// array's elements (`design/effective-types.md`). `int *` and `int **`
-    /// give none, because a struct pointer shares their spelling here and its
-    /// struct is recorded beside the type; function pointers and pointer
-    /// arrays give none either.
+    /// The class of the declared lvalue or of its array elements. A
+    /// record's definition supplies its full class at the declaration.
     pub fn access_class(self) -> Option<crate::kernel::effective_type::CAccessClass> {
         use crate::kernel::effective_type::{CAccessClass, CPointeeBase, CScalarClass};
-        use crate::languages::c::target::LongRank;
-        let rank = |rank: LongRank| match rank {
+        let mut base_type = self.without_array_bounds();
+        let mut depth = 0usize;
+        while let Some(target) = base_type.pointee() {
+            base_type = target;
+            depth += 1;
+        }
+        let integer = |class, signed| CPointeeBase::Integer { class, signed };
+        let rank = |rank| match rank {
             LongRank::Long => CScalarClass::Long,
             LongRank::LongLong => CScalarClass::LongLong,
         };
-        let integer = |class, signed| CPointeeBase::Integer { class, signed };
-        let pointer = |base, depth| Some(CAccessClass::Pointer { base, depth });
-        let scalar = |class| Some(CAccessClass::Scalar(class));
-        match self {
-            Self::Parameter(_) | Self::ParameterPointer(_) => None,
-            Self::Char(_) | Self::CharArray(..) | Self::Int8 | Self::UInt8 => {
-                scalar(CScalarClass::Char)
-            }
-            Self::Int8Array(_) | Self::UInt8Array(_) => scalar(CScalarClass::Char),
-            Self::Bool => scalar(CScalarClass::Bool),
-            Self::Int16 | Self::UInt16 | Self::Int16Array(_) | Self::UInt16Array(_) => {
-                scalar(CScalarClass::Short)
-            }
-            Self::Int32 | Self::UInt32 | Self::Int32Array(_) | Self::UInt32Array(_) => {
-                scalar(CScalarClass::Int)
-            }
-            Self::Int64(long) | Self::UInt64(long) => scalar(rank(long)),
-            Self::Int64Array(long, _) | Self::UInt64Array(long, _) => scalar(rank(long)),
-            Self::Int128 | Self::UInt128 | Self::Int128Array(_) | Self::UInt128Array(_) => {
-                scalar(CScalarClass::Int128)
-            }
-            Self::Float32 | Self::Float32Array(_) => scalar(CScalarClass::Float),
-            Self::Float64 | Self::Float64Array(_) => scalar(CScalarClass::Double),
-            Self::VoidPointer => pointer(CPointeeBase::Void, 1),
-            Self::VoidPointerPointer => pointer(CPointeeBase::Void, 2),
-            // Click's untyped pointer may access any pointer cell, as `void *`
-            // may (`CAccessClass::VOID_POINTER`).
-            Self::Pointer => pointer(CPointeeBase::Void, 1),
-            Self::CharPointer(_) => pointer(CPointeeBase::PlainChar, 1),
-            Self::CharPointerPointer(_) => pointer(CPointeeBase::PlainChar, 2),
-            Self::Int8Pointer => pointer(CPointeeBase::SignedChar, 1),
-            Self::UInt8Pointer => pointer(CPointeeBase::UnsignedChar, 1),
-            Self::Int8PointerPointer => pointer(CPointeeBase::SignedChar, 2),
-            Self::UInt8PointerPointer => pointer(CPointeeBase::UnsignedChar, 2),
-            Self::Int16Pointer => pointer(integer(CScalarClass::Short, true), 1),
-            Self::UInt16Pointer => pointer(integer(CScalarClass::Short, false), 1),
-            Self::Int16PointerPointer => pointer(integer(CScalarClass::Short, true), 2),
-            Self::UInt16PointerPointer => pointer(integer(CScalarClass::Short, false), 2),
-            Self::UInt32Pointer => pointer(integer(CScalarClass::Int, false), 1),
-            Self::UInt32PointerPointer => pointer(integer(CScalarClass::Int, false), 2),
-            Self::Int64Pointer(long) => pointer(integer(rank(long), true), 1),
-            Self::UInt64Pointer(long) => pointer(integer(rank(long), false), 1),
-            Self::Int64PointerPointer(long) => pointer(integer(rank(long), true), 2),
-            Self::UInt64PointerPointer(long) => pointer(integer(rank(long), false), 2),
-            Self::Int128Pointer => pointer(integer(CScalarClass::Int128, true), 1),
-            Self::UInt128Pointer => pointer(integer(CScalarClass::Int128, false), 1),
-            Self::Int128PointerPointer => pointer(integer(CScalarClass::Int128, true), 2),
-            Self::UInt128PointerPointer => pointer(integer(CScalarClass::Int128, false), 2),
-            Self::Float32Pointer => pointer(CPointeeBase::Float, 1),
-            Self::Float64Pointer => pointer(CPointeeBase::Double, 1),
-            Self::Float32PointerPointer => pointer(CPointeeBase::Float, 2),
-            Self::Float64PointerPointer => pointer(CPointeeBase::Double, 2),
-            Self::Void
-            | Self::Int32Pointer
-            | Self::Int32PointerPointer
-            | Self::FunctionPointer(_)
-            | Self::PointerArray(..)
-            | Self::Slice(_) => None,
+        let base = match base_type {
+            Self::Void | Self::Opaque => CPointeeBase::Void,
+            Self::Struct(id) => CPointeeBase::Struct(
+                crate::kernel::effective_type::CStructClass::opaque(id.name()),
+            ),
+            Self::Char(_) => CPointeeBase::PlainChar,
+            Self::Int8 => CPointeeBase::SignedChar,
+            Self::UInt8 => CPointeeBase::UnsignedChar,
+            Self::Bool => integer(CScalarClass::Bool, false),
+            Self::Int16 => integer(CScalarClass::Short, true),
+            Self::UInt16 => integer(CScalarClass::Short, false),
+            Self::Int32 => integer(CScalarClass::Int, true),
+            Self::UInt32 => integer(CScalarClass::Int, false),
+            Self::Int64(long) => integer(rank(long), true),
+            Self::UInt64(long) => integer(rank(long), false),
+            Self::Int128 => integer(CScalarClass::Int128, true),
+            Self::UInt128 => integer(CScalarClass::Int128, false),
+            Self::Float32 => CPointeeBase::Float,
+            Self::Float64 => CPointeeBase::Double,
+            _ => return None,
+        };
+        if depth == 0 {
+            CAccessClass::Pointer { base, depth: 1 }.pointee()
+        } else {
+            Some(CAccessClass::Pointer { base, depth })
         }
     }
 
@@ -3959,12 +3774,6 @@ impl InterfaceType {
     /// the kernel type erases, or a scalar array, whose kernel block is
     /// otherwise untyped.
     pub fn declared_class(self) -> Option<crate::kernel::effective_type::CAccessClass> {
-        // `int8` and `uint8` arrays record nothing: the frontend also
-        // declares a local array of structs as one, and its members are not
-        // bytes.
-        if matches!(self, Self::Int8Array(_) | Self::UInt8Array(_)) {
-            return None;
-        }
         let class = self.access_class()?;
         let derived =
             crate::kernel::effective_type::CAccessClass::of_kernel_type(self.to_kernel_type());
@@ -3972,22 +3781,7 @@ impl InterfaceType {
     }
 
     pub(in crate::languages) fn is_supported_static_scalar(self) -> bool {
-        (self.is_object_pointer() && !matches!(self, Self::Pointer))
-            || matches!(
-                self,
-                Self::Bool
-                    | Self::Int8
-                    | Self::Int16
-                    | Self::Int32
-                    | Self::Char(_)
-                    | Self::UInt8
-                    | Self::UInt16
-                    | Self::UInt32
-                    | Self::Int64(_)
-                    | Self::UInt64(_)
-                    | Self::Float32
-                    | Self::Float64
-            )
+        self.is_c_arithmetic() || self.is_thin_pointer()
     }
 }
 
@@ -4252,7 +4046,7 @@ impl CStatement {
                     .iter()
                     .map(CExpression::to_kernel_expression)
                     .collect(),
-                result_type: result_type.map(|interface_type| interface_type.to_kernel_type()),
+                result_type: result_type.map(InterfaceType::kernel_result_type),
                 result_aggregate_layout: result_aggregate_layout
                     .as_ref()
                     .map(RecordLayout::to_kernel_aggregate_layout),
@@ -4494,23 +4288,21 @@ impl CExpression {
             Self::Cast {
                 expression,
                 interface_type,
-                struct_name,
                 struct_size,
                 pointee_volatile,
                 pointee_constant,
                 explicit_qualification,
             } => {
                 let cast = if *explicit_qualification {
-                    crate::kernel::program_expression::c_source_cast_with_pointee_qualifiers_and_struct
+                    crate::kernel::program_expression::c_source_cast_with_pointee_qualifiers
                 } else {
-                    crate::kernel::program_expression::cast_with_pointee_qualifiers_and_struct
+                    crate::kernel::program_expression::cast_with_pointee_qualifiers
                 };
                 let mut lowered = cast(
                     expression.lower_expression(),
                     interface_type.to_kernel_type(),
                     *pointee_volatile,
                     *pointee_constant,
-                    struct_name.clone(),
                 );
                 if let crate::kernel::ProgramExpression::Cast {
                     pointee_struct_size,
@@ -4543,9 +4335,23 @@ impl CExpression {
                 classification.to_kernel(),
             ),
             Self::AddressOf(target) => match target.as_ref() {
-                Self::AggregateAddress { pointer, .. } | Self::UnionAddress { pointer, .. } => {
-                    pointer.lower_expression()
-                }
+                // The underlying address can be the address of an enclosing
+                // record, especially for its initial member. The selected
+                // subobject determines the result of &.
+                Self::AggregateAddress {
+                    pointer,
+                    struct_name,
+                } => crate::kernel::program_expression::cast(
+                    pointer.lower_expression(),
+                    crate::kernel::ProgramType::struct_type(struct_name).ptr(),
+                ),
+                Self::UnionAddress {
+                    pointer,
+                    union_name,
+                } => crate::kernel::program_expression::cast(
+                    pointer.lower_expression(),
+                    crate::kernel::ProgramType::union_type(union_name).ptr(),
+                ),
                 target => {
                     crate::kernel::ProgramExpression::AddressOf(Box::new(target.lower_expression()))
                 }
@@ -4821,104 +4627,61 @@ pub struct CTranslationUnit {
 /// `typedef struct node node_t;` or `typedef struct node *node_ptr;`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CHeadTypedef {
-    /// A scalar type, or a pointer to one.
-    Scalar {
+    Type {
         interface_type: InterfaceType,
         constant: bool,
         pointee_constant: bool,
     },
-    /// A struct type, `Int32`, or a pointer to one, `Int32Pointer` or
-    /// `Int32PointerPointer`.
-    Struct {
-        name: String,
-        interface_type: InterfaceType,
-        constant: bool,
-        pointee_constant: bool,
-    },
-    /// A callable parameter type from a verified source's alias, with a star
-    /// required when the alias names the function type itself.
-    FunctionPointer {
-        interface_type: InterfaceType,
-        signature: CallbackInterface,
-        requires_star: bool,
-    },
-    /// A scalar array, `typedef int triple[3];`: its element type, possibly
-    /// `const`, and length.
-    Array {
-        element: InterfaceType,
-        length: u32,
-        constant: bool,
-    },
-    /// An alias of a union, or a volatile, aligned or extended-precision
-    /// type, which a head writes as its type, or one that two verified
-    /// sources give different types.
+    /// A declaration the head cannot restate, or a name with incompatible
+    /// declarations in multiple verified sources.
     Other,
 }
 
 impl CHeadTypedef {
     fn of(alias: &CTypeAlias) -> Self {
-        let (parsed, requires_star) = match alias {
-            CTypeAlias::Object(parsed) => (parsed, false),
-            CTypeAlias::Function(parsed) => (parsed, true),
+        let (parsed, ty) = match alias {
+            CTypeAlias::Object(parsed) => (parsed, parsed.interface_type),
+            // A function alias denotes the function itself. A use site
+            // supplies the star that turns it into a pointer.
+            CTypeAlias::Function(parsed) => (
+                parsed,
+                parsed
+                    .interface_type
+                    .pointee()
+                    .expect("parsed function alias carries a callback pointer"),
+            ),
         };
-        Self::restated(parsed, requires_star).unwrap_or(Self::Other)
-    }
-
-    fn restated(parsed: &ParsedType, requires_star: bool) -> Option<Self> {
-        if let (InterfaceType::FunctionPointer(_), Some(signature)) =
-            (parsed.interface_type, &parsed.function_pointer_signature)
-            && !parsed.is_volatile
-            && parsed.volatile_levels == 0
-            && !parsed.is_constant
-        {
-            return Some(Self::FunctionPointer {
-                interface_type: parsed.interface_type,
-                signature: signature.clone(),
-                requires_star,
-            });
-        }
-        if let Some(length) = parsed.interface_type.array_length()
-            && let Some(element) = parsed.interface_type.pointee_type()
-            && !parsed.is_volatile
-            && parsed.volatile_levels == 0
-            && !parsed.long_double
-            && !parsed.aligned_typedef
-            && !parsed.opaque_builtin
-            && parsed.struct_name.is_none()
-            && parsed.union_name.is_none()
-        {
-            return Some(Self::Array {
-                element,
-                length,
-                constant: parsed.is_constant,
-            });
-        }
-        if parsed.long_double
+        if parsed.is_volatile
+            || parsed.volatile_levels != 0
+            || parsed.long_double
             || parsed.aligned_typedef
             || parsed.opaque_builtin
-            || parsed.function_pointer_signature.is_some()
-            || parsed.union_name.is_some()
-            || parsed.volatile_levels != 0
-            || parsed.is_volatile
-            || matches!(parsed.interface_type, InterfaceType::FunctionPointer(_))
-            // An array has an element type but is not a pointer.
-            || (!parsed.interface_type.is_pointer() && parsed.interface_type.pointee_type().is_some())
+            || (parsed.interface_type.is_function_pointer() && parsed.is_constant)
+            || (ty.array_parts().is_some() && ty.base_type().struct_name().is_some())
         {
-            return None;
+            return Self::Other;
         }
-        Some(match &parsed.struct_name {
-            Some(name) => Self::Struct {
-                name: name.clone(),
-                interface_type: parsed.interface_type,
-                constant: parsed.is_constant,
-                pointee_constant: parsed.pointee_constant,
-            },
-            None => Self::Scalar {
-                interface_type: parsed.interface_type,
-                constant: parsed.is_constant,
-                pointee_constant: parsed.pointee_constant,
-            },
-        })
+        Self::Type {
+            interface_type: ty,
+            constant: parsed.is_constant,
+            pointee_constant: parsed.pointee_constant,
+        }
+    }
+
+    pub fn object(&self) -> Option<(InterfaceType, bool, bool)> {
+        let Self::Type {
+            interface_type,
+            constant,
+            pointee_constant,
+        } = *self
+        else {
+            return None;
+        };
+        (!matches!(
+            interface_type,
+            InterfaceType::Function(_) | InterfaceType::Array(..)
+        ) && !interface_type.is_function_pointer())
+        .then_some((interface_type, constant, pointee_constant))
     }
 }
 
@@ -6446,7 +6209,7 @@ fn validate_aggregate_initializer(
             Int64Literal(value) => *value >= 0,
             _ => false,
         },
-        ty if supports_null_aggregate_initializer(ty) => {
+        ty if ty.is_object_pointer() => {
             if !matches!(initializer, Int32Literal(0)) {
                 return Err(parser.error_here(
                     "aggregate pointer initializers currently support only the null pointer literal",
@@ -6490,7 +6253,7 @@ fn align_up(offset: u32, alignment: u32) -> Option<u32> {
 /// overlap by design.
 fn member_pointer(base: CExpression, field: &RecordField) -> CExpression {
     let member = offset_field_pointer(base, field.offset_bytes());
-    if field.union_name.is_some() || field.byte_width == 0 {
+    if field.interface_type.union_name().is_some() || field.byte_width == 0 {
         return member;
     }
     CExpression::Subobject {
@@ -6535,111 +6298,50 @@ pub(super) fn struct_class_of_fields(
 ) -> crate::kernel::effective_type::CStructClass {
     let mut contents = crate::kernel::effective_type::CStructContentsBuilder::default();
     for field in fields.values() {
-        add_member_class(
-            &mut contents,
-            field.interface_type,
-            field.struct_name.as_deref(),
-            field.union_name.as_deref(),
-            field.array_element_width.is_some(),
-            structs,
-            unions,
-        );
+        add_member_class(&mut contents, field.interface_type, structs, unions);
     }
     contents.build(name)
 }
 
-/// Adds what a member of type `interface_type` contributes to its struct's
-/// contents. `struct_array` marks an inline array of embedded structs.
+/// Arrays contribute their inline element's class. A pointer member
+/// contributes only its own class, even if its target is a union.
 fn add_member_class(
     contents: &mut crate::kernel::effective_type::CStructContentsBuilder,
     interface_type: InterfaceType,
-    struct_name: Option<&str>,
-    union_name: Option<&str>,
-    struct_array: bool,
     structs: &DeclarationMap<RecordLayout>,
     unions: &DeclarationMap<CUnionLayout>,
 ) {
-    use crate::kernel::effective_type::{CPointeeBase, CStructClass};
-    match (struct_name, union_name) {
-        (Some(name), _) if interface_type == InterfaceType::Int32 || struct_array => {
-            contents.embed(struct_class_in(name, structs, unions))
-        }
-        (Some(name), _) => contents.member(struct_pointer_class(
-            interface_type,
-            CPointeeBase::Struct(CStructClass::opaque(name)),
-        )),
-        (None, Some(name)) if !interface_type.is_pointer() => match unions.get(name) {
+    match interface_type.without_array_bounds() {
+        InterfaceType::Struct(id) => contents.embed(struct_class_in(id.name(), structs, unions)),
+        InterfaceType::Union(id) => match unions.get(id.name()) {
             Some(layout) => {
                 for field in layout.fields.values() {
-                    add_member_class(
-                        contents,
-                        field.interface_type,
-                        field.struct_name.as_deref(),
-                        field.union_name.as_deref(),
-                        field.array_element_width.is_some(),
-                        structs,
-                        unions,
-                    );
+                    add_member_class(contents, field.interface_type, structs, unions);
                 }
             }
             None => contents.member(None),
         },
-        _ => contents.member(
-            interface_type
-                .access_class()
-                .or_else(|| int_pointer_class(interface_type)),
-        ),
+        _ => contents.member(interface_type.access_class()),
     }
 }
 
-/// The class of the object a pointer of declared type `interface_type` designates
-/// (`design/effective-types.md`), as a pointer parameter's declaration gives
-/// it: through `struct_name` for a struct pointer, otherwise the pointee
-/// type's class, with `int *` and `int **` told apart from struct pointers
-/// by the absence of a struct. A struct whose layout `structs` does not hold
-/// is identified by its tag alone. Click declarations of model fields use it
-/// so a pointer read from a model designates what its declaration promises.
+/// Use the complete aliasing class of a record when available. Even an
+/// incomplete declaration has an identity and can be used through a pointer.
 pub fn declared_pointee_class(
     interface_type: InterfaceType,
-    struct_name: Option<&str>,
     structs: &BTreeMap<String, RecordLayout>,
 ) -> Option<crate::kernel::effective_type::CAccessClass> {
-    use crate::kernel::effective_type::{CPointeeBase, CStructClass};
-    match struct_name {
-        Some(name) => {
-            let class = structs
-                .get(name)
-                .and_then(|layout| layout.class.clone())
-                .unwrap_or_else(|| CStructClass::opaque(name));
-            struct_pointer_class(interface_type, CPointeeBase::Struct(class))?.pointee()
-        }
-        None => {
-            let pointee = interface_type.pointee_type()?;
-            pointee
-                .access_class()
-                .or_else(|| int_pointer_class(pointee))
-        }
+    let pointee = interface_type.subscript_type()?;
+    if let Some(name) = pointee.base_type().struct_name()
+        && let Some(class) = structs.get(name).and_then(|layout| layout.class.clone())
+    {
+        return struct_pointer_class(
+            interface_type,
+            crate::kernel::effective_type::CPointeeBase::Struct(class),
+        )?
+        .pointee();
     }
-}
-
-/// The class of an `int *` or `int **` of type `interface_type`, which the frontend
-/// spells as it spells struct pointers; callers know there is no struct.
-fn int_pointer_class(
-    interface_type: InterfaceType,
-) -> Option<crate::kernel::effective_type::CAccessClass> {
-    use crate::kernel::effective_type::{CAccessClass, CPointeeBase, CScalarClass};
-    let depth = match interface_type {
-        InterfaceType::Int32Pointer => 1,
-        InterfaceType::Int32PointerPointer => 2,
-        _ => return None,
-    };
-    Some(CAccessClass::Pointer {
-        base: CPointeeBase::Integer {
-            class: CScalarClass::Int,
-            signed: true,
-        },
-        depth,
-    })
+    pointee.access_class()
 }
 
 /// The class of a struct pointer of type `interface_type`, a pointer or an array
@@ -6648,40 +6350,20 @@ fn struct_pointer_class(
     interface_type: InterfaceType,
     base: crate::kernel::effective_type::CPointeeBase,
 ) -> Option<crate::kernel::effective_type::CAccessClass> {
-    let depth = match interface_type {
-        InterfaceType::PointerArray(..) => 1,
-        _ if !interface_type.is_object_pointer() => return None,
-        _ if interface_type
-            .pointee_type()
-            .is_some_and(InterfaceType::is_pointer) =>
-        {
-            2
-        }
-        _ => 1,
-    };
+    let mut ty = interface_type.without_array_bounds();
+    if !ty.is_object_pointer() {
+        return None;
+    }
+    let mut depth = 0usize;
+    while let Some(pointee) = ty.pointee() {
+        depth += 1;
+        ty = pointee;
+    }
     Some(crate::kernel::effective_type::CAccessClass::Pointer { base, depth })
 }
 
 fn is_plain_struct_type(parsed_type: &ParsedType) -> bool {
-    parsed_type.struct_name.is_some() && parsed_type.interface_type == InterfaceType::Int32
-}
-
-/// Scalar array fields supported by both aggregate copies and indexing.
-fn scalar_array_field(ty: &InterfaceType) -> Option<(InterfaceType, &u32)> {
-    let length = match ty {
-        InterfaceType::Int32Array(n)
-        | InterfaceType::Int128Array(n)
-        | InterfaceType::Int64Array(_, n)
-        | InterfaceType::UInt128Array(n)
-        | InterfaceType::UInt64Array(_, n)
-        | InterfaceType::CharArray(_, n)
-        | InterfaceType::UInt8Array(n)
-        | InterfaceType::Float32Array(n)
-        | InterfaceType::Float64Array(n)
-        | InterfaceType::PointerArray(_, _, n) => n,
-        _ => return None,
-    };
-    Some((ty.pointee_type()?, length))
+    matches!(parsed_type.interface_type, InterfaceType::Struct(_))
 }
 
 fn zero_initializer_value(interface_type: InterfaceType) -> CExpression {
@@ -6694,18 +6376,12 @@ fn zero_initializer_value(interface_type: InterfaceType) -> CExpression {
         InterfaceType::UInt32 => CExpression::UInt32Literal(0),
         InterfaceType::Int64(_) => CExpression::Int64Literal(0),
         InterfaceType::UInt64(_) => CExpression::UInt64Literal(0),
-        InterfaceType::Bool
-        | InterfaceType::Int8
+        InterfaceType::Int8
+        | InterfaceType::Bool
         | InterfaceType::Int16
         | InterfaceType::Int32
-        | InterfaceType::UInt16 => CExpression::Int32Literal(0),
-        ty if ty.is_pointer()
-            && ty
-                .pointee_type()
-                .is_some_and(InterfaceType::is_click_pointer_element) =>
-        {
-            CExpression::Int32Literal(0)
-        }
+        | InterfaceType::UInt16
+        | InterfaceType::Pointer(_) => CExpression::Int32Literal(0),
         _ => unreachable!("zero initializer called for non-scalar field type"),
     }
 }
@@ -6748,9 +6424,9 @@ fn flatten_aggregate_layout(
     let mut aggregate_fields = Vec::new();
     let mut aggregate_unions = Vec::new();
     for (field_name, field) in fields {
-        if field.interface_type == InterfaceType::Int32
-            && let Some(nested_name) = field.struct_name.as_ref()
-            && field.array_element_width.is_none()
+        if matches!(field.interface_type, InterfaceType::Struct(_))
+            && let Some(nested_name) = field.interface_type.base_type().struct_name()
+            && field.array_element_width().is_none()
         {
             let nested_layout = structs
                 .get(nested_name)
@@ -6763,9 +6439,9 @@ fn flatten_aggregate_layout(
                 nested_layout,
             );
         } else if let (Some(nested_name), Some(element_width), Some(shape)) = (
-            field.struct_name.as_ref(),
-            field.array_element_width,
-            field.array_shape.as_deref(),
+            field.interface_type.base_type().struct_name(),
+            field.array_element_width(),
+            field.array_shape().as_deref(),
         ) {
             let nested_layout = structs
                 .get(nested_name)
@@ -6790,24 +6466,11 @@ fn flatten_aggregate_layout(
                     nested_layout,
                 );
             }
-        } else if let Some(union_name) = &field.union_name {
+        } else if let Some(union_name) = field.interface_type.union_name() {
             let union_layout = unions
                 .get(union_name)
                 .expect("embedded union field has a parsed layout");
-            aggregate_unions.push(RecordUnionLayout {
-                name: field_name.clone(),
-                offset_bytes: field.offset_bytes(),
-                size_bytes: union_layout.size_bytes,
-                fields: union_layout
-                    .fields
-                    .iter()
-                    .map(|(name, union_field)| RecordUnionField {
-                        name: name.clone(),
-                        offset_bytes: union_field.offset_bytes,
-                        interface_type: union_field.interface_type,
-                    })
-                    .collect(),
-            });
+            aggregate_unions.push(union_layout.aggregate_member(field_name, field.offset_bytes()));
         } else {
             aggregate_fields.push(RecordScalarField {
                 pointee_constant: field.pointee_constant,
@@ -6818,6 +6481,34 @@ fn flatten_aggregate_layout(
         }
     }
     (aggregate_fields, aggregate_unions)
+}
+
+fn field_expression(
+    pointer: CExpression,
+    field_type: InterfaceType,
+    source: Option<CFieldSource>,
+    pointee_constant: bool,
+    access_class: Option<crate::kernel::effective_type::CAccessClass>,
+) -> CExpression {
+    if let Some(union_name) = field_type.union_name() {
+        return CExpression::UnionAddress {
+            pointer: Box::new(pointer),
+            union_name: union_name.to_owned(),
+        };
+    }
+    if let Some(struct_name) = field_type.struct_name() {
+        return CExpression::AggregateAddress {
+            pointer: Box::new(pointer),
+            struct_name: struct_name.to_owned(),
+        };
+    }
+    CExpression::Field {
+        pointer: Box::new(pointer),
+        field_type,
+        pointee_constant,
+        source,
+        access_class,
+    }
 }
 
 fn contains_aggregate_value(expression: &CExpression) -> bool {
@@ -6838,11 +6529,7 @@ fn contains_aggregate_where(
         CExpression::VariableArguments(_) => false,
         CExpression::ScalarUpdate { .. } => false,
         CExpression::AggregateAddress { .. } | CExpression::UnionAddress { .. } => true,
-        CExpression::Field {
-            field_type,
-            field_struct_name,
-            ..
-        } => *field_type == InterfaceType::Int32 && field_struct_name.is_some(),
+        CExpression::Field { field_type, .. } => matches!(field_type, InterfaceType::Struct(_)),
         CExpression::UnionField { .. } => false,
         // Call arguments are checked against the callee's parameter shape
         // while they are parsed. In particular, a direct aggregate lvalue is
@@ -6911,6 +6598,7 @@ pub fn shared_type_keyword(name: &str) -> bool {
             | "_Bool"
             | "bool"
             | "struct"
+            | "union"
             | "int8"
             | "int16"
             | "int32"
@@ -6943,11 +6631,7 @@ pub fn shared_type_keyword(name: &str) -> bool {
 }
 
 fn is_builtin_type_start(name: &str) -> bool {
-    shared_type_keyword(name)
-        || matches!(
-            name,
-            "union" | "enum" | "ptrdiff_t" | "typeof" | "__typeof__"
-        )
+    shared_type_keyword(name) || matches!(name, "enum" | "ptrdiff_t" | "typeof" | "__typeof__")
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -7113,20 +6797,8 @@ pub fn array_lengths_compatible(left: Option<u32>, right: Option<u32>) -> bool {
 }
 
 pub fn array_shapes_compatible(left: &CGlobalArray, right: &CGlobalArray) -> bool {
-    match (
-        left.shape(),
-        left.incomplete_shape(),
-        right.shape(),
-        right.incomplete_shape(),
-    ) {
-        (Some(left), _, Some(right), _) => left == right,
-        (Some(complete), _, None, Some(incomplete))
-        | (None, Some(incomplete), Some(complete), _) => {
-            complete.len() == incomplete.len() + 1 && complete[1..] == incomplete[..]
-        }
-        (None, Some(left), None, Some(right)) => left == right,
-        _ => true,
-    }
+    array_lengths_compatible(left.outer_bound, right.outer_bound)
+        && left.row_type.array_shape() == right.row_type.array_shape()
 }
 
 pub fn merge_global_array_declarations(
@@ -7172,58 +6844,25 @@ impl std::ops::DerefMut for CVariableTypes {
     }
 }
 impl CVariableTypes {
+    fn callback(&self, name: &BindingName) -> Option<&'static CallbackInterface> {
+        self.get(name)?.callback()
+    }
+
+    fn row_type(&self, name: &BindingName) -> Option<InterfaceType> {
+        self.get(name)?
+            .pointee()
+            .filter(|ty| matches!(ty, InterfaceType::Array(..)))
+    }
+
+    fn struct_value(&self, name: &BindingName) -> Option<&'static str> {
+        self.get(name)?.struct_name()
+    }
+
     fn insert(&mut self, name: BindingName, ty: InterfaceType) -> Option<InterfaceType> {
         if let Some(id) = name.local_id() {
             id.initialize_program_type(ty.to_kernel_type());
         }
         self.0.insert(name, ty)
-    }
-}
-
-#[derive(Clone, Debug, Default)]
-struct CVariableArrayShapes(BTreeMap<BindingName, Vec<u32>>);
-impl std::ops::Deref for CVariableArrayShapes {
-    type Target = BTreeMap<BindingName, Vec<u32>>;
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-impl std::ops::DerefMut for CVariableArrayShapes {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-impl CVariableArrayShapes {
-    fn insert(&mut self, name: BindingName, value: Vec<u32>) -> Option<Vec<u32>> {
-        if let Some(id) = name.local_id() {
-            id.initialize_array_shape(&value);
-        }
-        self.0.insert(name, value)
-    }
-}
-
-#[derive(Clone, Debug, Default)]
-struct CVariableStructs(BTreeMap<BindingName, String>);
-impl std::ops::Deref for CVariableStructs {
-    type Target = BTreeMap<BindingName, String>;
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-impl std::ops::DerefMut for CVariableStructs {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-impl CVariableStructs {
-    fn insert(&mut self, name: BindingName, value: String) -> Option<String> {
-        if let Some(id) = name.local_id() {
-            id.initialize_struct_name(&value);
-        }
-        if let Some(id) = name.static_id() {
-            id.initialize_struct_name(&value);
-        }
-        self.0.insert(name, value)
     }
 }
 
@@ -7251,22 +6890,9 @@ struct Parser {
     parsing_function_header: bool,
     opaque_function_signature: bool,
     opaque_signature_types: Vec<(bool, bool)>,
-    variable_structs: CVariableStructs,
-    /// The struct name of each automatic struct-pointer local declared in the
-    /// function currently being parsed, keyed by its C spelling. `None` marks
-    /// a spelling declared twice with different struct types, which is
-    /// dropped rather than guessed.
-    local_struct_pointers: BTreeMap<BindingName, Option<String>>,
-    local_struct_values: BTreeMap<BindingName, Option<String>>,
-    /// Whether each automatic local spelling declared in the function being
-    /// parsed has pointer type in every declaration.
-    local_pointers: BTreeMap<BindingName, bool>,
-    variable_struct_values: BTreeMap<BindingName, String>,
-    variable_array_shapes: CVariableArrayShapes,
-    local_row_pointers: imbl::OrdMap<BindingName, row_pointers::LocalRowPointer>,
+    local_types: BTreeMap<BindingName, InterfaceType>,
     incomplete_array_names: BTreeSet<BindingName>,
     variable_types: CVariableTypes,
-    variable_function_pointers: BTreeMap<BindingName, CallbackInterface>,
     variable_constants: BTreeSet<BindingName>,
     variable_pointee_constants: BTreeSet<BindingName>,
     /// Variables declared as pointers to volatile storage. An access through
@@ -7369,8 +6995,6 @@ struct Parser {
     plain_char: PlainChar,
     /// The rank the selected C target gives `int64_t` and `uint64_t`.
     int64_t_rank: LongRank,
-    current_return_struct_name: Option<String>,
-    current_return_pointer_struct_name: Option<String>,
     current_return_type: InterfaceType,
     current_return_pointee_constant: bool,
     /// Lexical compound-statement depth inside the function currently being
@@ -7400,10 +7024,6 @@ struct ScopeBinding {
 #[derive(Clone, Debug)]
 struct VariableMetadata {
     interface_type: InterfaceType,
-    struct_name: Option<String>,
-    struct_value: Option<String>,
-    array_shape: Option<Vec<u32>>,
-    function_pointer: Option<CallbackInterface>,
     constant: bool,
     pointee_constant: bool,
     pointee_volatile: bool,
@@ -7419,8 +7039,6 @@ pub struct CFunctionHeader {
     name_position: Option<SourcePosition>,
     return_type: InterfaceType,
     return_pointee_constant: bool,
-    return_struct_name: Option<String>,
-    return_pointer_struct_name: Option<String>,
     /// The C spelling used to resolve declarations and calls in this
     /// translation unit.
     source_name: String,
@@ -7496,7 +7114,10 @@ pub fn library_interface_contract(
     hosted_stdout: bool,
 ) -> Option<&'static str> {
     let is_format = |format: &ImportedParameter| {
-        matches!(format.interface_type, InterfaceType::CharPointer(_)) && format.pointee_constant
+        matches!(
+            format.interface_type,
+            InterfaceType::Pointer(interned!(InterfaceType::Char(_)))
+        ) && format.pointee_constant
     };
     let standard = !header.internal_linkage
         && header.variadic
@@ -7511,8 +7132,7 @@ pub fn library_interface_contract(
                 && header.variadic
                 && header.return_type == InterfaceType::Int32
                 && header.linkage_name() == header.source_name
-                && file.interface_type == InterfaceType::Int32Pointer
-                && file.struct_name() == Some(STDIO_FILE_TAG)
+                && file.interface_type == InterfaceType::struct_type(STDIO_FILE_TAG).ptr()
                 && !file.pointee_constant
                 && is_format(format) =>
         {
@@ -7520,7 +7140,10 @@ pub fn library_interface_contract(
         }
         ("snprintf", [buffer, size, format])
             if standard
-                && matches!(buffer.interface_type, InterfaceType::CharPointer(_))
+                && matches!(
+                    buffer.interface_type,
+                    InterfaceType::Pointer(interned!(InterfaceType::Char(_)))
+                )
                 && !buffer.pointee_constant
                 && size.interface_type == InterfaceType::UInt64(LongRank::Long)
                 && is_format(format) =>
@@ -7539,77 +7162,45 @@ pub fn is_library_interface_function(name: &str) -> bool {
 
 /// A `long long` scalar, pointer, or array type spelled in C: Click's
 /// `int64`/`uint64` names would not tell it from `long`.
-fn describe_long_long_type(interface_type: InterfaceType) -> String {
-    let (base, suffix) = match interface_type {
-        InterfaceType::Int64(_) => ("long long", String::new()),
-        InterfaceType::UInt64(_) => ("unsigned long long", String::new()),
-        InterfaceType::Int64Pointer(_) => ("long long", " *".to_string()),
-        InterfaceType::UInt64Pointer(_) => ("unsigned long long", " *".to_string()),
-        InterfaceType::Int64PointerPointer(_) => ("long long", " **".to_string()),
-        InterfaceType::UInt64PointerPointer(_) => ("unsigned long long", " **".to_string()),
-        InterfaceType::Int64Array(_, length) => ("long long", format!("[{length}]")),
-        InterfaceType::UInt64Array(_, length) => ("unsigned long long", format!("[{length}]")),
-        other => return format!("{other:?}"),
-    };
-    format!("{base}{suffix}")
-}
-
-/// The declared type of a function, spelled with Click's C type names, for a
-/// diagnostic that compares it with another.
 fn describe_function_header_type(header: &CFunctionHeader) -> String {
-    let describe = |interface_type: InterfaceType,
-                    struct_name: Option<&str>,
-                    pointee_constant: bool,
-                    pointee_volatile: bool| {
-        let base = match (interface_type, struct_name) {
-            (InterfaceType::FunctionPointer(_), _) => "function pointer".to_string(),
-            (_, Some(name)) if interface_type.is_pointer() => format!("struct {name} *"),
-            (_, Some(name)) => format!("struct {name}"),
-            (InterfaceType::Char(_), None) => "char".to_string(),
-            (InterfaceType::CharPointer(_), None) => "char *".to_string(),
-            (InterfaceType::CharPointerPointer(_), None) => "char **".to_string(),
-            (_, None) if interface_type.long_rank() == Some(LongRank::LongLong) => {
-                describe_long_long_type(interface_type)
-            }
-            _ => {
-                let spelling =
-                    crate::kernel::program_type_spelling(interface_type.to_kernel_type());
-                let pointee = spelling.trim_end_matches('*');
-                if pointee.len() == spelling.len() {
-                    spelling.to_string()
-                } else {
-                    format!("{pointee} {}", &spelling[pointee.len()..])
+    let describe =
+        |interface_type: InterfaceType, pointee_constant: bool, pointee_volatile: bool| {
+            let base = match interface_type {
+                ty if ty.is_function_pointer() => "function pointer".to_string(),
+                ty if ty.base_type().struct_name().is_some()
+                    || ty.base_type().union_name().is_some()
+                    || matches!(ty.base_type(), InterfaceType::Char(_)) =>
+                {
+                    ty.c_spelling()
                 }
+                ty if ty.long_rank() == Some(LongRank::LongLong) => ty.c_spelling(),
+                _ => {
+                    let spelling =
+                        crate::kernel::program_type_spelling(interface_type.to_kernel_type());
+                    let pointee = spelling.trim_end_matches('*');
+                    if pointee.len() == spelling.len() {
+                        spelling.to_string()
+                    } else {
+                        format!("{pointee} {}", &spelling[pointee.len()..])
+                    }
+                }
+            };
+            let mut qualifiers = String::new();
+            if pointee_constant {
+                qualifiers.push_str("const ");
             }
+            if pointee_volatile {
+                qualifiers.push_str("volatile ");
+            }
+            format!("{qualifiers}{base}")
         };
-        let mut qualifiers = String::new();
-        if pointee_constant {
-            qualifiers.push_str("const ");
-        }
-        if pointee_volatile {
-            qualifiers.push_str("volatile ");
-        }
-        format!("{qualifiers}{base}")
-    };
-    let return_type = describe(
-        header.return_type,
-        header
-            .return_struct_name
-            .as_deref()
-            .or(header.return_pointer_struct_name.as_deref()),
-        header.return_pointee_constant,
-        false,
-    );
+    let return_type = describe(header.return_type, header.return_pointee_constant, false);
     let mut parameters = header
         .parameters
         .iter()
         .map(|parameter| {
             describe(
                 parameter.interface_type,
-                parameter
-                    .struct_name
-                    .as_deref()
-                    .or(parameter.union_name.as_deref()),
                 parameter.pointee_constant,
                 parameter.pointee_volatile,
             )
@@ -7627,8 +7218,6 @@ fn describe_function_header_type(header: &CFunctionHeader) -> String {
 fn function_headers_compatible(left: &CFunctionHeader, right: &CFunctionHeader) -> bool {
     left.return_type == right.return_type
         && left.return_pointee_constant == right.return_pointee_constant
-        && left.return_struct_name == right.return_struct_name
-        && left.return_pointer_struct_name == right.return_pointer_struct_name
         && left.internal_linkage == right.internal_linkage
         && left.weak_linkage == right.weak_linkage
         && left.returns_twice == right.returns_twice
@@ -7646,10 +7235,6 @@ fn function_headers_compatible(left: &CFunctionHeader, right: &CFunctionHeader) 
             .all(|(left, right)| {
                 left.interface_type == right.interface_type
                     && left.pointee_is_constant() == right.pointee_is_constant()
-                    && left.struct_name == right.struct_name
-                    && left.union_name == right.union_name
-                    && left.function_pointer_signature == right.function_pointer_signature
-                    && left.array_element_width == right.array_element_width
             })
 }
 
@@ -7788,16 +7373,9 @@ impl Parser {
             parsing_function_header: false,
             opaque_function_signature: false,
             opaque_signature_types: Vec::new(),
-            variable_structs: Default::default(),
-            local_struct_pointers: BTreeMap::new(),
-            local_struct_values: BTreeMap::new(),
-            local_pointers: BTreeMap::new(),
-            variable_struct_values: BTreeMap::new(),
-            variable_array_shapes: Default::default(),
-            local_row_pointers: Default::default(),
+            local_types: BTreeMap::new(),
             incomplete_array_names: BTreeSet::new(),
             variable_types: CVariableTypes::default(),
-            variable_function_pointers: BTreeMap::new(),
             variable_constants: BTreeSet::new(),
             variable_pointee_constants: BTreeSet::new(),
             variable_pointee_volatiles: BTreeSet::new(),
@@ -7859,8 +7437,6 @@ impl Parser {
             target: super::target::CTarget::SUPPORTED,
             plain_char: super::target::CTarget::SUPPORTED.plain_char(),
             int64_t_rank: super::target::CTarget::SUPPORTED.int64_t_rank(),
-            current_return_struct_name: None,
-            current_return_pointer_struct_name: None,
             current_return_type: InterfaceType::Void,
             current_return_pointee_constant: false,
             function_block_depth: 0,
@@ -7901,12 +7477,7 @@ impl Parser {
                 }
             }
             self.local_bit_fields.remove(&binding.kernel_name);
-            self.variable_structs.remove(&binding.kernel_name);
-            self.variable_struct_values.remove(&binding.kernel_name);
-            self.variable_array_shapes.remove(&binding.kernel_name);
-            self.local_row_pointers.remove(&binding.kernel_name);
             self.variable_types.remove(&binding.kernel_name);
-            self.variable_function_pointers.remove(&binding.kernel_name);
             self.variable_constants.remove(&binding.kernel_name);
             self.variable_pointee_constants.remove(&binding.kernel_name);
             self.variable_pointee_volatiles.remove(&binding.kernel_name);
@@ -7917,18 +7488,6 @@ impl Parser {
                 let name = binding.kernel_name;
                 self.variable_types
                     .insert(name.clone(), metadata.interface_type);
-                if let Some(value) = metadata.struct_name {
-                    self.variable_structs.insert(name.clone(), value);
-                }
-                if let Some(value) = metadata.struct_value {
-                    self.variable_struct_values.insert(name.clone(), value);
-                }
-                if let Some(value) = metadata.array_shape {
-                    self.variable_array_shapes.insert(name.clone(), value);
-                }
-                if let Some(value) = metadata.function_pointer {
-                    self.variable_function_pointers.insert(name.clone(), value);
-                }
                 if metadata.constant {
                     self.variable_constants.insert(name.clone());
                 }
@@ -8251,13 +7810,20 @@ impl Parser {
             }
             CExpression::IndirectCall { signature, .. } => signature.return_pointee_constant,
             CExpression::Variable(name) => {
+                // A record/array lvalue denotes its storage during member
+                // projection. Const on a pointer variable itself does not
+                // qualify the pointed-to object.
                 self.variable_pointee_is_constant(name)
                     || (self.variable_is_constant(name)
                         && (self.incomplete_array_names.contains(name)
                             || self
                                 .variable_types
                                 .get(name)
-                                .is_some_and(|ty| ty.is_non_pointer_array())))
+                                .is_some_and(|ty| ty.is_aggregate())))
+            }
+            CExpression::AggregateAddress { pointer, .. }
+            | CExpression::UnionAddress { pointer, .. } => {
+                self.expression_pointee_is_constant(pointer)
             }
             CExpression::AddressOf(target) => self.expression_is_constant_lvalue(target),
             CExpression::PointerOffsetBytes { pointer, .. }
@@ -8425,10 +7991,8 @@ impl Parser {
     fn static_address_expression(&self, expression: &CExpression) -> Option<(InterfaceType, bool)> {
         match expression {
             CExpression::StringLiteral(literal) => Some((
-                InterfaceType::CharArray(
-                    literal.plain_char(),
-                    u32::try_from(literal.bytes().len()).expect("literal length fits u32"),
-                ),
+                InterfaceType::Char(literal.plain_char())
+                    .array(u32::try_from(literal.bytes().len()).expect("literal length fits u32")),
                 false,
             )),
             CExpression::Variable(name) => self.static_object_type(name),
@@ -8448,7 +8012,7 @@ impl Parser {
             CExpression::Index(base, index, _) => {
                 let (base_type, constant) = self.static_address_expression(base)?;
                 static_integer_value(index)?;
-                Some((base_type.pointee_type()?, constant))
+                Some((base_type.indexed_leaf_type()?, constant))
             }
             CExpression::PointerOffsetBytes { pointer, .. }
             | CExpression::Subobject { pointer, .. } => self.static_address_expression(pointer),
@@ -8468,10 +8032,8 @@ impl Parser {
                 union_name,
             } => {
                 let (_, constant) = self.static_address_expression(pointer)?;
-                Some((
-                    InterfaceType::UInt8Array(self.unions.get(union_name)?.size_bytes),
-                    constant,
-                ))
+                self.unions.get(union_name)?;
+                Some((InterfaceType::union_type(union_name), constant))
             }
             CExpression::Cast {
                 expression,
@@ -8535,7 +8097,7 @@ impl Parser {
         {
             return None;
         }
-        ty.function_pointer_signature.as_ref()
+        ty.interface_type.callback()
     }
 
     /// Apart from a function typedef, a static function declarator's first
@@ -8789,10 +8351,6 @@ impl Parser {
                     .remove(&kernel_name)
                     .map(|interface_type| VariableMetadata {
                         interface_type,
-                        struct_name: self.variable_structs.remove(&kernel_name),
-                        struct_value: self.variable_struct_values.remove(&kernel_name),
-                        array_shape: self.variable_array_shapes.remove(&kernel_name),
-                        function_pointer: self.variable_function_pointers.remove(&kernel_name),
                         constant: self.variable_constants.remove(&kernel_name),
                         pointee_constant: self.variable_pointee_constants.remove(&kernel_name),
                         pointee_volatile: self.variable_pointee_volatiles.remove(&kernel_name),
@@ -8819,7 +8377,7 @@ impl Parser {
             self.error_here(format!("unknown struct declaration `{struct_name}`"))
         })?;
         for field in layout.fields.values() {
-            if let Some(union_name) = field.union_name.as_deref() {
+            if let Some(union_name) = field.interface_type.union_name() {
                 let union_layout = self.unions.get(union_name).ok_or_else(|| {
                     self.error_here(format!("unknown union declaration `{union_name}`"))
                 })?;
@@ -8834,22 +8392,34 @@ impl Parser {
                 }
                 continue;
             }
-            if let Some(nested_name) = field.struct_name.as_deref()
-                && (field.array_element_width.is_some() && field.array_shape.is_some()
-                    || field.interface_type == InterfaceType::Int32
-                        && field.array_element_width.is_none())
-            {
+            if let Some(nested_name) = field.interface_type.without_array_bounds().struct_name() {
                 self.scalar_struct_value_layout(nested_name)?;
                 continue;
             }
-            if (field.struct_name.is_some()
-                && !field.interface_type.is_pointer()
-                && !matches!(field.interface_type, InterfaceType::PointerArray(_, _, _)))
-                || !(field.interface_type.is_common_by_value_field()
-                    || matches!(
-                        field.interface_type,
-                        InterfaceType::Bool | InterfaceType::PointerArray(..)
-                    ))
+            if field.interface_type.union_name().is_some()
+                || (field.interface_type.base_type().struct_name().is_some()
+                    && !field.interface_type.is_pointer()
+                    && !field
+                        .interface_type
+                        .array_leaf_type()
+                        .is_some_and(InterfaceType::is_pointer))
+                || !matches!(
+                    field.interface_type,
+                    InterfaceType::Bool
+                        | InterfaceType::Int8
+                        | InterfaceType::Int16
+                        | InterfaceType::Int32
+                        | InterfaceType::Char(_)
+                        | InterfaceType::UInt8
+                        | InterfaceType::UInt16
+                        | InterfaceType::UInt32
+                        | InterfaceType::Int64(_)
+                        | InterfaceType::UInt64(_)
+                        | InterfaceType::Float32
+                        | InterfaceType::Float64
+                        | InterfaceType::Array(..)
+                        | InterfaceType::Pointer(_)
+                )
             {
                 return Err(self.error_here(format!(
                     "struct-by-value currently supports int16, int32, uint8, uint16, uint32, int64, uint64, named enum fields, fixed scalar arrays, fixed-dimensional embedded-struct arrays, data-pointer fields, function-pointer fields, embedded struct fields, and named union fields; `struct {struct_name}` contains an unsupported field shape"
@@ -8949,11 +8519,12 @@ impl Parser {
         &self,
         function: ImportedFunction,
     ) -> Result<ImportedFunction, CSyntaxError> {
-        let function = function
-            .with_globals(self.globals.clone())
-            .with_global_arrays(self.global_arrays.clone())
-            .with_global_aggregates(self.global_aggregates.clone())
-            .with_global_aggregate_arrays(self.global_aggregate_arrays.clone());
+        let function = function.with_global_storage(
+            self.globals.clone(),
+            self.global_arrays.clone(),
+            self.global_aggregates.clone(),
+            self.global_aggregate_arrays.clone(),
+        );
         function.validate_static_initializers()?;
         Ok(function)
     }
@@ -9225,14 +8796,6 @@ impl Parser {
             .replace(header.source_name.clone());
         let previous_field_source_ordinal =
             std::mem::replace(&mut self.next_field_source_ordinal, 0);
-        let previous_return_struct_name = std::mem::replace(
-            &mut self.current_return_struct_name,
-            header.return_struct_name.clone(),
-        );
-        let previous_return_pointer_struct_name = std::mem::replace(
-            &mut self.current_return_pointer_struct_name,
-            header.return_pointer_struct_name.clone(),
-        );
         let previous_return_type =
             std::mem::replace(&mut self.current_return_type, header.return_type);
         let previous_return_pointee_constant = std::mem::replace(
@@ -9283,8 +8846,6 @@ impl Parser {
         );
         self.current_function_source_name = previous_function_source_name;
         self.next_field_source_ordinal = previous_field_source_ordinal;
-        self.current_return_struct_name = previous_return_struct_name;
-        self.current_return_pointer_struct_name = previous_return_pointer_struct_name;
         self.current_return_type = previous_return_type;
         self.current_return_pointee_constant = previous_return_pointee_constant;
         let body_address_taken = std::mem::replace(
@@ -9327,19 +8888,12 @@ impl Parser {
             object.prepare_static_binding();
         }
         for object in self.static_aggregates.values() {
-            prepare_aggregate_binding(
-                &object.kernel_name,
-                &object.layout,
-                &object.struct_name,
-                object.constant,
-                None,
-            );
+            prepare_aggregate_binding(&object.kernel_name, &object.layout, object.constant, None);
         }
         for object in self.static_aggregate_arrays.values() {
             prepare_aggregate_binding(
                 &object.kernel_name,
                 &object.layout,
-                &object.struct_name,
                 object.constant,
                 Some(object.length),
             );
@@ -9358,18 +8912,6 @@ impl Parser {
                 static_arrays: &self.static_aggregate_arrays,
             },
         ));
-        let local_struct_pointers = std::mem::take(&mut self.local_struct_pointers)
-            .into_iter()
-            .filter_map(|(name, struct_name)| Some((name, struct_name?)))
-            .collect();
-        let local_struct_values = std::mem::take(&mut self.local_struct_values)
-            .into_iter()
-            .filter_map(|(name, struct_name)| Some((name, struct_name?)))
-            .collect();
-        let local_pointers = std::mem::take(&mut self.local_pointers)
-            .into_iter()
-            .filter_map(|(name, pointer)| pointer.then_some(name))
-            .collect();
         let string_literals = std::mem::take(&mut self.string_literals);
         let inline_body = header.linkage_name() != header.source_name;
         Ok(ImportedFunction {
@@ -9378,9 +8920,7 @@ impl Parser {
             return_type: header.return_type,
             return_pointee_constant: header.return_pointee_constant,
             return_reference: false,
-            return_struct_name: header.return_struct_name,
             aggregate_return_mode: crate::kernel::AggregateReturnMode::Copy,
-            return_pointer_struct_name: header.return_pointer_struct_name,
             source_name: header.source_name,
             name: header.name.into_string(),
             inline_body,
@@ -9418,17 +8958,13 @@ impl Parser {
             static_arrays,
             static_aggregates: std::mem::take(&mut self.static_aggregates),
             static_aggregate_arrays: std::mem::take(&mut self.static_aggregate_arrays),
-            local_struct_pointers,
-            local_struct_values,
-            step_pointee_layouts: BTreeMap::new(),
+            local_types: std::mem::take(&mut self.local_types).into(),
             local_references: BTreeSet::new(),
-            local_pointers,
             file_literals: Default::default(),
             string_literals,
             loop_iterators: Vec::new(),
             body_end_scope: Some(body_end_scope),
             parameter_scope: Some(parameter_scope),
-            spelled_local_types: None,
         })
     }
 
@@ -9475,13 +9011,13 @@ impl Parser {
     fn parse_function_return_type(
         &mut self,
         internal_linkage: bool,
-    ) -> Result<(InterfaceType, bool, Option<String>, Option<String>), CSyntaxError> {
+    ) -> Result<(InterfaceType, bool), CSyntaxError> {
         let parsed_return_type = if self.legacy_main_ahead(internal_linkage) {
             self.parse_named_type("int".to_string())?
         } else {
             self.parse_signature_type()?
         };
-        if parsed_return_type.function_pointer_signature.is_some() {
+        if parsed_return_type.interface_type.is_function_pointer() {
             return Err(
                 self.error_here("function-pointer return values need nested callback ABI metadata")
             );
@@ -9494,43 +9030,17 @@ impl Parser {
         if parsed_return_type.is_volatile {
             return Err(self.error_here("volatile qualifies objects, not function return types"));
         }
-        if parsed_return_type.union_name.is_some() {
+        if parsed_return_type.interface_type.union_name().is_some() {
             return Err(self.error_here(
                 "tagged union return values are not supported; access an active scalar member",
             ));
         }
-        let return_struct_name = if is_plain_struct_type(&parsed_return_type) {
-            let name = parsed_return_type
-                .struct_name
-                .as_deref()
-                .expect("plain struct return carries its name");
+        if let Some(name) = parsed_return_type.interface_type.struct_name() {
             self.scalar_struct_value_layout(name)?;
-            Some(name.to_string())
-        } else {
-            None
-        };
-        let return_pointer_struct_name = parsed_return_type
-            .struct_name
-            .as_ref()
-            .filter(|_| parsed_return_type.interface_type.is_pointer())
-            .cloned();
-        // A pointer return retains its nominal tag without requiring the
-        // pointee's layout. Field access, sizeof, and by-value operations still
-        // require a complete definition through their ordinary layout checks.
-        let return_type = if let Some(name) = &return_struct_name {
-            record_value_type(
-                self.structs
-                    .get(name)
-                    .expect("validated struct return has a layout"),
-            )
-        } else {
-            parsed_return_type.interface_type
-        };
+        }
         Ok((
-            return_type,
+            parsed_return_type.interface_type,
             parsed_return_type.pointee_constant,
-            return_struct_name,
-            return_pointer_struct_name,
         ))
     }
 
@@ -9543,19 +9053,12 @@ impl Parser {
         self.opaque_function_signature = false;
         self.opaque_signature_types.clear();
         let prototype = self.function_alias_prototype(0).cloned();
-        let (return_type, return_pointee_constant, return_struct_name, return_pointer_struct_name) =
-            if let Some(signature) = &prototype {
-                self.position += 1;
-                // Callback signatures permit struct pointers but no by-value records.
-                (
-                    signature.return_type,
-                    signature.return_pointee_constant,
-                    None,
-                    signature.return_struct_name.clone(),
-                )
-            } else {
-                self.parse_function_return_type(internal_linkage)?
-            };
+        let (return_type, return_pointee_constant) = if let Some(signature) = &prototype {
+            self.position += 1;
+            (signature.return_type, signature.return_pointee_constant)
+        } else {
+            self.parse_function_return_type(internal_linkage)?
+        };
         if self.peek() == Some(&Token::LParen) {
             return Err(self.error_here("function-pointer declarations are not supported by Click"));
         }
@@ -9582,13 +9085,9 @@ impl Parser {
                     let mut imported = ImportedParameter::from_binding(
                         parameter.interface_type,
                         self.unnamed_parameter_binding(),
-                        parameter.struct_name.clone(),
                     )
                     .with_pointee_constant(parameter.pointee_constant);
-                    imported.pointee_struct_layout = parameter
-                        .struct_name
-                        .as_ref()
-                        .and_then(|name| self.structs.get(name).cloned());
+                    imported.struct_layout = self.pointee_record_layout(parameter.interface_type);
                     imported
                 })
                 .collect()
@@ -9625,8 +9124,6 @@ impl Parser {
             opaque_attributes: false,
             return_type,
             return_pointee_constant,
-            return_struct_name,
-            return_pointer_struct_name,
             source_name,
             name,
             internal_linkage,
@@ -9894,7 +9391,7 @@ impl Parser {
                 self.expect(Token::LParen)?;
                 let parsed = self.parse_type_with_anonymous_struct(false, true, false)?;
                 self.expect(Token::RParen)?;
-                if let Some(name) = parsed.struct_name.as_deref()
+                if let Some(name) = parsed.interface_type.base_type().struct_name()
                     && !parsed.interface_type.is_pointer()
                 {
                     let layout = self.structs.get(name).ok_or_else(|| {
@@ -9905,7 +9402,7 @@ impl Parser {
                     } else {
                         layout.alignment_bytes()
                     }
-                } else if let Some(name) = parsed.union_name.as_deref()
+                } else if let Some(name) = parsed.interface_type.base_type().union_name()
                     && !parsed.interface_type.is_pointer()
                 {
                     let layout = self.unions.get(name).ok_or_else(|| {
@@ -10088,6 +9585,16 @@ impl Parser {
         binding
     }
 
+    fn pointee_record_layout(&self, ty: InterfaceType) -> Option<RecordLayout> {
+        match ty.pointee()? {
+            InterfaceType::Struct(tag) => self.structs.get(tag.name()).cloned(),
+            InterfaceType::Union(tag) => {
+                Some(self.unions.get(tag.name())?.record_layout(tag.name()))
+            }
+            _ => None,
+        }
+    }
+
     fn parse_parameters(&mut self) -> Result<Vec<ImportedParameter>, CSyntaxError> {
         let mut parameters = Vec::new();
         if self.peek() == Some(&Token::RParen) {
@@ -10107,7 +9614,7 @@ impl Parser {
                 return Ok(parameters);
             }
             let parsed_type = self.parse_signature_type()?;
-            if parsed_type.union_name.is_some() && !parsed_type.interface_type.is_pointer() {
+            if parsed_type.interface_type.union_name().is_some() {
                 return Err(self.error_here(
                     "union value parameters are not supported; pass a pointer to the union",
                 ));
@@ -10118,14 +9625,12 @@ impl Parser {
                     "the small volatile model does not support volatile function-pointer objects",
                 ));
             }
-            if let Some((name, interface_type, signature)) =
+            if let Some((name, interface_type)) =
                 self.parse_function_pointer_declarator(parsed_type.clone())?
             {
                 let kernel_name = self.declare_name(&name)?;
                 self.variable_types
                     .insert(kernel_name.clone(), interface_type);
-                self.variable_function_pointers
-                    .insert(kernel_name.clone(), signature.clone());
                 parameters.push(ImportedParameter {
                     interface_type,
                     name: kernel_name,
@@ -10135,12 +9640,6 @@ impl Parser {
                     pointee_constant: false,
                     reference: false,
                     struct_layout: None,
-                    pointee_struct_layout: None,
-                    function_pointer_signature: Some(signature),
-                    struct_name: None,
-                    union_name: None,
-                    array_element_width: None,
-                    pointee_struct_class: None,
                     fixed_reference_bounds: None,
                 });
                 if self.peek() != Some(&Token::Comma) {
@@ -10174,7 +9673,7 @@ impl Parser {
                 ));
             }
             let struct_array =
-                parsed_type.struct_name.is_some() && self.peek() == Some(&Token::LBracket);
+                is_plain_struct_type(&parsed_type) && self.peek() == Some(&Token::LBracket);
             let struct_value = is_plain_struct_type(&parsed_type) && !struct_array;
             if struct_value && parsed_type.is_constant {
                 return Err(self.error_here(
@@ -10185,8 +9684,9 @@ impl Parser {
                 Some(
                     self.scalar_struct_value_layout(
                         parsed_type
-                            .struct_name
-                            .as_deref()
+                            .interface_type
+                            .base_type()
+                            .struct_name()
                             .expect("plain struct parameter carries its name"),
                     )?
                     .clone(),
@@ -10197,21 +9697,18 @@ impl Parser {
             // A parameter of array type, written `int values[3]` or through
             // a typedef, `triple values`, is adjusted to a pointer to its
             // element (C11 6.7.6.3p7).
-            let typedef_array = parsed_type.interface_type.array_length().is_some();
-            let array_parameter = self.peek() == Some(&Token::LBracket) || typedef_array;
-            let interface_type = if typedef_array {
-                let element = parsed_type
-                    .interface_type
-                    .pointee_type()
-                    .expect("an array type has an element type");
-                self.array_parameter_pointer(element)?
-            } else {
-                struct_value_layout
-                    .as_ref()
-                    .map(record_value_type)
-                    .unwrap_or(self.parse_parameter_array_suffix(parsed_type.interface_type)?)
-            };
-            if parsed_type.union_name.is_some() && array_parameter {
+            let adjusted = self.parse_parameter_array_suffix(&parsed_type)?;
+            let array_parameter = adjusted.is_some();
+            let (interface_type, pointee_constant) = adjusted.unwrap_or_else(|| {
+                (
+                    struct_value_layout
+                        .as_ref()
+                        .map(record_value_type)
+                        .unwrap_or(parsed_type.interface_type),
+                    parsed_type.pointee_constant,
+                )
+            });
+            if parsed_type.interface_type.union_name().is_some() && array_parameter {
                 return Err(self.error_here("arrays of union parameters are not supported yet"));
             }
             let object_volatile = parsed_type.object_is_volatile();
@@ -10223,14 +9720,8 @@ impl Parser {
                 self.volatile_locals.insert(kernel_name.clone());
             }
             let object_constant = parsed_type.is_constant && !array_parameter;
-            let pointee_constant =
-                parsed_type.pointee_constant || (parsed_type.is_constant && array_parameter);
             self.variable_types
                 .insert(kernel_name.clone(), interface_type);
-            if let Some(signature) = &parsed_type.function_pointer_signature {
-                self.variable_function_pointers
-                    .insert(kernel_name.clone(), signature.clone());
-            }
             if object_constant {
                 self.variable_constants.insert(kernel_name.clone());
             }
@@ -10240,87 +9731,16 @@ impl Parser {
             if pointee_volatile {
                 self.variable_pointee_volatiles.insert(kernel_name.clone());
             }
-            let struct_name = parsed_type.struct_name;
-            if struct_name.is_some() {
-                if interface_type != parsed_type.interface_type && !struct_array && !struct_value {
-                    return Err(
-                        self.error_here("array parameters of struct type are not supported")
-                    );
-                }
-                let struct_name_value = struct_name.clone().expect("struct_name checked above");
-                self.variable_structs
-                    .insert(kernel_name.clone(), struct_name_value.clone());
-                if struct_value {
-                    self.variable_struct_values
-                        .insert(kernel_name.clone(), struct_name_value.clone());
-                    parameters.push(ImportedParameter {
-                        interface_type,
-                        name: kernel_name,
-                        volatile: object_volatile,
-                        pointee_volatile,
-                        constant: object_constant,
-                        pointee_constant,
-                        reference: false,
-                        struct_layout: struct_value_layout,
-                        pointee_struct_layout: (interface_type.is_pointer() && !array_parameter)
-                            .then(|| {
-                                struct_name
-                                    .as_ref()
-                                    .and_then(|name| self.structs.get(name).cloned())
-                            })
-                            .flatten(),
-                        function_pointer_signature: None,
-                        struct_name,
-                        union_name: None,
-                        array_element_width: None,
-                        pointee_struct_class: None,
-                        fixed_reference_bounds: None,
-                    });
-                    if self.peek() != Some(&Token::Comma) {
-                        return Ok(parameters);
-                    }
-                    self.position += 1;
-                    continue;
-                }
-                if struct_array {
-                    let element_width = self
-                        .structs
-                        .get(&struct_name_value)
-                        .ok_or_else(|| {
-                            self.error_here(format!(
-                                "unknown struct declaration `{struct_name_value}`"
-                            ))
-                        })?
-                        .size_bytes();
-                    self.variable_array_shapes
-                        .insert(kernel_name.clone(), vec![1]);
-                    // The declarator's bound is not part of the function's
-                    // pointer type. Keep the placeholder shape for ABI
-                    // lowering, but do not treat its `1` as a runtime bound.
-                    self.incomplete_array_names.insert(kernel_name.clone());
-                    parameters.push(ImportedParameter {
-                        interface_type,
-                        name: kernel_name,
-                        volatile: object_volatile,
-                        pointee_volatile,
-                        constant: object_constant,
-                        pointee_constant,
-                        reference: false,
-                        struct_layout: self.structs.get(&struct_name_value).cloned(),
-                        pointee_struct_layout: None,
-                        function_pointer_signature: None,
-                        struct_name,
-                        union_name: None,
-                        array_element_width: Some(element_width),
-                        pointee_struct_class: None,
-                        fixed_reference_bounds: None,
-                    });
-                    if self.peek() != Some(&Token::Comma) {
-                        return Ok(parameters);
-                    }
-                    self.position += 1;
-                    continue;
-                }
+            // C adjusts an array parameter once. A node *children[N]
+            // parameter is a pointer to pointer slots, never an array of nodes.
+            let struct_layout =
+                struct_value_layout.or_else(|| self.pointee_record_layout(interface_type));
+            if struct_array && struct_layout.is_none() {
+                let tag = parsed_type
+                    .interface_type
+                    .struct_name()
+                    .expect("struct array");
+                return Err(self.error_here(format!("unknown struct declaration `{tag}`")));
             }
             parameters.push(ImportedParameter {
                 interface_type,
@@ -10331,26 +9751,7 @@ impl Parser {
                 constant: object_constant,
                 pointee_constant,
                 reference: false,
-                struct_layout: struct_name
-                    .as_ref()
-                    .and_then(|name| self.structs.get(name))
-                    .cloned(),
-                pointee_struct_layout: None,
-                function_pointer_signature: parsed_type.function_pointer_signature,
-                pointee_struct_class: struct_name
-                    .as_deref()
-                    .and_then(|name| {
-                        struct_pointer_class(
-                            interface_type,
-                            crate::kernel::effective_type::CPointeeBase::Struct(
-                                self.struct_class(name),
-                            ),
-                        )
-                    })
-                    .and_then(|class| class.pointee()),
-                struct_name,
-                union_name: parsed_type.union_name,
-                array_element_width: None,
+                struct_layout,
             });
 
             if self.peek() != Some(&Token::Comma) {
@@ -10390,87 +9791,49 @@ impl Parser {
             Some(Token::Ident(name)) if name == "typeof" || name == "__typeof__" => {
                 self.parse_typeof_type()?
             }
-            Some(Token::Ident(name)) if name == "struct" => ParsedType {
-                compatibility_identity: CompatibilityIdentity::Direct,
-                // The C model has no struct-value representation. Keep the tag on the
-                // parsed type while using the scalar slot as an internal
-                // placeholder so `typedef struct S S_t;` can later become
-                // `struct S*` when the declarator supplies `*`.
-                interface_type: InterfaceType::Int32,
-                long_double: false,
-                aligned_typedef: false,
-                opaque_builtin: false,
-                function_pointer_signature: None,
-                struct_name: Some(
-                    if allow_anonymous_struct && self.peek() == Some(&Token::LBrace) {
-                        // Anonymous types have nominal identity per declaration,
-                        // never the typedef spelling or an invented visible tag.
-                        // The source and token position are stable on reparse and
-                        // keep unrelated translation units and declarations apart.
-                        let name = format!(
-                            "#anonymous-struct:{}:{}",
-                            self.source_identity.as_deref().unwrap_or("source"),
-                            self.position
-                        );
-                        self.parse_struct_body(name.clone(), false)?;
-                        name
+            Some(Token::Ident(kind)) if kind == "struct" || kind == "union" => {
+                let tag = if allow_anonymous_struct && self.peek() == Some(&Token::LBrace) {
+                    // No collision with a visible tag or another anonymous declaration.
+                    format!(
+                        "#anonymous-{kind}:{}:{}",
+                        self.source_identity.as_deref().unwrap_or("source"),
+                        self.position
+                    )
+                } else {
+                    self.expect_ident(if kind == "struct" {
+                        "struct name"
                     } else {
-                        let name = self.expect_ident("struct name")?;
-                        if allow_anonymous_struct && self.peek() == Some(&Token::LBrace) {
-                            self.parse_struct_body(name.clone(), false)?;
-                        }
-                        name
-                    },
-                ),
-                enum_name: None,
-                union_name: None,
-                is_volatile: false,
-                volatile_levels: 0,
-                is_constant: false,
-                pointee_constant: false,
-                pointer_depth: 0,
-            },
-            Some(Token::Ident(name)) if name == "union" => ParsedType {
-                compatibility_identity: CompatibilityIdentity::Direct,
-                // A union has no runtime aggregate value in the C model. Keep its tag
-                // on the parsed type while using an int32 placeholder for
-                // the address-backed member-selection path.
-                interface_type: InterfaceType::Int32,
-                long_double: false,
-                aligned_typedef: false,
-                opaque_builtin: false,
-                function_pointer_signature: None,
-                struct_name: None,
-                enum_name: None,
-                union_name: {
-                    let union_name =
-                        if allow_anonymous_struct && self.peek() == Some(&Token::LBrace) {
-                            let name = format!(
-                                "#anonymous-union:{}:{}",
-                                self.source_identity.as_deref().unwrap_or("source"),
-                                self.position
-                            );
-                            self.parse_union_body(name.clone())?;
-                            name
-                        } else {
-                            let name = self.expect_ident("union name")?;
-                            if allow_anonymous_struct && self.peek() == Some(&Token::LBrace) {
-                                self.parse_union_body(name.clone())?;
-                            } else if !self.unions.contains_key(&name) {
-                                return Err(
-                                    self.error_here(format!("unknown union declaration `{name}`"))
-                                );
-                            }
-                            name
-                        };
-                    Some(union_name)
-                },
-                is_volatile: false,
-                volatile_levels: 0,
-                is_constant: false,
-                pointee_constant: false,
-                pointer_depth: 0,
-            },
+                        "union name"
+                    })?
+                };
+                if allow_anonymous_struct && self.peek() == Some(&Token::LBrace) {
+                    if kind == "struct" {
+                        self.parse_struct_body(tag.clone(), false)?;
+                    } else {
+                        self.parse_union_body(tag.clone())?;
+                    }
+                } else if kind == "union" && !self.unions.contains_key(&tag) {
+                    return Err(self.error_here(format!("unknown union declaration `{tag}`")));
+                }
+                let interface_type = if kind == "struct" {
+                    InterfaceType::struct_type(&tag)
+                } else {
+                    InterfaceType::union_type(&tag)
+                };
+                ParsedType {
+                    compatibility_identity: CompatibilityIdentity::Direct,
+                    interface_type,
+                    long_double: false,
+                    aligned_typedef: false,
+                    opaque_builtin: false,
+                    enum_name: None,
+                    is_volatile: false,
+                    volatile_levels: 0,
+                    is_constant: false,
+                    pointee_constant: false,
+                    declarator_stars: 0,
+                }
+            }
             Some(Token::Ident(name)) if name == "enum" => {
                 // A typedef may define the enumeration it names, as in
                 // `typedef enum { A, B } kind_t;`.
@@ -10492,15 +9855,12 @@ impl Parser {
                     long_double: false,
                     aligned_typedef: false,
                     opaque_builtin: false,
-                    function_pointer_signature: None,
-                    struct_name: None,
-                    union_name: None,
                     enum_name: Some(enum_name),
                     is_volatile: false,
                     volatile_levels: 0,
                     is_constant: false,
                     pointee_constant: false,
-                    pointer_depth: 0,
+                    declarator_stars: 0,
                 }
             }
             Some(Token::Ident(name)) => self.parse_named_type(name)?,
@@ -10543,9 +9903,9 @@ impl Parser {
             }
         }
         let mut saw_pointer = false;
-        let mut pointer_depth: u8 = 0;
+        let mut declarator_stars: usize = 0;
         while self.peek() == Some(&Token::Star) {
-            pointer_depth = pointer_depth.saturating_add(1);
+            declarator_stars += 1;
             // Only the immediate pointee's const qualification is recorded.
             // A qualifier deeper than that, as in `const char *const *`,
             // changes no behavior; the pointer values stored in the cells
@@ -10553,14 +9913,17 @@ impl Parser {
             let base_constant = object_constant;
             object_constant = false;
             self.position += 1;
-            volatile_levels <<= 1;
+            // Deeper volatile qualifiers are refused where declarations are
+            // checked. Keep that fact even through a long chain of stars.
+            volatile_levels = (volatile_levels << 1).min(4);
             interface_type = match interface_type {
-                InterfaceType::Parameter(_) | InterfaceType::ParameterPointer(_) => {
+                InterfaceType::Parameter(_)
+                | InterfaceType::Pointer(interned!(InterfaceType::Parameter(_))) => {
                     return Err(
                         self.error_at_previous("pointers to an abstract type are not supported")
                     );
                 }
-                InterfaceType::Pointer => {
+                InterfaceType::Pointer(interned!(InterfaceType::Opaque)) => {
                     return Err(self.error_at_previous("`Pointer` is a Click type, not a C type"));
                 }
                 InterfaceType::Bool => {
@@ -10568,33 +9931,30 @@ impl Parser {
                         "pointers to `_Bool` are not supported in Click's current C pointer model",
                     ));
                 }
-                InterfaceType::Int32 if parsed.union_name.is_some() && !saw_pointer => {
-                    InterfaceType::VoidPointer
-                }
-                InterfaceType::Void => InterfaceType::VoidPointer,
                 // An opaque prototype may retain this nominal pointee, but
                 // cannot use the placeholder's byte-array layout as an ABI.
-                InterfaceType::UInt8Array(16) if parsed.long_double && allow_opaque_declaration => {
-                    InterfaceType::VoidPointer
+                InterfaceType::Array(interned!(InterfaceType::UInt8), 16)
+                    if parsed.long_double && allow_opaque_declaration =>
+                {
+                    InterfaceType::Void.ptr()
                 }
-                InterfaceType::Slice(_) => {
+                InterfaceType::Array(..) => {
+                    return Err(self.error_at_previous("pointer-to-array types are not supported"));
+                }
+                InterfaceType::Str | InterfaceType::Slice(_) => {
                     return Err(self.error_at_previous("pointers to a slice are not supported"));
                 }
-                InterfaceType::FunctionPointer(_) if function_alias && !saw_pointer => {
+                InterfaceType::Pointer(interned!(InterfaceType::Function(_)))
+                    if function_alias && !saw_pointer =>
+                {
                     interface_type
                 }
-                InterfaceType::FunctionPointer(_) => {
+                InterfaceType::Pointer(interned!(InterfaceType::Function(_))) => {
                     return Err(
                         self.error_at_previous("pointers to function pointers are not supported")
                     );
                 }
-                ty => ty.pointer_type().ok_or_else(|| {
-                    self.error_at_previous(if ty.is_pointer() {
-                        "pointer depth beyond `**` is not supported"
-                    } else {
-                        "pointer-to-array types are not supported"
-                    })
-                })?,
+                ty => ty.ptr(),
             };
             pointee_constant = base_constant;
             loop {
@@ -10616,11 +9976,6 @@ impl Parser {
                 self.position += 1;
             }
             saw_pointer = true;
-            if parsed.union_name.is_some() && pointer_depth > 1 {
-                return Err(
-                    self.error_at_previous("pointer depth beyond `union *` is not supported yet")
-                );
-            }
             if parsed.enum_name.is_some() && interface_type.is_pointer() {
                 return Err(self.error_at_previous("pointers to enum values are not supported"));
             }
@@ -10653,15 +10008,12 @@ impl Parser {
             long_double: parsed.long_double,
             aligned_typedef: false,
             opaque_builtin: parsed.opaque_builtin,
-            function_pointer_signature: parsed.function_pointer_signature,
-            struct_name: parsed.struct_name,
             enum_name: parsed.enum_name,
-            union_name: parsed.union_name,
             is_volatile: volatile_levels != 0,
             volatile_levels,
             is_constant: object_constant,
             pointee_constant,
-            pointer_depth,
+            declarator_stars,
         })
     }
 
@@ -10674,9 +10026,13 @@ impl Parser {
         // recursive qualified-type representation that the C memory model
         // intentionally does not provide.
         if parsed_type.has_deeper_volatile()
-            || parsed_type.union_name.is_some()
+            || parsed_type.interface_type.union_name().is_some()
             || parsed_type.enum_name.is_some()
-            || (parsed_type.struct_name.is_some()
+            || (parsed_type
+                .interface_type
+                .base_type()
+                .struct_name()
+                .is_some()
                 && (!parsed_type.interface_type.is_pointer()
                     || (parsed_type.pointee_is_volatile()
                         && !parsed_type
@@ -10692,51 +10048,18 @@ impl Parser {
     }
 
     fn typeof_has_exact_struct_identity(&self, expression: &CExpression) -> bool {
-        // Layout origin can survive a pointer cast, but GNU type
-        // compatibility asks for the C type of the expression itself.
         match expression {
             CExpression::StatementExpression {
                 aggregate_lvalue: true,
                 ..
-            } => true,
-            CExpression::Variable(name) => self.variable_struct_values.contains_key(name),
-            CExpression::Field {
-                field_type: InterfaceType::Int32,
-                field_struct_name: Some(_),
-                ..
-            } => true,
-            CExpression::Load(pointer, _) | CExpression::AggregateAddress { pointer, .. } => {
-                // Member lowering inserts byte offsets before the aggregate
-                // wrapper. These offsets preserve the declared member type.
-                let mut pointer = pointer.as_ref();
-                while let CExpression::PointerOffsetBytes { pointer: base, .. }
-                | CExpression::Subobject { pointer: base, .. } = pointer
-                {
-                    pointer = base;
-                }
-                match pointer {
-                    CExpression::Variable(name) => {
-                        self.variable_types.get(name) == Some(&InterfaceType::Int32Pointer)
-                            && self.variable_structs.contains_key(name)
-                    }
-                    CExpression::Cast {
-                        interface_type: InterfaceType::Int32Pointer,
-                        struct_name: Some(_),
-                        ..
-                    }
-                    | CExpression::ScalarUpdate {
-                        interface_type: InterfaceType::Int32Pointer,
-                        struct_name: Some(_),
-                        ..
-                    }
-                    | CExpression::Field {
-                        field_type: InterfaceType::Int32Pointer,
-                        field_struct_name: Some(_),
-                        ..
-                    } => true,
-                    _ => false,
-                }
             }
+            | CExpression::Variable(_)
+            | CExpression::Field { .. }
+            | CExpression::Load(..)
+            | CExpression::AggregateAddress { .. } => matches!(
+                self.source_expression_type(expression),
+                Some(InterfaceType::Struct(_))
+            ),
             _ => false,
         }
     }
@@ -10773,15 +10096,14 @@ impl Parser {
             .or_else(|| self.aggregate_struct_name(&expression));
         let interface_type = self
             .source_expression_type(&expression)
-            .or_else(|| struct_name.as_ref().map(|_| InterfaceType::Int32));
+            .or_else(|| struct_name.as_deref().map(InterfaceType::struct_type));
         let Some(interface_type) = interface_type else {
             return Err(self.error_here(
                 "GNU `typeof` requires an expression with a modeled scalar, pointer, or struct type",
             ));
         };
         Ok(ParsedType {
-            compatibility_identity: if interface_type == InterfaceType::Int32
-                && struct_name.is_some()
+            compatibility_identity: if matches!(interface_type, InterfaceType::Struct(_))
                 && self.typeof_has_exact_struct_identity(&expression)
             {
                 CompatibilityIdentity::TypeofStruct
@@ -10792,15 +10114,12 @@ impl Parser {
             long_double: false,
             aligned_typedef: false,
             opaque_builtin: false,
-            function_pointer_signature: self.function_pointer_signature(&expression),
-            struct_name,
             enum_name: None,
-            union_name: None,
             is_volatile: false,
             volatile_levels: 0,
             is_constant: self.expression_is_constant_lvalue(&expression),
             pointee_constant: self.expression_pointee_is_constant(&expression),
-            pointer_depth: 0,
+            declarator_stars: 0,
         })
     }
 
@@ -10810,7 +10129,7 @@ impl Parser {
     fn parse_function_pointer_declarator(
         &mut self,
         return_type: ParsedType,
-    ) -> Result<Option<(String, InterfaceType, CallbackInterface)>, CSyntaxError> {
+    ) -> Result<Option<(String, InterfaceType)>, CSyntaxError> {
         if self.peek() != Some(&Token::LParen) {
             return Ok(None);
         }
@@ -10818,19 +10137,19 @@ impl Parser {
         self.expect(Token::Star)?;
         let name = self.expect_ident("function-pointer name")?;
         self.expect(Token::RParen)?;
-        let (interface_type, signature) = self.parse_callback_signature(return_type, false)?;
-        Ok(Some((name, interface_type, signature)))
+        let interface_type = self.parse_callback_signature(return_type, false)?;
+        Ok(Some((name, interface_type)))
     }
 
     fn parse_callback_signature(
         &mut self,
         return_type: ParsedType,
         require_prototype: bool,
-    ) -> Result<(InterfaceType, CallbackInterface), CSyntaxError> {
-        if return_type.function_pointer_signature.is_some() {
+    ) -> Result<InterfaceType, CSyntaxError> {
+        if return_type.interface_type.is_function_pointer() {
             return Err(self.error_here("nested function-pointer signatures are not supported"));
         }
-        if return_type.union_name.is_some()
+        if return_type.interface_type.union_name().is_some()
             || return_type.enum_name.is_some()
             || return_type.is_volatile
             || return_type.long_double
@@ -10840,7 +10159,13 @@ impl Parser {
                 self.error_here("callback return type needs unsupported signature metadata")
             );
         }
-        if return_type.struct_name.is_some() && !return_type.interface_type.is_pointer() {
+        if return_type
+            .interface_type
+            .base_type()
+            .struct_name()
+            .is_some()
+            && !return_type.interface_type.is_pointer()
+        {
             return Err(self.error_here(
                 "function-pointer return values must use modeled scalars or struct pointers",
             ));
@@ -10860,12 +10185,14 @@ impl Parser {
                     ));
                 }
                 let parsed_type = self.parse_type()?;
-                if parsed_type.function_pointer_signature.is_some() {
+                if parsed_type.interface_type.is_function_pointer() {
                     return Err(
                         self.error_here("nested function-pointer signatures are not supported")
                     );
                 }
-                if parsed_type.union_name.is_some() || parsed_type.enum_name.is_some() {
+                if parsed_type.interface_type.union_name().is_some()
+                    || parsed_type.enum_name.is_some()
+                {
                     return Err(self.error_here(
                         "callback parameter type needs unsupported signature metadata",
                     ));
@@ -10882,20 +10209,17 @@ impl Parser {
                     return Err(self
                         .error_here("`void` must be the sole unnamed function-pointer parameter"));
                 }
-                let parameter_type =
-                    self.parse_parameter_array_suffix(parsed_type.interface_type)?;
-                if parsed_type.struct_name.is_some()
-                    && parsed_type.interface_type == InterfaceType::Int32
+                let adjusted = self.parse_parameter_array_suffix(&parsed_type)?;
+                let (parameter_type, pointee_constant) =
+                    adjusted.unwrap_or((parsed_type.interface_type, parsed_type.pointee_constant));
+                if adjusted.is_none()
+                    && matches!(parsed_type.interface_type, InterfaceType::Struct(_))
                 {
                     return Err(
                         self.error_here("function-pointer parameters cannot pass structs by value")
                     );
                 }
-                parameters.push(CallbackParameter::new(
-                    parameter_type,
-                    parsed_type.struct_name,
-                    parsed_type.pointee_constant,
-                ));
+                parameters.push(CallbackParameter::new(parameter_type, pointee_constant));
                 if matches!(self.peek(), Some(Token::Ident(_))) {
                     self.position += 1;
                 }
@@ -10920,35 +10244,17 @@ impl Parser {
                 self.error_here("function-pointer signatures support at most 13 parameters")
             );
         }
-        let parameter_types = parameters
-            .iter()
-            .map(|parameter| {
-                (
-                    parameter.interface_type.to_kernel_type(),
-                    parameter.pointee_constant,
-                )
-            })
-            .collect::<Vec<_>>();
-        let signature = crate::kernel::ProgramType::qualified_function_pointer_signature(
-            return_type.interface_type.to_kernel_type(),
+        let signature = CallbackInterface::new(
+            return_type.interface_type,
+            parameters,
             return_type.pointee_constant,
-            &parameter_types,
         );
-        if signature == crate::kernel::CallbackSignature::UNSPECIFIED {
+        if signature.kernel_signature() == crate::kernel::CallbackSignature::UNSPECIFIED {
             return Err(
                 self.error_here("function-pointer signature uses an unsupported modeled type")
             );
         }
-        let function_pointer_signature = CallbackInterface::new(
-            return_type.interface_type,
-            return_type.struct_name,
-            parameters,
-            return_type.pointee_constant,
-        );
-        Ok((
-            InterfaceType::FunctionPointer(signature),
-            function_pointer_signature,
-        ))
+        Ok(signature.pointer_type())
     }
 
     fn parse_named_type(&mut self, name: String) -> Result<ParsedType, CSyntaxError> {
@@ -10958,19 +10264,16 @@ impl Parser {
                 compatibility_identity: CompatibilityIdentity::Direct,
                 // The byte-array slot is a layout placeholder only. The
                 // `long_double` marker prevents array or binary64 operations.
-                interface_type: InterfaceType::UInt8Array(16),
+                interface_type: InterfaceType::UInt8.array(16),
                 long_double: true,
                 aligned_typedef: false,
                 opaque_builtin: false,
-                function_pointer_signature: None,
-                struct_name: None,
                 enum_name: None,
-                union_name: None,
                 is_volatile: false,
                 volatile_levels: 0,
                 is_constant: false,
                 pointee_constant: false,
-                pointer_depth: 0,
+                declarator_stars: 0,
             });
         }
         let integer = crate::languages::c::integer_specifiers::parse(
@@ -10991,7 +10294,7 @@ impl Parser {
                 // Only a header bookkeeping slot: opaque_builtin forbids
                 // every operation that could interpret it as a pointer or
                 // infer a layout. This does not model the real va_list ABI.
-                "__builtin_va_list" => InterfaceType::VoidPointer,
+                "__builtin_va_list" => InterfaceType::Void.ptr(),
                 "void" => InterfaceType::Void,
                 "_Bool" | "bool" => InterfaceType::Bool,
                 "int8" | "int8_t" => InterfaceType::Int8,
@@ -11028,61 +10331,61 @@ impl Parser {
             long_double: false,
             aligned_typedef: false,
             opaque_builtin: name == "__builtin_va_list",
-            function_pointer_signature: None,
-            struct_name: None,
             enum_name: None,
-            union_name: None,
             is_volatile: false,
             volatile_levels: 0,
             is_constant: false,
             pointee_constant: false,
-            pointer_depth: 0,
+            declarator_stars: 0,
         })
     }
 
+    /// C adjusts an array parameter to a pointer to its first element.
+    /// Only the element's own const qualifier can qualify that pointer's
+    /// immediate pointee. A qualifier on *its* pointee cannot be moved up.
     fn parse_parameter_array_suffix(
         &mut self,
-        interface_type: InterfaceType,
-    ) -> Result<InterfaceType, CSyntaxError> {
-        if self.peek() != Some(&Token::LBracket) {
-            return Ok(interface_type);
-        }
-        let pointer_type = self.array_parameter_pointer(interface_type)?;
-        self.position += 1;
-        if matches!(self.peek(), Some(Token::Number(_))) {
+        ty: &ParsedType,
+    ) -> Result<Option<(InterfaceType, bool)>, CSyntaxError> {
+        let element = if let Some(element) = ty.interface_type.array_element_type() {
+            element
+        } else if self.peek() == Some(&Token::LBracket) {
             self.position += 1;
+            if matches!(self.peek(), Some(Token::Number(_))) {
+                self.position += 1;
+            }
+            self.expect(Token::RBracket)?;
+            ty.interface_type
+        } else {
+            return Ok(None);
+        };
+        if ty.pointee_constant && element.is_pointer() {
+            return Err(self.error_here(
+                "const qualification beyond the first pointer level in an array parameter is not supported",
+            ));
         }
-        self.expect(Token::RBracket)?;
-        Ok(pointer_type)
-    }
-
-    /// The pointer type an array parameter of `element`s is adjusted to.
-    fn array_parameter_pointer(
-        &self,
-        element: InterfaceType,
-    ) -> Result<InterfaceType, CSyntaxError> {
-        // Parameter adjustment admits fewer element types than an explicit star.
-        match element {
-            InterfaceType::Parameter(_)
-            | InterfaceType::VoidPointer
-            | InterfaceType::Float32Pointer
-            | InterfaceType::Float64Pointer => None,
-            _ => element.pointer_type(),
+        if element.is_c_arithmetic()
+            || element.is_object_pointer()
+            || matches!(element, InterfaceType::Struct(_))
+        {
+            Ok(Some((element.ptr(), ty.is_constant)))
+        } else {
+            Err(self.error_here("only scalar, pointer and struct array parameters are supported"))
         }
-        .ok_or_else(|| self.error_here("only scalar and pointer array parameters are supported"))
     }
 
     fn parse_local_array_shape(
         &mut self,
         parsed_type: &ParsedType,
-    ) -> Result<(InterfaceType, Option<Vec<u32>>, bool), CSyntaxError> {
+    ) -> Result<(InterfaceType, bool), CSyntaxError> {
         if self.peek() != Some(&Token::LBracket) {
-            return Ok((parsed_type.interface_type, None, false));
+            return Ok((parsed_type.interface_type, false));
         }
         let (element_width, element_name, struct_array) = if is_plain_struct_type(parsed_type) {
             let struct_name = parsed_type
-                .struct_name
-                .as_deref()
+                .interface_type
+                .base_type()
+                .struct_name()
                 .expect("plain struct array has a tag");
             let element_width = self
                 .structs
@@ -11189,26 +10492,10 @@ impl Parser {
                 "array dimensions are too large for {element_name} elements"
             )));
         }
-        let array_length = if struct_array {
-            element_count.checked_mul(element_width).ok_or_else(|| {
-                self.error_here(format!(
-                    "array dimensions are too large for {element_name} elements"
-                ))
-            })?
-        } else {
-            element_count
-        };
-        let shape = (incomplete || struct_array || dimensions.len() > 1).then_some(dimensions);
-        let array_type = if struct_array {
-            InterfaceType::UInt8Array(array_length)
-        } else {
-            array_type_for_element(
-                parsed_type.interface_type,
-                if incomplete { 0 } else { array_length },
-            )
-            .expect("validated local array element type")
-        };
-        Ok((array_type, shape, incomplete))
+        Ok((
+            parsed_type.interface_type.array_with_shape(&dimensions),
+            incomplete,
+        ))
     }
 
     /// Opens the statement as written that starts here: the next child of the
@@ -11722,16 +11009,12 @@ impl Parser {
         self.position += 1;
         let mut expression = if self.peek() == Some(&Token::Semicolon) {
             CExpression::Void
-        } else if self.current_return_struct_name.is_some() {
+        } else if self.current_return_type.struct_name().is_some() {
             self.parse_expression_allow_direct_aggregate()?
         } else {
             self.parse_expression()?
         };
-        self.validate_struct_pointer_assignment(
-            self.current_return_pointer_struct_name.as_ref(),
-            Some(self.current_return_type),
-            &mut expression,
-        )?;
+        self.validate_pointer_assignment(Some(self.current_return_type), &mut expression)?;
         self.reject_discarded_const_pointer(
             self.current_return_type,
             self.current_return_pointee_constant,
@@ -11749,7 +11032,6 @@ impl Parser {
             CExpression::Cast {
                 expression: Box::new(expression),
                 interface_type: InterfaceType::Int32,
-                struct_name: None,
                 struct_size: None,
                 pointee_volatile: false,
                 pointee_constant: false,
@@ -12262,15 +11544,7 @@ impl Parser {
         }
     }
 
-    fn register_local_qualifiers_and_signature(
-        &mut self,
-        name: &BindingName,
-        parsed_type: &ParsedType,
-    ) {
-        if let Some(signature) = &parsed_type.function_pointer_signature {
-            self.variable_function_pointers
-                .insert(name.clone(), signature.clone());
-        }
+    fn register_local_qualifiers(&mut self, name: &BindingName, parsed_type: &ParsedType) {
         let object_volatile = parsed_type.object_is_volatile();
         let pointee_volatile = parsed_type.pointee_is_volatile();
         if object_volatile {
@@ -12295,13 +11569,14 @@ impl Parser {
     fn parse_local_declaration(&mut self) -> Result<CStatement, CSyntaxError> {
         let parsed_type = self.parse_type()?;
         if parsed_type
-            .struct_name
-            .as_ref()
+            .interface_type
+            .base_type()
+            .struct_name()
             .is_some_and(|tag| self.bit_field_records.contains_key(tag))
         {
             return self.parse_local_bit_field_record(&parsed_type);
         }
-        if parsed_type.union_name.is_some() {
+        if parsed_type.interface_type.union_name().is_some() {
             return Err(self.error_here(
                     "tagged union locals are not supported; access an active scalar member through a struct pointer",
                 ));
@@ -12324,7 +11599,7 @@ impl Parser {
                     "const-qualified function-pointer declarations are not supported in this slice",
                 ));
             }
-            let Some((name, interface_type, signature)) =
+            let Some((name, interface_type)) =
                 self.parse_function_pointer_declarator(parsed_type)?
             else {
                 unreachable!("function-pointer declarator starts with a parenthesis");
@@ -12332,8 +11607,6 @@ impl Parser {
             let kernel_name = self.declare_name(&name)?;
             self.variable_types
                 .insert(kernel_name.clone(), interface_type);
-            self.variable_function_pointers
-                .insert(kernel_name.clone(), signature.clone());
             let declaration = CStatement::Declare {
                 interface_type,
                 name: kernel_name.clone().into(),
@@ -12349,7 +11622,10 @@ impl Parser {
             let statement = if self.peek() == Some(&Token::Equal) {
                 self.position += 1;
                 let expression = self.parse_expression()?;
-                self.validate_function_pointer_value(&signature, &expression)?;
+                self.validate_function_pointer_value(
+                    interface_type.callback().expect("parsed callback"),
+                    &expression,
+                )?;
                 CStatement::Seq(
                     Box::new(declaration),
                     Box::new(CStatement::Assign {
@@ -12382,15 +11658,15 @@ impl Parser {
             // the type the first one has, and refuse any other depth by name
             // rather than typing a later declarator from the first one's.
             if !first_declarator {
-                let mut declarator_depth: u8 = 0;
+                let mut declarator_depth: usize = 0;
                 while self.peek() == Some(&Token::Star) {
-                    declarator_depth = declarator_depth.saturating_add(1);
+                    declarator_depth += 1;
                     self.position += 1;
                 }
-                if declarator_depth != parsed_type.pointer_depth {
+                if declarator_depth != parsed_type.declarator_stars {
                     return Err(self.error_here(format!(
                         "a declarator with {declarator_depth} pointer `*` in a declaration whose type specifier writes {}; declare it separately",
-                        parsed_type.pointer_depth
+                        parsed_type.declarator_stars
                     )));
                 }
             }
@@ -12400,8 +11676,9 @@ impl Parser {
             let struct_value_layout =
                 if struct_value_candidate && self.peek() != Some(&Token::LBracket) {
                     let struct_name = parsed_type
-                        .struct_name
-                        .as_deref()
+                        .interface_type
+                        .base_type()
+                        .struct_name()
                         .expect("plain struct local carries its name");
                     // An uninitialized object needs storage, not a typed copy.
                     // Keep copy/initializer validation at the operations that
@@ -12419,22 +11696,13 @@ impl Parser {
             if let Some(layout) = &struct_value_layout {
                 let interface_type = record_value_type(layout);
                 let struct_name = parsed_type
-                    .struct_name
-                    .clone()
+                    .interface_type
+                    .base_type()
+                    .struct_name()
+                    .map(str::to_owned)
                     .expect("plain struct local carries its name");
                 self.variable_types.insert(name.clone(), interface_type);
-                self.variable_structs
-                    .insert(name.clone(), struct_name.clone());
-                self.variable_struct_values
-                    .insert(name.clone(), struct_name.clone());
-                self.local_struct_values
-                    .entry(name.clone())
-                    .and_modify(|existing| {
-                        if existing.as_deref() != Some(struct_name.as_str()) {
-                            *existing = None;
-                        }
-                    })
-                    .or_insert_with(|| Some(struct_name.clone()));
+                self.local_types.insert(name.clone(), interface_type);
                 let declaration = CStatement::DeclareStructValue {
                     name: name.clone().into(),
                     layout: layout.clone(),
@@ -12476,7 +11744,7 @@ impl Parser {
                 self.position += 1;
                 continue;
             }
-            let (mut interface_type, mut array_shape, incomplete_array) =
+            let (mut interface_type, incomplete_array) =
                 self.parse_local_array_shape(&parsed_type)?;
             if incomplete_array && !supports_local_array_initializer(interface_type) {
                 return Err(self.error_here(
@@ -12484,48 +11752,30 @@ impl Parser {
                 ));
             }
 
-            if parsed_type.is_volatile
-                && (array_shape.is_some()
-                    || integer_array_element(interface_type.to_kernel_type()).is_some())
-            {
+            if parsed_type.is_volatile && interface_type.array_length().is_some() {
                 return Err(
                     self.error_here("the small volatile model does not support volatile arrays")
                 );
             }
-            if parsed_type.struct_name.is_some()
-                && parsed_type.interface_type == InterfaceType::Int32Pointer
-                && array_shape.is_none()
-                && self
-                    .structs
-                    .get(
-                        parsed_type
-                            .struct_name
-                            .as_ref()
-                            .expect("struct pointer has a struct name"),
-                    )
-                    .is_some_and(|layout| !layout.size_bytes().is_multiple_of(4))
-            {
-                // Unaligned struct sizes cannot use the kernel's int32
-                // pointer allocation width. Use a byte-addressed local for
-                // those allocations; aligned structs retain the historical
-                // pointer representation.
-                interface_type = InterfaceType::UInt8Pointer;
+            if incomplete_array {
+                // The initializer can refer to the declaration. Publish its
+                // final type to the binding only once its bound is known.
+                self.variable_types.0.insert(name.clone(), interface_type);
+            } else {
+                self.variable_types.insert(name.clone(), interface_type);
             }
-            self.variable_types.insert(name.clone(), interface_type);
-            let pointer = interface_type.is_pointer() && array_shape.is_none();
-            self.local_pointers
-                .entry(name.clone())
-                .and_modify(|existing| *existing &= pointer)
-                .or_insert(pointer);
-            self.register_local_qualifiers_and_signature(&name, &parsed_type);
+            self.register_local_qualifiers(&name, &parsed_type);
             let object_volatile = parsed_type.object_is_volatile();
             let pointee_volatile = parsed_type.pointee_is_volatile();
             let object_constant = parsed_type.is_constant;
             let pointee_constant = parsed_type.pointee_constant;
-            if let Some(shape) = array_shape.clone() {
-                self.variable_array_shapes.insert(name.clone(), shape);
-            }
-            if parsed_type.struct_name.is_some() {
+
+            if parsed_type
+                .interface_type
+                .base_type()
+                .struct_name()
+                .is_some()
+            {
                 if is_plain_struct_type(&parsed_type)
                     && interface_type == parsed_type.interface_type
                 {
@@ -12533,37 +11783,11 @@ impl Parser {
                 }
                 if interface_type != parsed_type.interface_type
                     && !matches!(
-                        interface_type,
-                        InterfaceType::UInt8Array(_)
-                            | InterfaceType::UInt8Pointer
-                            | InterfaceType::PointerArray(_, _, _)
+                        interface_type.array_leaf_type(),
+                        Some(InterfaceType::Struct(_) | InterfaceType::Pointer(_))
                     )
                 {
                     return Err(self.error_here("local arrays of struct type are not supported"));
-                }
-                let struct_name = parsed_type
-                    .struct_name
-                    .clone()
-                    .expect("struct_name checked above");
-                self.variable_structs
-                    .insert(name.clone(), struct_name.clone());
-                // A sidecar spells a local by its source name, so index this
-                // declaration under that spelling. Two declarations of one
-                // spelling with different struct types leave no layout.
-                if array_shape.is_none()
-                    && matches!(
-                        interface_type,
-                        InterfaceType::Int32Pointer | InterfaceType::UInt8Pointer
-                    )
-                {
-                    self.local_struct_pointers
-                        .entry(name.clone())
-                        .and_modify(|existing| {
-                            if existing.as_deref() != Some(struct_name.as_str()) {
-                                *existing = None;
-                            }
-                        })
-                        .or_insert_with(|| Some(struct_name.clone()));
                 }
             }
             let mut inferred_initializer = None;
@@ -12575,9 +11799,7 @@ impl Parser {
                 }
                 self.position += 1;
                 self.incomplete_array_names.insert(name.clone());
-                let mut shape = array_shape
-                    .take()
-                    .expect("incomplete array retains its shape");
+                let mut shape = interface_type.array_shape().expect("incomplete array");
                 let mut written = Vec::new();
                 let mut next = 0;
                 shape[0] = self.parse_array_initializer_elements(
@@ -12601,30 +11823,27 @@ impl Parser {
                     .ok_or_else(|| {
                         self.error_here("inferred local array dimensions are too large")
                     })?;
-                interface_type = array_type_for_element(parsed_type.interface_type, length)
-                    .expect("validated inferred array element type");
+                interface_type = parsed_type.interface_type.array_with_shape(&shape);
                 self.variable_types.insert(name.clone(), interface_type);
                 self.incomplete_array_names.remove(&name);
-                if shape.len() > 1 {
-                    self.variable_array_shapes
-                        .insert(name.clone(), shape.clone());
-                    array_shape = Some(shape);
-                } else {
-                    self.variable_array_shapes.remove(&name);
-                }
                 inferred_initializer = Some((length, written));
+            }
+            self.local_types.insert(name.clone(), interface_type);
+            let mut binding = BindingDeclaration::from(name.clone());
+            if let Some(InterfaceType::Struct(id)) = interface_type.array_leaf_type() {
+                let record = self.structs.get(id.name()).expect("validated record array");
+                binding = binding.with_record_element(record.to_kernel_aggregate_layout());
             }
             let declaration = CStatement::Declare {
                 interface_type,
-                name: name.clone().into(),
+                name: binding,
                 volatile: object_volatile,
                 pointee_volatile,
                 constant: object_constant,
                 pointee_constant,
                 initializer: None,
                 zero_fill: None,
-                declared_class: self
-                    .local_declared_class(interface_type, parsed_type.struct_name.as_deref()),
+                declared_class: self.local_declared_class(interface_type),
                 site: CSite::NONE,
             };
             let statement = if inferred_initializer.is_some() || self.peek() == Some(&Token::Equal)
@@ -12636,7 +11855,7 @@ impl Parser {
                     if object_constant
                         && (!parsed_type.interface_type.is_c_arithmetic()
                             || is_plain_struct_type(&parsed_type)
-                            || parsed_type.union_name.is_some()
+                            || parsed_type.interface_type.union_name().is_some()
                             || parsed_type.long_double
                             || object_volatile
                             || pointee_volatile)
@@ -12658,21 +11877,24 @@ impl Parser {
                                 object_constant,
                             )?
                         } else if is_plain_struct_type(&parsed_type) {
-                            let struct_name = parsed_type.struct_name.as_deref().unwrap();
-                            let dimensions = array_shape.as_deref().expect(
+                            let struct_name = parsed_type
+                                .interface_type
+                                .base_type()
+                                .struct_name()
+                                .unwrap();
+                            let dimensions = interface_type.array_shape().expect(
                                 "local struct array initializers retain their declared dimensions",
                             );
                             self.parse_local_struct_array_initializer(
                                 &name,
                                 struct_name,
-                                dimensions,
+                                &dimensions,
                                 compact,
                             )?
                         } else {
                             self.parse_local_array_initializer(
                                 &name,
                                 interface_type,
-                                array_shape.as_deref(),
                                 compact,
                                 object_constant,
                             )?
@@ -12737,14 +11959,10 @@ impl Parser {
                     } else {
                         self.position = call_start;
                         let mut expression = self.parse_expression()?;
-                        if let Some(signature) = self.variable_function_pointers.get(&name) {
+                        if let Some(signature) = self.variable_types.callback(&name) {
                             self.validate_function_pointer_value(signature, &expression)?;
                         }
-                        self.validate_struct_pointer_assignment(
-                            self.variable_structs.get(&name),
-                            Some(interface_type),
-                            &mut expression,
-                        )?;
+                        self.validate_pointer_assignment(Some(interface_type), &mut expression)?;
                         self.reject_discarded_const_pointer(
                             interface_type,
                             pointee_constant,
@@ -12762,14 +11980,10 @@ impl Parser {
                     }
                 } else {
                     let mut expression = self.parse_expression()?;
-                    if let Some(signature) = self.variable_function_pointers.get(&name) {
+                    if let Some(signature) = self.variable_types.callback(&name) {
                         self.validate_function_pointer_value(signature, &expression)?;
                     }
-                    self.validate_struct_pointer_assignment(
-                        self.variable_structs.get(&name),
-                        Some(interface_type),
-                        &mut expression,
-                    )?;
+                    self.validate_pointer_assignment(Some(interface_type), &mut expression)?;
                     self.reject_discarded_const_pointer(
                         interface_type,
                         pointee_constant,
@@ -12812,7 +12026,7 @@ impl Parser {
     fn parse_static_local_declaration(&mut self) -> Result<CStatement, CSyntaxError> {
         self.expect_ident_spelling("static")?;
         let parsed_type = self.parse_type()?;
-        if parsed_type.function_pointer_signature.is_some() {
+        if parsed_type.interface_type.is_function_pointer() {
             return Err(self.error_here("static function-pointer objects are not supported"));
         }
         self.validate_volatile_type(&parsed_type)?;
@@ -12823,19 +12037,16 @@ impl Parser {
                 ));
             }
             let struct_name = parsed_type
-                .struct_name
-                .clone()
+                .interface_type
+                .struct_name()
                 .expect("plain static aggregate carries a struct name");
-            let layout = self.scalar_struct_value_layout(&struct_name)?.clone();
-            Some((struct_name, layout))
+            Some(self.scalar_struct_value_layout(struct_name)?.clone())
         } else {
-            if parsed_type.struct_name.is_some()
-                || parsed_type.enum_name.is_some()
-                || parsed_type.union_name.is_some()
+            if parsed_type.enum_name.is_some()
                 || !parsed_type.interface_type.is_supported_static_scalar()
             {
                 return Err(self.error_here(
-                    "function-local `static` declarations currently support scalar integer, floating-point, or supported structs",
+                    "function-local `static` declarations currently support arithmetic types, object pointers and supported structs",
                 ));
             }
             None
@@ -12844,7 +12055,8 @@ impl Parser {
         loop {
             let source_name = self.expect_ident("static local name")?;
             let kernel_name = self.declare_static_name(&source_name)?;
-            if let Some((struct_name, layout)) = &aggregate_struct {
+            if let Some(layout) = &aggregate_struct {
+                let struct_name = declared_struct_tag(layout);
                 if self.peek() == Some(&Token::LBracket) {
                     let shape = self
                         .parse_global_array_length(&source_name)?
@@ -12874,15 +12086,11 @@ impl Parser {
                             Vec::new(),
                         )
                     };
-                    let bytes = length
+                    length
                         .checked_mul(layout.size_bytes())
                         .ok_or_else(|| self.error_here("static aggregate array size overflows"))?;
                     self.variable_types
-                        .insert(kernel_name.clone(), InterfaceType::UInt8Array(bytes));
-                    self.variable_array_shapes
-                        .insert(kernel_name.clone(), vec![length]);
-                    self.variable_structs
-                        .insert(kernel_name.clone(), struct_name.clone());
+                        .insert(kernel_name.clone(), record_value_type(layout).array(length));
                     if parsed_type.is_constant {
                         self.variable_constants.insert(kernel_name.clone());
                     }
@@ -12891,7 +12099,6 @@ impl Parser {
                         CStaticAggregateArray::new(
                             source_name,
                             kernel_name,
-                            struct_name.clone(),
                             layout.clone(),
                             length,
                             initializer,
@@ -12912,21 +12119,13 @@ impl Parser {
                 };
                 self.variable_types
                     .insert(kernel_name.clone(), record_value_type(layout));
-                self.variable_structs
-                    .insert(kernel_name.clone(), struct_name.clone());
                 if parsed_type.is_constant {
                     self.variable_constants.insert(kernel_name.clone());
                 }
                 self.static_aggregates.insert(
                     kernel_name.clone(),
-                    CStaticAggregate::new(
-                        source_name,
-                        kernel_name,
-                        struct_name.clone(),
-                        layout.clone(),
-                        initializer,
-                    )
-                    .with_constant(parsed_type.is_constant),
+                    CStaticAggregate::new(source_name, kernel_name, layout.clone(), initializer)
+                        .with_constant(parsed_type.is_constant),
                 );
                 if self.peek() != Some(&Token::Comma) {
                     break;
@@ -12999,15 +12198,12 @@ impl Parser {
                         }
                     }
                 };
-                let length = array_shape_element_count(&shape)
+                let interface_type = parsed_type.interface_type.array_with_shape(&shape);
+                interface_type
+                    .flat_array_parts()
                     .ok_or_else(|| self.error_here("static array size overflows"))?;
-                self.variable_array_shapes
-                    .insert(kernel_name.clone(), shape.clone());
-                self.variable_types.insert(
-                    kernel_name.clone(),
-                    array_type_for_element(parsed_type.interface_type, length)
-                        .expect("validated static array element type"),
-                );
+                self.variable_types
+                    .insert(kernel_name.clone(), interface_type);
                 if parsed_type.is_constant {
                     self.variable_constants.insert(kernel_name.clone());
                 }
@@ -13016,11 +12212,9 @@ impl Parser {
                     CStaticArray::new(
                         source_name,
                         kernel_name.clone(),
-                        parsed_type.interface_type,
-                        length,
+                        interface_type,
                         initializer,
                     )
-                    .with_shape(shape)
                     .with_constant(parsed_type.is_constant)
                     .with_pointee_constant(parsed_type.pointee_constant),
                 );
@@ -13098,13 +12292,12 @@ impl Parser {
         expression: CExpression,
     ) -> Result<CStatement, CSyntaxError> {
         let target_struct = self
-            .variable_struct_values
-            .get(target)
-            .cloned()
+            .variable_types
+            .struct_value(target)
             .ok_or_else(|| self.error_here(format!("`{target}` is not a struct value")))?;
         self.aggregate_copy_statement(
             CExpression::Variable(target.clone()),
-            &target_struct,
+            target_struct,
             expression,
         )
     }
@@ -13161,14 +12354,10 @@ impl Parser {
                 (expression, struct_name)
             }
             CExpression::Variable(name) => {
-                let source_struct =
-                    self.variable_struct_values
-                        .get(&name)
-                        .cloned()
-                        .ok_or_else(|| {
-                            self.error_here("aggregate copies require a struct value source")
-                        })?;
-                (CExpression::Variable(name), source_struct)
+                let source_struct = self.variable_types.struct_value(&name).ok_or_else(|| {
+                    self.error_here("aggregate copies require a struct value source")
+                })?;
+                (CExpression::Variable(name), source_struct.to_owned())
             }
             CExpression::AggregateAddress {
                 pointer,
@@ -13196,22 +12385,26 @@ impl Parser {
     ) -> Result<CStatement, CSyntaxError> {
         let mut stores = Vec::new();
         for field in layout.aggregate_fields() {
-            let ty = field.interface_type;
-            let (element_type, element_count) = if ty.is_c_arithmetic() || ty.is_pointer() {
-                (ty, 1)
-            } else {
-                let (element, length) =
-                    scalar_array_field(&ty).expect("validated struct value field shape");
-                (element, *length)
+            let (element_type, element_count) = match field.interface_type {
+                InterfaceType::Int8 => (field.interface_type, 1),
+                InterfaceType::Bool
+                | InterfaceType::Int16
+                | InterfaceType::Int32
+                | InterfaceType::Char(_)
+                | InterfaceType::UInt8
+                | InterfaceType::UInt16
+                | InterfaceType::UInt32
+                | InterfaceType::Int64(_)
+                | InterfaceType::UInt64(_)
+                | InterfaceType::Float32
+                | InterfaceType::Float64 => (field.interface_type, 1),
+                InterfaceType::Array(..) => field
+                    .interface_type
+                    .flat_array_parts()
+                    .expect("validated array extent"),
+                InterfaceType::Pointer(_) => (field.interface_type, 1),
+                _ => unreachable!("validated struct value field shape"),
             };
-            let element_signature = matches!(element_type, InterfaceType::FunctionPointer(_))
-                .then(|| {
-                    layout
-                        .fields
-                        .get(&field.name)
-                        .and_then(|field| field.function_pointer_signature.clone())
-                })
-                .flatten();
             let element_width = element_type.abi_size_bytes();
             for index in 0..element_count {
                 let element_offset = field
@@ -13230,9 +12423,6 @@ impl Parser {
                         pointer: Box::new(source_pointer),
                         field_type: element_type,
                         pointee_constant: field.pointee_constant,
-                        field_struct_name: None,
-                        function_pointer_signature: element_signature.clone(),
-                        array_shape: None,
                         source: None,
                         access_class: None,
                     },
@@ -13265,7 +12455,7 @@ impl Parser {
 
     fn parse_for_declaration_initializer(&mut self) -> Result<CStatement, CSyntaxError> {
         let parsed_type = self.parse_type()?;
-        if parsed_type.union_name.is_some() {
+        if parsed_type.interface_type.union_name().is_some() {
             return Err(self.error_here(
                 "tagged union loop locals are not supported; access an active scalar member through a struct pointer",
             ));
@@ -13288,7 +12478,7 @@ impl Parser {
             let name = self.declare_name(&source_name)?;
             self.variable_types
                 .insert(name.clone(), parsed_type.interface_type);
-            self.register_local_qualifiers_and_signature(&name, &parsed_type);
+            self.register_local_qualifiers(&name, &parsed_type);
             let object_volatile = parsed_type.object_is_volatile();
             let pointee_volatile = parsed_type.pointee_is_volatile();
             let object_constant = parsed_type.is_constant;
@@ -13298,7 +12488,7 @@ impl Parser {
             }
             self.position += 1;
             let mut expression = self.parse_expression()?;
-            if let Some(signature) = &parsed_type.function_pointer_signature {
+            if let Some(signature) = parsed_type.interface_type.callback() {
                 self.validate_function_pointer_value(signature, &expression)?;
             }
             self.reject_discarded_const_pointer(
@@ -13350,7 +12540,7 @@ impl Parser {
             )));
         }
         self.expect(Token::Equal)?;
-        if let Some(row) = self.local_row_pointers.get(&name).copied() {
+        if let Some(row) = self.variable_types.row_type(&name) {
             return self.parse_row_pointer_update(name, row, Token::Equal);
         }
         let expression = self.parse_expression()?;
@@ -13411,10 +12601,10 @@ impl Parser {
                 ))
             })?,
         };
-        if let Some(row) = self.local_row_pointers.get(&name).copied() {
+        if let Some(row) = self.variable_types.row_type(&name) {
             return self.parse_row_pointer_update(name, row, operator);
         }
-        if self.variable_struct_values.contains_key(&name) {
+        if self.variable_types.struct_value(&name).is_some() {
             if operator != Token::Equal {
                 return Err(self.error_here(format!(
                     "struct value `{name}` only supports whole-value assignment"
@@ -13549,8 +12739,7 @@ impl Parser {
             expression => expression,
         };
         if operator == Token::Equal {
-            self.validate_struct_pointer_assignment(
-                self.variable_structs.get(&name),
+            self.validate_pointer_assignment(
                 self.variable_types.get(&name).copied(),
                 &mut expression,
             )?;
@@ -13615,6 +12804,7 @@ impl Parser {
             }
             let mut value = self.parse_expression()?;
             if let Some(target_type) = self.source_expression_type(&target) {
+                self.validate_record_pointer_value(target_type, &value)?;
                 self.reject_discarded_const_pointer(
                     target_type,
                     self.expression_pointee_is_constant(&target),
@@ -13625,9 +12815,6 @@ impl Parser {
                 // A classed load's type rides on the store, so the kernel
                 // checks the store's access class as it does the load's.
                 CExpression::Load(pointer, loaded_type) => {
-                    if let Some(struct_name) = self.struct_pointer_pointer_name(&pointer) {
-                        self.validate_struct_pointer_value(&struct_name, &value)?;
-                    }
                     Ok(CStatement::Store {
                         pointer: *pointer,
                         value,
@@ -13642,20 +12829,11 @@ impl Parser {
                     pointer,
                     field_type,
                     pointee_constant,
-                    field_struct_name,
-                    function_pointer_signature,
                     access_class,
                     ..
                 } => {
-                    if let Some(signature) = function_pointer_signature {
-                        self.validate_function_pointer_value(&signature, &value)?;
-                    }
-                    if let Some(struct_name) = field_struct_name {
-                        if matches!(field_type, InterfaceType::Int32Pointer | InterfaceType::UInt8Pointer) {
-                            self.validate_struct_pointer_value(&struct_name, &value)?;
-                        } else if field_type.is_numeric_pointer_pointer() {
-                            self.validate_struct_pointer_pointer_value(&struct_name, &value)?;
-                        }
+                    if let Some(signature) = field_type.callback() {
+                        self.validate_function_pointer_value(signature, &value)?;
                     }
                     Ok(CStatement::Store {
                         pointer: *pointer,
@@ -13779,7 +12957,7 @@ impl Parser {
             call,
             function_name: function_name.clone(),
             arguments,
-            result_type: Some(InterfaceType::UInt8Pointer),
+            result_type: Some(InterfaceType::struct_type(&struct_name)),
             result_aggregate_layout: Some(layout),
             result_pointee_constant: false,
             site: CSite::NONE,
@@ -13791,9 +12969,8 @@ impl Parser {
             CExpression::StepResult {
                 step: call,
                 origin: crate::kernel::StepOrigin::Call(function_name),
-                interface_type: Some(InterfaceType::Int32),
+                interface_type: Some(InterfaceType::struct_type(&struct_name)),
                 pointee_constant: false,
-                struct_name: Some(struct_name),
             },
         ))
     }
@@ -13848,7 +13025,6 @@ impl Parser {
                             origin: crate::kernel::StepOrigin::Call(function_name),
                             interface_type,
                             pointee_constant: false,
-                            struct_name: self.variable_structs.get(&target).cloned(),
                         },
                         prior_result: None,
                         site: CSite::NONE,
@@ -13867,8 +13043,7 @@ impl Parser {
                     position: None,
                 };
                 let mut value = call.clone();
-                self.validate_struct_pointer_assignment(
-                    self.variable_structs.get(&target),
+                self.validate_pointer_assignment(
                     self.variable_types.get(&target).copied(),
                     &mut value,
                 )?;
@@ -13886,10 +13061,10 @@ impl Parser {
             }
             if let Some(struct_name) = self
                 .function_declaration_for_call(&function_name)
-                .and_then(|function| function.return_struct_name.clone())
-                .or_else(|| self.variable_struct_values.get(&target).cloned())
+                .and_then(|function| function.return_type.struct_name().map(str::to_owned))
+                .or_else(|| self.variable_types.struct_value(&target).map(str::to_owned))
             {
-                if self.variable_struct_values.get(&target) != Some(&struct_name) {
+                if self.variable_types.struct_value(&target) != Some(struct_name.as_str()) {
                     return Err(self.error_here(format!(
                         "aggregate call result requires a destination of type `struct {struct_name}`"
                     )));
@@ -13931,14 +13106,16 @@ impl Parser {
                     arguments.len()
                 )));
             };
-            if let Some(target_struct) = self.variable_structs.get(&target) {
+            if let Some(target_struct) = self
+                .variable_types
+                .get(&target)
+                .and_then(|ty| ty.pointee()?.struct_name())
+            {
                 let matches_target = match element_size {
                     CExpression::SizeOfStruct { name, .. } => name == target_struct,
-                    CExpression::SizeOfType {
-                        interface_type: InterfaceType::Int32,
-                        struct_name: Some(name),
-                        ..
-                    } => name == target_struct,
+                    CExpression::SizeOfType { interface_type, .. } => {
+                        interface_type.struct_name() == Some(target_struct)
+                    }
                     _ => false,
                 };
                 if !matches_target {
@@ -13948,37 +13125,23 @@ impl Parser {
                 }
             } else {
                 let matches_target_element = match self.variable_types.get(&target).copied() {
-                    Some(InterfaceType::CharPointer(_)) => matches!(
+                    Some(InterfaceType::Pointer(interned!(InterfaceType::Char(_)))) => matches!(
                         element_size,
                         CExpression::Int32Literal(1)
                             | CExpression::SizeOfType {
                                 interface_type: InterfaceType::Char(_),
-                                struct_name: None,
                                 ..
                             }
                     ),
-                    Some(InterfaceType::UInt8Pointer) => matches!(
+                    Some(InterfaceType::Pointer(interned!(InterfaceType::UInt8))) => matches!(
                         element_size,
                         CExpression::Int32Literal(1)
                             | CExpression::SizeOfType {
                                 interface_type: InterfaceType::UInt8,
-                                struct_name: None,
                                 ..
                             }
                     ),
-                    Some(
-                        InterfaceType::Int8Pointer
-                        | InterfaceType::Int16Pointer
-                        | InterfaceType::UInt16Pointer
-                        | InterfaceType::Int32Pointer
-                        | InterfaceType::UInt32Pointer
-                        | InterfaceType::Int128Pointer
-                        | InterfaceType::Int64Pointer(_)
-                        | InterfaceType::UInt128Pointer
-                        | InterfaceType::UInt64Pointer(_)
-                        | InterfaceType::Float32Pointer
-                        | InterfaceType::Float64Pointer,
-                    ) => {
+                    Some(InterfaceType::Pointer(t)) if t.get().is_c_arithmetic() => {
                         let target_element = self
                             .variable_types
                             .get(&target)
@@ -13993,29 +13156,15 @@ impl Parser {
                             element_size,
                             CExpression::SizeOfType {
                                 interface_type,
-                                struct_name: None,
                                 ..
                             } if *interface_type == target_element
                         )
                     }
-                    Some(ty) if ty.is_numeric_pointer_pointer() => matches!(
+                    Some(InterfaceType::Pointer(interned!(InterfaceType::Pointer(_)))) => matches!(
                         element_size,
                         CExpression::Int32Literal(8)
                             | CExpression::SizeOfType {
-                                interface_type: InterfaceType::Int8Pointer
-                                    | InterfaceType::Int16Pointer
-                                    | InterfaceType::UInt16Pointer
-                                    | InterfaceType::Int32Pointer
-                                    | InterfaceType::CharPointer(_)
-                                    | InterfaceType::UInt8Pointer
-                                    | InterfaceType::UInt32Pointer
-                                    | InterfaceType::Int128Pointer
-                                    | InterfaceType::Int64Pointer(_)
-                                    | InterfaceType::UInt128Pointer
-                                    | InterfaceType::UInt64Pointer(_)
-                                    | InterfaceType::Float32Pointer
-                                    | InterfaceType::Float64Pointer,
-                                struct_name: None,
+                                interface_type: InterfaceType::Pointer(_),
                                 ..
                             }
                     ),
@@ -14024,7 +13173,6 @@ impl Parser {
                         CExpression::Int32Literal(4)
                             | CExpression::SizeOfType {
                                 interface_type: InterfaceType::Int32,
-                                struct_name: None,
                                 ..
                             }
                     ),
@@ -14046,9 +13194,10 @@ impl Parser {
             bytes.clone()
         };
         let object_type = self
-            .variable_structs
+            .variable_types
             .get(&target)
-            .filter(|_| self.variable_types.get(&target) == Some(&InterfaceType::Int32Pointer))
+            .and_then(|ty| ty.pointee())
+            .and_then(InterfaceType::struct_name)
             .and_then(|tag| self.structs.get(tag))
             .and_then(|layout| {
                 layout.class.clone().map(|class| {
@@ -14102,7 +13251,7 @@ impl Parser {
 
         let position = self.positions.get(self.position).cloned();
         self.position += 1;
-        let (target, interface_type, struct_name, pointee_constant) = match target {
+        let (target, interface_type, pointee_constant) = match target {
             CExpression::Variable(name) => {
                 if self.variable_is_constant(&name) {
                     return Err(self.error_at_position(
@@ -14116,25 +13265,18 @@ impl Parser {
                         format!("assignment expression target `{name}` has no supported C type"),
                     )
                 })?;
-                let struct_name = self.variable_structs.get(&name).cloned();
                 let pointee_constant = self.variable_pointee_is_constant(&name);
                 (
                     CAssignmentTarget::Variable(name),
                     interface_type,
-                    struct_name,
                     pointee_constant,
                 )
             }
-            field @ CExpression::Field {
-                array_shape: None,
-                function_pointer_signature: None,
-                ..
-            } => {
+            field @ CExpression::Field { .. } => {
                 self.reject_constant_lvalue_write(&field)?;
                 let CExpression::Field {
                     pointer,
                     field_type,
-                    field_struct_name,
                     pointee_constant,
                     access_class,
                     ..
@@ -14154,7 +13296,6 @@ impl Parser {
                         access_class,
                     },
                     field_type,
-                    field_struct_name,
                     pointee_constant,
                 )
             }
@@ -14173,14 +13314,9 @@ impl Parser {
         let mut value = self.parse_assignment()?;
         self.reject_discarded_const_pointer(interface_type, pointee_constant, &mut value)?;
         self.validate_char_pointer_assignment(interface_type, &mut value)?;
-        self.validate_struct_pointer_assignment(
-            struct_name.as_ref(),
-            Some(interface_type),
-            &mut value,
-        )?;
+        self.validate_pointer_assignment(Some(interface_type), &mut value)?;
 
         Ok(CExpression::Assignment {
-            struct_name,
             pointee_constant,
             target,
             value: Box::new(value),
@@ -14191,90 +13327,31 @@ impl Parser {
 
     fn aggregate_struct_name(&self, expression: &CExpression) -> Option<String> {
         match expression {
-            CExpression::VariableArguments(_) => None,
-            CExpression::StepResult {
-                interface_type: Some(InterfaceType::Int32),
-                struct_name,
-                ..
-            } => struct_name.clone(),
-            CExpression::StepResult { .. } => None,
             CExpression::Variable(name) => self
-                .variable_struct_values
+                .variable_types
                 .get(name)
-                .cloned()
-                .or_else(|| self.local_struct_values.get(name).cloned().flatten()),
-            CExpression::Call { function_name, .. } => self
-                .function_declaration(function_name)
-                .and_then(|function| function.return_struct_name.clone()),
-            CExpression::IndirectCall { signature, .. } => signature.return_struct_name.clone(),
-            CExpression::StatementExpression {
-                interface_type: InterfaceType::Int32,
-                struct_name: Some(struct_name),
-                ..
-            } => Some(struct_name.clone()),
-            CExpression::AggregateAddress { struct_name, .. } => Some(struct_name.clone()),
-            CExpression::Field {
-                field_type: InterfaceType::Int32,
-                field_struct_name: Some(struct_name),
-                ..
-            } => Some(struct_name.clone()),
-            CExpression::Field { .. } => None,
-            CExpression::Load(pointer, _) => self.struct_pointer_name(pointer),
+                .or_else(|| self.local_types.get(name))
+                .and_then(|ty| ty.struct_name())
+                .map(str::to_owned),
             CExpression::Ternary {
                 then_branch,
                 else_branch,
                 ..
             } => {
-                let then_struct = self.aggregate_struct_name(then_branch);
-                let else_struct = self.aggregate_struct_name(else_branch);
-                (then_struct == else_struct)
-                    .then_some(then_struct)
-                    .flatten()
+                let ty = self.aggregate_struct_name(then_branch)?;
+                (self.aggregate_struct_name(else_branch).as_ref() == Some(&ty)).then_some(ty)
             }
-            CExpression::UnionAddress { .. }
-            | CExpression::UnionField { .. }
+            CExpression::Call { .. }
+            | CExpression::IndirectCall { .. }
             | CExpression::StatementExpression { .. }
-            | CExpression::Assignment { .. }
-            | CExpression::ScalarUpdate { .. }
-            | CExpression::StringLiteral(_)
-            | CExpression::Void
-            | CExpression::FunctionAddress(_)
-            | CExpression::BuiltinConstantP { .. }
-            | CExpression::Int32Literal(_)
-            | CExpression::UInt8Literal(_)
-            | CExpression::UInt32Literal(_)
-            | CExpression::Int64Literal(_)
-            | CExpression::UInt64Literal(_)
-            | CExpression::Float32Literal(_)
-            | CExpression::Float64Literal(_)
-            | CExpression::SizeOfStruct { .. }
-            | CExpression::SizeOfUnion { .. }
-            | CExpression::SizeOfType { .. }
-            | CExpression::Cast { .. }
-            | CExpression::FloatNegate(_)
-            | CExpression::FloatClassification { .. }
-            | CExpression::AddressOf(_)
-            | CExpression::PointerOffsetBytes { .. }
-            | CExpression::Subobject { .. }
-            | crate::languages::c::syntax::c_comparison!(_, _)
-            | CExpression::Not(_)
-            | CExpression::And(_, _)
-            | CExpression::Or(_, _)
-            | CExpression::Add(_, _)
-            | CExpression::Subtract(_, _)
-            | CExpression::Multiply(_, _)
-            | CExpression::Divide(_, _)
-            | CExpression::Remainder(_, _)
-            | CExpression::ShiftLeft(_, _)
-            | CExpression::ShiftRight(_, _)
-            | CExpression::BitwiseAnd(_, _)
-            | CExpression::BitwiseOr(_, _)
-            | CExpression::BitwiseXor(_, _)
-            | CExpression::BitwiseNot(_)
-            | CExpression::SequentialRead { .. }
-            | CExpression::SequentialWrite { .. }
-            | CExpression::Index(_, _, _)
-            | CExpression::CheckedArrayIndex { .. } => None,
+            | CExpression::StepResult { .. }
+            | CExpression::AggregateAddress { .. }
+            | CExpression::Field { .. }
+            | CExpression::Load(..) => self
+                .source_expression_type(expression)?
+                .struct_name()
+                .map(str::to_owned),
+            _ => None,
         }
     }
 
@@ -14567,18 +13644,20 @@ impl Parser {
         else {
             return expression;
         };
-        let Some(struct_name) = self.variable_structs.get(target) else {
+        let Some(struct_name) = interface_type
+            .pointee()
+            .and_then(InterfaceType::struct_name)
+        else {
             return expression;
         };
         if matches!(
             self.source_expression_type(&expression),
-            Some(InterfaceType::UInt8Array(_))
-        ) && self.struct_pointer_name(&expression).as_ref() == Some(struct_name)
+            Some(InterfaceType::Array(interned!(InterfaceType::Struct(_)), _))
+        ) && self.struct_pointer_name(&expression).as_deref() == Some(struct_name)
         {
             CExpression::Cast {
                 expression: Box::new(expression),
                 interface_type,
-                struct_name: Some(struct_name.clone()),
                 struct_size: None,
                 pointee_volatile: false,
                 pointee_constant: self.variable_pointee_is_constant(target),
@@ -15098,7 +14177,13 @@ impl Parser {
                         };
                         parameter
                             .is_struct_value()
-                            .then(|| parameter.struct_name.clone())
+                            .then(|| {
+                                parameter
+                                    .interface_type
+                                    .base_type()
+                                    .struct_name()
+                                    .map(str::to_owned)
+                            })
                             .flatten()
                             .map(|struct_name| (struct_name, spelling))
                     })
@@ -15141,12 +14226,8 @@ impl Parser {
             let name: BindingName = id.with_scope_depth(self.scopes.len() as u32).into();
             self.variable_types
                 .insert(name.clone(), record_value_type(&layout));
-            self.variable_structs
-                .insert(name.clone(), struct_name.clone());
-            self.variable_struct_values
-                .insert(name.clone(), struct_name.clone());
-            self.local_struct_values
-                .insert(name.clone(), Some(struct_name));
+            self.local_types
+                .insert(name.clone(), record_value_type(&layout));
             prefix.push(CStatement::DeclareStructValue {
                 name: name.clone().into(),
                 layout: layout.clone(),
@@ -15168,7 +14249,9 @@ impl Parser {
     /// what an undeclared callee receives it as.
     fn struct_value_argument_name(&self, argument: &CExpression) -> Option<String> {
         match argument {
-            CExpression::Variable(name) => self.variable_struct_values.get(name).cloned(),
+            CExpression::Variable(name) => {
+                self.variable_types.struct_value(name).map(str::to_owned)
+            }
             CExpression::AggregateAddress { struct_name, .. } => Some(struct_name.clone()),
             CExpression::StepResult { .. } => self.aggregate_struct_name(argument),
             _ => None,
@@ -15340,7 +14423,7 @@ impl Parser {
             CExpression::Variable(name) => {
                 !assigned.contains(name)
                     && self.variable_types.contains_key(name)
-                    && !self.variable_struct_values.contains_key(name)
+                    && self.variable_types.struct_value(name).is_none()
                     && !self.variable_has_static_storage(name)
             }
             CExpression::Cast { expression, .. }
@@ -15437,7 +14520,7 @@ impl Parser {
                 name: name @ BindingName::Local(_),
                 prefix: false,
                 volatile_access: false,
-                interface_type: InterfaceType::UInt8Pointer,
+                interface_type: InterfaceType::Pointer(interned!(InterfaceType::UInt8)),
                 ..
             } => Some(name),
             _ => None,
@@ -15470,7 +14553,7 @@ impl Parser {
                 let CExpression::Variable(source @ BindingName::Local(_)) = base.as_ref() else {
                     return None;
                 };
-                if self.variable_types.get(source) != Some(&InterfaceType::UInt8Pointer)
+                if self.variable_types.get(source) != Some(&InterfaceType::UInt8.ptr())
                     || self.volatile_locals.contains(source)
                 {
                     return None;
@@ -15497,12 +14580,12 @@ impl Parser {
             (destination, CExpression::Variable(destination.clone())),
             (source, source_address),
         ];
-        let width = self.abi.size_and_alignment(InterfaceType::UInt8Pointer).0;
+        let width = self.abi.size_and_alignment(InterfaceType::UInt8.ptr()).0;
         let mut checks = Vec::new();
         for cursor in cursors {
             if is_parameter(cursor) {
-                // Pointer parameters have no addressable slot in the model.
-                // Require that the rest of the source never forms their address.
+                // This lowering omits an alias check for the cursor's own
+                // slot. Keep that optimization limited to value-only cursors.
                 self.value_only_parameters
                     .insert(cursor.clone(), "postfix copy cursor");
                 continue;
@@ -15511,8 +14594,7 @@ impl Parser {
                 expression: Box::new(CExpression::AddressOf(Box::new(CExpression::Variable(
                     cursor.clone(),
                 )))),
-                interface_type: InterfaceType::UInt8Pointer,
-                struct_name: None,
+                interface_type: InterfaceType::UInt8.ptr(),
                 struct_size: None,
                 pointee_volatile: false,
                 pointee_constant: false,
@@ -15653,7 +14735,7 @@ impl Parser {
             | CExpression::Int64Literal(_)
             | CExpression::UInt64Literal(_) => Some(Vec::new()),
             CExpression::Variable(name) => {
-                if self.variable_struct_values.contains_key(name) {
+                if self.variable_types.struct_value(name).is_some() {
                     return None;
                 }
                 let interface_type = self.variable_types.get(name).copied()?;
@@ -15732,7 +14814,6 @@ impl Parser {
                         origin: crate::kernel::StepOrigin::Value("the read before the call"),
                         interface_type: Some(interface_type),
                         pointee_constant,
-                        struct_name: None,
                     }),
                 ),
                 label: format!(
@@ -15779,7 +14860,6 @@ impl Parser {
                 increment,
                 prefix: result_is_updated,
                 interface_type,
-                struct_name,
                 pointee_constant,
                 ..
             } => {
@@ -15806,7 +14886,6 @@ impl Parser {
                         origin: crate::kernel::StepOrigin::Prior(name.source_name().to_owned()),
                         interface_type: Some(interface_type),
                         pointee_constant,
-                        struct_name,
                     },
                     None => CExpression::Variable(name.clone()),
                 };
@@ -15847,7 +14926,6 @@ impl Parser {
                     },
                 value,
                 interface_type,
-                struct_name,
                 pointee_constant,
                 ..
             } => {
@@ -15863,7 +14941,6 @@ impl Parser {
                     origin: crate::kernel::StepOrigin::Value("assignment"),
                     interface_type: Some(interface_type),
                     pointee_constant,
-                    struct_name: struct_name.clone(),
                 };
                 prefix.push(CStatement::StepValue {
                     aggregate_layout: None,
@@ -15897,7 +14974,6 @@ impl Parser {
                         origin: crate::kernel::StepOrigin::BuiltinConstantP,
                         interface_type: Some(InterfaceType::Int32),
                         pointee_constant: false,
-                        struct_name: None,
                     },
                 ))
             }
@@ -15918,7 +14994,7 @@ impl Parser {
                 prefix.extend(binding);
                 let return_struct_name = self
                     .function_declaration(&function_name)
-                    .and_then(|function| function.return_struct_name.clone());
+                    .and_then(|function| function.return_type.struct_name().map(str::to_owned));
                 if let Some(struct_name) = return_struct_name {
                     let layout = self.structs.get(&struct_name).cloned().ok_or_else(|| {
                         self.error_here(format!("unknown struct declaration `{struct_name}`"))
@@ -15943,9 +15019,8 @@ impl Parser {
                         CExpression::StepResult {
                             step: call,
                             origin: crate::kernel::StepOrigin::Call(function_name),
-                            interface_type: Some(InterfaceType::Int32),
+                            interface_type: Some(InterfaceType::struct_type(&struct_name)),
                             pointee_constant: false,
-                            struct_name: Some(struct_name),
                         },
                     ));
                 }
@@ -15953,24 +15028,19 @@ impl Parser {
                 // reads the term it returns by the call's number.
                 let call = self.next_call_result;
                 self.next_call_result = self.next_call_result.saturating_add(1);
-                let (interface_type, pointee_constant, struct_name) =
+                let (interface_type, pointee_constant) =
                     if let Some(function) = self.function_declaration_for_call(&function_name) {
-                        (
-                            Some(function.return_type),
-                            function.return_pointee_constant,
-                            function.return_pointer_struct_name.clone(),
-                        )
+                        (Some(function.return_type), function.return_pointee_constant)
                     } else if let Some(signature) = self
-                        .variable_function_pointers
-                        .get(&self.resolve_name(&function_name))
+                        .variable_types
+                        .callback(&self.resolve_name(&function_name))
                     {
                         (
                             Some(signature.return_type),
                             signature.return_pointee_constant,
-                            signature.return_struct_name.clone(),
                         )
                     } else {
-                        (None, false, None)
+                        (None, false)
                     };
                 prefix.push(CStatement::CallResult {
                     aggregate_layout: None,
@@ -15991,7 +15061,6 @@ impl Parser {
                         origin: crate::kernel::StepOrigin::Call(function_name),
                         interface_type,
                         pointee_constant,
-                        struct_name,
                     },
                 ))
             }
@@ -16004,7 +15073,6 @@ impl Parser {
             CExpression::Cast {
                 expression,
                 interface_type,
-                struct_name,
                 struct_size,
                 pointee_volatile,
                 pointee_constant,
@@ -16016,7 +15084,6 @@ impl Parser {
                     CExpression::Cast {
                         expression: Box::new(expression),
                         interface_type,
-                        struct_name,
                         struct_size,
                         pointee_volatile,
                         pointee_constant,
@@ -16071,9 +15138,8 @@ impl Parser {
                             origin: crate::kernel::StepOrigin::Operator(
                                 crate::kernel::OperatorKind::Ternary,
                             ),
-                            interface_type: Some(InterfaceType::Int32),
+                            interface_type: Some(InterfaceType::struct_type(&struct_name)),
                             pointee_constant: false,
-                            struct_name: Some(struct_name),
                         },
                     ));
                 }
@@ -16093,21 +15159,20 @@ impl Parser {
                 // both traceable and genuinely incompatible were rejected by
                 // parse-time validation; branches whose types are untraceable
                 // (a call to a function defined in another translation unit)
-                // keep the inherited scalar ABI slot.
+                // retain the branch value's type until the callee is known.
                 let interface_type = ternary_expression_type(
                     self.source_expression_type(&then_branch),
                     self.source_expression_type(&else_branch),
                     &then_branch,
                     &else_branch,
-                )
-                .unwrap_or(InterfaceType::Int32);
+                );
                 let step = self.next_call_result;
                 self.next_call_result = self.next_call_result.saturating_add(1);
                 let value = |expression| CStatement::StepValue {
                     aggregate_layout: None,
                     steps: vec![step],
                     expression,
-                    interface_type: Some(interface_type),
+                    interface_type,
                     pointee_constant: false,
                     site: CSite::NONE,
                 };
@@ -16128,9 +15193,8 @@ impl Parser {
                         origin: crate::kernel::StepOrigin::Operator(
                             crate::kernel::OperatorKind::Ternary,
                         ),
-                        interface_type: Some(interface_type),
+                        interface_type,
                         pointee_constant: false,
-                        struct_name: None,
                     },
                 ))
             }
@@ -16140,7 +15204,6 @@ impl Parser {
                 body,
                 value,
                 interface_type,
-                struct_name,
                 pointee_constant,
                 ..
             } => {
@@ -16161,7 +15224,6 @@ impl Parser {
                             CExpression::Cast {
                                 expression: Box::new(CExpression::Variable(name)),
                                 interface_type: decay_to_pointer(interface_type),
-                                struct_name: None,
                                 struct_size: None,
                                 pointee_volatile: false,
                                 pointee_constant: false,
@@ -16201,7 +15263,6 @@ impl Parser {
                         origin: crate::kernel::StepOrigin::Value("the statement expression"),
                         interface_type: Some(interface_type),
                         pointee_constant,
-                        struct_name,
                     },
                 ))
             }
@@ -16226,9 +15287,9 @@ impl Parser {
                 let literal_struct = match expression.as_ref() {
                     CExpression::StatementExpression {
                         aggregate_lvalue: true,
-                        struct_name,
+                        interface_type,
                         ..
-                    } => struct_name.clone(),
+                    } => interface_type.struct_name(),
                     _ => None,
                 };
                 let (prefix, expression) = self.lower_expression_calls(*expression)?;
@@ -16239,9 +15300,8 @@ impl Parser {
                 let address = if let Some(struct_name) = literal_struct {
                     CExpression::Cast {
                         expression: Box::new(address),
-                        interface_type: InterfaceType::Int32Pointer,
+                        interface_type: InterfaceType::struct_type(struct_name).ptr(),
                         struct_size: None,
-                        struct_name: Some(struct_name),
                         pointee_volatile: false,
                         pointee_constant: false,
                         explicit_qualification: false,
@@ -16287,7 +15347,6 @@ impl Parser {
             CExpression::SequentialRead {
                 target,
                 interface_type,
-                struct_name,
                 pointee_constant,
             } => {
                 let (prefix, target) = self.lower_expression_calls(*target)?;
@@ -16297,7 +15356,6 @@ impl Parser {
                         pointee_constant,
                         target: Box::new(target),
                         interface_type,
-                        struct_name,
                     },
                 ))
             }
@@ -16305,7 +15363,6 @@ impl Parser {
                 target,
                 value,
                 interface_type,
-                struct_name,
             } => {
                 // WRITE_ONCE is expression-valued in the Linux headers. Its
                 // value is evaluated once, as a value step read twice: by the
@@ -16323,7 +15380,6 @@ impl Parser {
                     origin: crate::kernel::StepOrigin::Value("WRITE_ONCE"),
                     interface_type: Some(interface_type),
                     pointee_constant,
-                    struct_name: struct_name.clone(),
                 };
                 prefix.push(CStatement::StepValue {
                     aggregate_layout: None,
@@ -16372,9 +15428,6 @@ impl Parser {
                 pointer,
                 field_type,
                 pointee_constant,
-                field_struct_name,
-                function_pointer_signature,
-                array_shape,
                 source,
                 access_class,
             } => {
@@ -16386,9 +15439,6 @@ impl Parser {
                         pointer: Box::new(pointer),
                         field_type,
                         pointee_constant,
-                        field_struct_name,
-                        function_pointer_signature,
-                        array_shape,
                         source,
                         access_class,
                     },
@@ -16519,11 +15569,8 @@ impl Parser {
             .insert((function_name.clone()).into(), function.clone());
         let call = self.next_call_result;
         self.next_call_result = self.next_call_result.saturating_add(1);
-        let (interface_type, pointee_constant, struct_name) = (
-            signature.return_type,
-            signature.return_pointee_constant,
-            signature.return_struct_name.clone(),
-        );
+        let (interface_type, pointee_constant) =
+            (signature.return_type, signature.return_pointee_constant);
         prefix.push(CStatement::CallResult {
             aggregate_layout: None,
             call,
@@ -16545,7 +15592,6 @@ impl Parser {
                 origin: crate::kernel::StepOrigin::Call(function_name),
                 interface_type: Some(interface_type),
                 pointee_constant,
-                struct_name,
             },
         ))
     }
@@ -16582,7 +15628,6 @@ impl Parser {
                 CExpression::Cast {
                     expression: Box::new(expression),
                     interface_type: InterfaceType::Int32,
-                    struct_name: None,
                     struct_size: None,
                     pointee_volatile: false,
                     pointee_constant: false,
@@ -16650,7 +15695,6 @@ impl Parser {
                 origin: crate::kernel::StepOrigin::Operator(kind),
                 interface_type: Some(InterfaceType::Int32),
                 pointee_constant: false,
-                struct_name: None,
             },
         ))
     }
@@ -16681,27 +15725,16 @@ impl Parser {
                 self.error_here("conditional aggregate branches must have the same struct type")
             );
         }
-        let common_type = ternary_expression_type(
-            self.source_expression_type(&then_branch),
-            self.source_expression_type(&else_branch),
-            &then_branch,
-            &else_branch,
-        );
+        let then_type = self.source_expression_type(&then_branch);
+        let else_type = self.source_expression_type(&else_branch);
+        let common_type = ternary_expression_type(then_type, else_type, &then_branch, &else_branch);
         if common_type.is_none()
-            && self.source_expression_type(&then_branch).is_some()
-            && self.source_expression_type(&else_branch).is_some()
-        {
-            return Err(self.error_here("conditional operator branches have incompatible types"));
-        }
-        // Pointers to different struct types share a kernel pointer type
-        // but are not compatible C types.
-        if let (Some(then_pointee), Some(else_pointee)) = (
-            self.struct_pointer_name(&then_branch),
-            self.struct_pointer_name(&else_branch),
-        ) && then_pointee != else_pointee
+            && let (Some(left), Some(right)) = (then_type, else_type)
         {
             return Err(self.error_here(format!(
-                "conditional operator branches have incompatible types `struct {then_pointee} *` and `struct {else_pointee} *`"
+                "conditional operator branches have incompatible types `{}` and `{}`",
+                left.c_spelling(),
+                right.c_spelling()
             )));
         }
         let then_branch = if let Some(common_type) = common_type {
@@ -16747,7 +15780,6 @@ impl Parser {
         CExpression::Cast {
             expression: Box::new(expression),
             interface_type: common_type,
-            struct_name: None,
             struct_size: None,
             pointee_volatile: false,
             pointee_constant: false,
@@ -16784,7 +15816,7 @@ impl Parser {
         let Some(parameter) = header.parameters.get(index) else {
             return;
         };
-        if parameter.interface_type != InterfaceType::VoidPointer
+        if parameter.interface_type != InterfaceType::Void.ptr()
             || !self
                 .source_expression_type(expression)
                 .is_some_and(|ty| decay_to_pointer(ty).is_object_pointer())
@@ -16793,8 +15825,7 @@ impl Parser {
         }
         *expression = CExpression::Cast {
             expression: Box::new(std::mem::replace(expression, CExpression::Void)),
-            interface_type: InterfaceType::UInt8Pointer,
-            struct_name: None,
+            interface_type: InterfaceType::UInt8.ptr(),
             struct_size: None,
             pointee_volatile: false,
             pointee_constant: parameter.pointee_is_constant(),
@@ -16882,10 +15913,11 @@ impl Parser {
                 ) => Some(InterfaceType::Int32),
                 // Preserve the address on either plain-char ABI. Only a plain
                 // char pointer (including array decay) selects the byte view.
-                Some(InterfaceType::CharPointer(_) | InterfaceType::CharArray(..))
-                    if !self.expression_pointee_is_volatile(&argument) =>
-                {
-                    Some(InterfaceType::UInt8Pointer)
+                Some(
+                    InterfaceType::Pointer(interned!(InterfaceType::Char(_)))
+                    | InterfaceType::Array(interned!(InterfaceType::Char(_)), _),
+                ) if !self.expression_pointee_is_volatile(&argument) => {
+                    Some(InterfaceType::UInt8.ptr())
                 }
                 Some(ty) if ty.is_c_integer() => Some(ty),
                 _ => None,
@@ -16912,7 +15944,6 @@ impl Parser {
                 argument = CExpression::Cast {
                     expression: Box::new(argument),
                     interface_type: promoted,
-                    struct_name: None,
                     struct_size: None,
                     pointee_volatile: false,
                     pointee_constant,
@@ -16942,10 +15973,7 @@ impl Parser {
             let argument_index = arguments.len();
             let mut expression = self.parse_expression_allow_direct_aggregate()?;
             if let Some(parameter) = function_name
-                .and_then(|name| {
-                    self.variable_function_pointers
-                        .get(&self.resolve_name(name))
-                })
+                .and_then(|name| self.variable_types.callback(&self.resolve_name(name)))
                 .and_then(|signature| signature.parameters.get(argument_index))
             {
                 self.reject_discarded_const_pointer(
@@ -16954,17 +15982,11 @@ impl Parser {
                     &mut expression,
                 )?;
             }
-            if let Some((parameter_type, struct_name, function_pointer_signature)) =
-                self.call_parameter_metadata(function_name, argument_index)
-            {
-                if let Some(signature) = function_pointer_signature.as_ref() {
+            if let Some(parameter_type) = self.call_parameter_type(function_name, argument_index) {
+                if let Some(signature) = parameter_type.callback() {
                     self.validate_function_pointer_value(signature, &expression)?;
-                } else if let Some(struct_name) = struct_name.as_ref() {
-                    self.validate_struct_pointer_assignment(
-                        Some(struct_name),
-                        Some(parameter_type),
-                        &mut expression,
-                    )?;
+                } else if parameter_type.base_type().struct_name().is_some() {
+                    self.validate_pointer_assignment(Some(parameter_type), &mut expression)?;
                 }
             }
             let known_scalar_parameter = function_name
@@ -17054,49 +16076,37 @@ impl Parser {
                 parameter.pointee_constant,
                 argument,
             )?;
-            let expected_struct = parameter.struct_name().map(str::to_owned);
-            self.validate_struct_pointer_assignment(
-                expected_struct.as_ref(),
-                Some(parameter.interface_type()),
-                argument,
-            )?;
+            self.validate_pointer_assignment(Some(parameter.interface_type()), argument)?;
         }
         Ok(arguments)
     }
 
-    fn call_parameter_metadata(
+    fn call_parameter_type(
         &self,
         function_name: Option<&str>,
         argument_index: usize,
-    ) -> Option<(InterfaceType, Option<String>, Option<CallbackInterface>)> {
+    ) -> Option<InterfaceType> {
         let function_name = function_name?;
         if let Some(signature) = self
-            .variable_function_pointers
-            .get(&self.resolve_name(function_name))
+            .variable_types
+            .callback(&self.resolve_name(function_name))
         {
-            return signature.parameters.get(argument_index).map(|parameter| {
-                (
-                    parameter.interface_type,
-                    parameter.struct_name.clone(),
-                    None,
-                )
-            });
+            return signature
+                .parameters
+                .get(argument_index)
+                .map(|p| p.interface_type);
         }
-        self.function_declarations
-            .get(function_name)
-            .and_then(|function| function.parameters.get(argument_index))
-            .map(|parameter| {
-                (
-                    parameter.interface_type,
-                    parameter.struct_name.clone(),
-                    parameter.function_pointer_signature.clone(),
-                )
-            })
+        let parameter = self
+            .function_declarations
+            .get(function_name)?
+            .parameters
+            .get(argument_index)?;
+        Some(parameter.interface_type)
     }
 
     fn call_return_pointee_is_constant(&self, name: &str) -> bool {
-        self.variable_function_pointers
-            .get(&self.resolve_name(name))
+        self.variable_types
+            .callback(&self.resolve_name(name))
             .map_or_else(
                 || {
                     self.function_declaration_for_call(name)
@@ -17108,7 +16118,7 @@ impl Parser {
 
     fn function_pointer_signature(&self, expression: &CExpression) -> Option<CallbackInterface> {
         match expression {
-            CExpression::Variable(name) => self.variable_function_pointers.get(name).cloned(),
+            CExpression::Variable(name) => self.variable_types.callback(name).cloned(),
             CExpression::FunctionAddress(name) => self
                 .function_declarations
                 .get(name)
@@ -17123,14 +16133,11 @@ impl Parser {
                 (then_signature == else_signature).then_some(then_signature)
             }
             CExpression::Cast { expression, .. } => self.function_pointer_signature(expression),
-            CExpression::StatementExpression {
-                function_pointer_signature: Some(signature),
+            CExpression::StatementExpression { interface_type, .. }
+            | CExpression::Field {
+                field_type: interface_type,
                 ..
-            } => Some(signature.clone()),
-            CExpression::Field {
-                function_pointer_signature: Some(signature),
-                ..
-            } => Some(signature.clone()),
+            } => interface_type.callback().cloned(),
             _ => None,
         }
     }
@@ -17171,7 +16178,7 @@ impl Parser {
         target: &BindingName,
         expression: &CExpression,
     ) -> Result<(), CSyntaxError> {
-        let Some(expected) = self.variable_function_pointers.get(target) else {
+        let Some(expected) = self.variable_types.callback(target) else {
             return Ok(());
         };
         self.validate_function_pointer_value(expected, expression)
@@ -17329,7 +16336,19 @@ impl Parser {
                 Some(Token::Plus) => {
                     self.position += 1;
                     let right = self.parse_multiply()?;
-                    self.scale_struct_pointer_arithmetic(expression, right, CExpression::Add)?
+                    if self
+                        .source_expression_type(&expression)
+                        .is_some_and(InterfaceType::is_c_integer)
+                        && self.struct_pointer_name(&right).is_some()
+                    {
+                        self.scale_struct_pointer_arithmetic(
+                            right,
+                            expression,
+                            |pointer, offset| CExpression::Add(offset, pointer),
+                        )?
+                    } else {
+                        self.scale_struct_pointer_arithmetic(expression, right, CExpression::Add)?
+                    }
                 }
                 Some(Token::Minus) => {
                     self.position += 1;
@@ -17350,41 +16369,37 @@ impl Parser {
         offset: CExpression,
         constructor: fn(Box<CExpression>, Box<CExpression>) -> CExpression,
     ) -> Result<CExpression, CSyntaxError> {
-        let Some(struct_name) = self.struct_pointer_name(&pointer) else {
+        let result_type = self.source_expression_type(&pointer).map(decay_to_pointer);
+        let Some(InterfaceType::Struct(tag)) = result_type.and_then(InterfaceType::pointee) else {
             return Ok(constructor(Box::new(pointer), Box::new(offset)));
         };
-        let result_type = self
-            .source_expression_type(&pointer)
-            .filter(|ty| ty.is_pointer());
+        let struct_name = tag.name();
+        let pointee_volatile = self.expression_pointee_is_volatile(&pointer);
         let pointee_constant = self.expression_pointee_is_constant(&pointer);
         let element_width = self
             .structs
-            .get(&struct_name)
-            .ok_or_else(|| self.error_here("pointer arithmetic requires a complete struct layout"))?
+            .get(struct_name)
+            .ok_or_else(|| self.error_here(format!("pointer arithmetic requires a complete struct layout, got incomplete struct `{struct_name}`")))?
             .size_bytes();
         let byte_pointer = CExpression::Cast {
             expression: Box::new(pointer),
-            interface_type: InterfaceType::UInt8Pointer,
-            struct_name: None,
+            interface_type: InterfaceType::UInt8.ptr(),
             struct_size: None,
-            pointee_volatile: false,
+            pointee_volatile,
             pointee_constant,
             explicit_qualification: false,
         };
         let byte_offset = widened_stride(offset, element_width);
         let expression = constructor(Box::new(byte_pointer), Box::new(byte_offset));
-        Ok(if let Some(interface_type) = result_type {
-            CExpression::Cast {
-                expression: Box::new(expression),
-                interface_type,
-                struct_size: None,
-                struct_name: Some(struct_name),
-                pointee_volatile: false,
-                pointee_constant,
-                explicit_qualification: false,
-            }
-        } else {
-            expression
+        // A byte address implements scaling. Its source result still points
+        // to the same record, including when the operand was an array.
+        Ok(CExpression::Cast {
+            expression: Box::new(expression),
+            interface_type: InterfaceType::Struct(tag).ptr(),
+            struct_size: None,
+            pointee_volatile,
+            pointee_constant,
+            explicit_qualification: false,
         })
     }
 
@@ -17470,8 +16485,11 @@ impl Parser {
         self.position += 1;
         let parsed_type = self.parse_type()?;
         if self.peek() == Some(&Token::LBracket) {
-            let (interface_type, shape, incomplete) = self.parse_local_array_shape(&parsed_type)?;
-            if shape.is_some_and(|shape| shape.len() != 1) {
+            let (interface_type, incomplete) = self.parse_local_array_shape(&parsed_type)?;
+            if interface_type
+                .array_element_type()
+                .is_some_and(|ty| ty.array_length().is_some())
+            {
                 return Err(self.error_here("array compound literals require one dimension"));
             }
             self.expect(Token::RParen)?;
@@ -17498,23 +16516,21 @@ impl Parser {
                 "qualified pointer cast destinations are not supported; cast qualification cannot be discarded",
             ));
         }
-        let (interface_type, struct_name) = match (
-            parsed_type.interface_type,
-            parsed_type.struct_name,
-            parsed_type.union_name,
-        ) {
-            (ty, None, None) if is_non_bool_integer_type(ty) => (ty, None),
-            (InterfaceType::Float32 | InterfaceType::Float64, None, None) => {
-                (parsed_type.interface_type, None)
-            }
-            // An object pointer target: the kernel accepts only a 64-bit
-            // integer whose value carries pointer provenance, or zero.
-            (interface_type, struct_name, None)
-                if interface_type.is_pointer()
-                    && !matches!(interface_type, InterfaceType::FunctionPointer(_)) =>
-            {
-                (interface_type, struct_name)
-            }
+        let interface_type = parsed_type.interface_type;
+        match interface_type {
+            InterfaceType::Int8
+            | InterfaceType::Int16
+            | InterfaceType::Int32
+            | InterfaceType::Char(_)
+            | InterfaceType::UInt8
+            | InterfaceType::UInt16
+            | InterfaceType::UInt32
+            | InterfaceType::Int64(_)
+            | InterfaceType::UInt64(_)
+            | InterfaceType::Float32
+            | InterfaceType::Float64 => (),
+            pointer
+                if pointer.is_object_pointer() && pointer.base_type().union_name().is_none() => {}
             _ => {
                 return Err(self.error_at_previous(
                     "casts support only modeled scalar integer or floating-point values, or object pointer types",
@@ -17522,21 +16538,18 @@ impl Parser {
             }
         };
         let mut expression = self.parse_unary()?;
-        self.validate_pointer_cast(
-            interface_type,
-            struct_name.as_deref(),
-            &expression,
-            &cast_position,
-        )?;
+        self.validate_pointer_cast(interface_type, &expression, &cast_position)?;
         convert_integer_constant(interface_type, &mut expression);
         // A cast to the operand's own struct type is not a conversion.
-        let struct_size = (self.struct_pointer_name(&expression) != struct_name)
-            .then(|| self.struct_pointer_target_size(interface_type, struct_name.as_deref()))
-            .flatten();
+        let struct_size = (self.struct_pointer_name(&expression).as_deref()
+            != interface_type
+                .pointee()
+                .and_then(InterfaceType::struct_name))
+        .then(|| self.struct_pointer_target_size(interface_type))
+        .flatten();
         Ok(CExpression::Cast {
             expression: Box::new(expression),
             interface_type,
-            struct_name,
             struct_size,
             pointee_volatile: volatile_pointer_object_cast,
             pointee_constant: parsed_type.pointee_constant,
@@ -17545,14 +16558,10 @@ impl Parser {
     }
 
     /// `sizeof` the struct a one-level `struct T *` cast target points to.
-    fn struct_pointer_target_size(
-        &self,
-        interface_type: InterfaceType,
-        struct_name: Option<&str>,
-    ) -> Option<u32> {
-        (interface_type == InterfaceType::Int32Pointer)
-            .then(|| self.structs.get(struct_name?).map(RecordLayout::size_bytes))
-            .flatten()
+    fn struct_pointer_target_size(&self, interface_type: InterfaceType) -> Option<u32> {
+        self.structs
+            .get(interface_type.pointee()?.struct_name()?)
+            .map(RecordLayout::size_bytes)
     }
 
     fn parse_unary(&mut self) -> Result<CExpression, CSyntaxError> {
@@ -17727,32 +16736,27 @@ impl Parser {
                 let [target] = arguments else {
                     return Err(wrong_arity(1));
                 };
-                let (interface_type, struct_name) =
-                    self.sequential_access_target(target, source_name, position.clone())?;
+                let interface_type = self.sequential_access_target(target, source_name, position.clone())?;
                 Ok(Some(CExpression::SequentialRead {
                     pointee_constant: self.expression_pointee_is_constant(target),
                     target: Box::new(target.clone()),
                     interface_type,
-                    struct_name,
                 }))
             }
             "WRITE_ONCE" => {
                 let [target, value] = arguments else {
                     return Err(wrong_arity(2));
                 };
-                let (interface_type, struct_name) =
-                    self.sequential_access_target(target, source_name, position.clone())?;
+                let interface_type = self.sequential_access_target(target, source_name, position.clone())?;
                 let value = self.validate_sequential_store_value(
                     target,
                     value,
                     interface_type,
-                    struct_name.as_deref(),
                 )?;
                 Ok(Some(CExpression::SequentialWrite {
                     target: Box::new(target.clone()),
                     value: Box::new(value),
                     interface_type,
-                    struct_name,
                 }))
             }
             "likely" | "unlikely" => {
@@ -17812,7 +16816,7 @@ impl Parser {
         target: &CExpression,
         primitive: &str,
         position: Option<SourcePosition>,
-    ) -> Result<(InterfaceType, Option<String>), CSyntaxError> {
+    ) -> Result<InterfaceType, CSyntaxError> {
         if !matches!(
             target,
             CExpression::Variable(_)
@@ -17847,13 +16851,7 @@ impl Parser {
                 ),
             ));
         }
-        let struct_name = if interface_type.is_object_pointer() {
-            self.struct_pointer_name(target)
-                .or_else(|| self.struct_pointer_pointer_name(target))
-        } else {
-            None
-        };
-        Ok((interface_type, struct_name))
+        Ok(interface_type)
     }
 
     fn validate_sequential_store_value(
@@ -17861,7 +16859,6 @@ impl Parser {
         target: &CExpression,
         value: &CExpression,
         interface_type: InterfaceType,
-        struct_name: Option<&str>,
     ) -> Result<CExpression, CSyntaxError> {
         self.reject_constant_lvalue_write(target)?;
         let mut value = value.clone();
@@ -17870,14 +16867,7 @@ impl Parser {
             self.expression_pointee_is_constant(target),
             &mut value,
         )?;
-        if let Some(struct_name) = struct_name {
-            let expected_struct = struct_name.to_string();
-            self.validate_struct_pointer_assignment(
-                Some(&expected_struct),
-                Some(interface_type),
-                &mut value,
-            )?;
-        }
+        self.validate_pointer_assignment(Some(interface_type), &mut value)?;
         Ok(value)
     }
 
@@ -17928,13 +16918,11 @@ impl Parser {
                 }
                 let target = &arguments[0];
                 let value = &arguments[1];
-                let (interface_type, struct_name) =
-                    self.sequential_access_target(target, source_name, None)?;
+                let interface_type = self.sequential_access_target(target, source_name, None)?;
                 let value = self.validate_sequential_store_value(
                     target,
                     value,
                     interface_type,
-                    struct_name.as_deref(),
                 )?;
                 Ok(Some(CStatement::SequentialStore {
                     target: target.clone(),
@@ -17977,8 +16965,11 @@ impl Parser {
             )
         })?;
         if !interface_type.is_supported_static_scalar()
-            || matches!(interface_type, InterfaceType::FunctionPointer(_))
-            || self.variable_struct_values.contains_key(&name)
+            || matches!(
+                interface_type,
+                InterfaceType::Pointer(interned!(InterfaceType::Function(_)))
+            )
+            || self.variable_types.struct_value(&name).is_some()
         {
             return Err(self.error_at_position(
                 position,
@@ -17986,7 +16977,6 @@ impl Parser {
             ));
         }
         Ok(CExpression::ScalarUpdate {
-            struct_name: self.variable_structs.get(&name).cloned(),
             pointee_constant: self.variable_pointee_is_constant(&name),
             volatile_access: self.volatile_locals.contains(&name),
             name,
@@ -18015,7 +17005,10 @@ impl Parser {
         allow_updates: bool,
     ) -> Result<CExpression, CSyntaxError> {
         if let CExpression::Variable(name) = &expression
-            && let Some(row) = self.local_row_pointers.get(name).copied()
+            && let Some(row) = self.variable_types.row_type(name)
+            // An incomplete external array has a row pointer on decay,
+            // but its source subscripts still select the whole array.
+            && !name.named().is_some_and(|source| self.global_arrays.contains_key(source))
         {
             expression = self.parse_row_pointer_access(name.clone(), row)?;
         }
@@ -18033,10 +17026,8 @@ impl Parser {
                 Some(Token::LParen) => {
                     let call_position =
                         self.positions.get(self.position.saturating_sub(1)).cloned();
-                    if let CExpression::Field {
-                        function_pointer_signature: Some(signature),
-                        ..
-                    } = &expression
+                    if let CExpression::Field { field_type, .. } = &expression
+                        && let Some(signature) = field_type.callback()
                     {
                         let signature = signature.clone();
                         let arguments = self.parse_function_pointer_call_arguments(&signature)?;
@@ -18117,36 +17108,27 @@ impl Parser {
                     self.position += 1;
                     let first_index = self.parse_expression()?;
                     self.expect(Token::RBracket)?;
-                    if let Some((struct_name, element_width, shape)) =
-                        self.struct_array_field_info(&expression)
+                    if let CExpression::Field { field_type, .. } = &expression
+                        && let Some(cell) = field_type.array_leaf_type()
                     {
-                        let indexes = self.parse_array_indices(
+                        let record = cell.struct_name().is_some();
+                        let offset = self.parse_array_offset(
                             first_index,
-                            shape.len(),
-                            true,
-                            format_args!("struct array field"),
+                            field_type.to_kernel_type(),
+                            record,
+                            || {
+                                if record {
+                                    "struct array field".into()
+                                } else {
+                                    "scalar array field".into()
+                                }
+                            },
                         )?;
-                        let offset = flatten_array_indices(indexes, shape, false);
-                        let struct_name = struct_name.to_owned();
-                        let stride = widened_stride(offset, element_width);
-                        expression = CExpression::AggregateAddress {
-                            pointer: Box::new(CExpression::Add(
-                                Box::new(expression),
-                                Box::new(stride),
-                            )),
-                            struct_name,
+                        expression = if record {
+                            self.index_object(expression, offset)?
+                        } else {
+                            self.index_expression(expression, offset)
                         };
-                        continue;
-                    }
-                    if let Some(shape) = Self::scalar_array_field_shape(&expression) {
-                        let indexes = self.parse_array_indices(
-                            first_index,
-                            shape.len(),
-                            false,
-                            format_args!("scalar array field"),
-                        )?;
-                        let offset = flatten_array_indices(indexes, shape, false);
-                        expression = self.index_expression(expression, offset);
                         continue;
                     }
                     let incomplete_array = match &expression {
@@ -18163,105 +17145,54 @@ impl Parser {
                         }
                         _ => None,
                     };
-                    if let Some(name) = incomplete_array {
+                    if incomplete_array.is_some() {
                         if self.peek() == Some(&Token::LBracket) {
                             return Err(self.error_here(
                                 "multidimensional file-scope arrays are not supported yet",
                             ));
                         }
-                        let struct_array = self.variable_structs.contains_key(&name);
-                        expression = self.index_expression(expression, first_index);
-                        if struct_array && self.peek() != Some(&Token::Dot) {
-                            return Err(self.error_here(
-                                "array of struct values are only supported through field access",
-                            ));
-                        }
+                        expression = self.index_object(expression, first_index)?;
                         continue;
                     }
-                    if let CExpression::Variable(name) = &expression
-                        && let Some(shape) = self.variable_array_shapes.get(name).cloned()
+                    let index = if let CExpression::Variable(name) = &expression
+                        && let Some(ty) = self.variable_types.get(name).copied()
+                        && let Some(element) = ty.subscript_type()
+                        && (element.array_length().is_some()
+                            || (ty.array_length().is_some()
+                                && (element.struct_name().is_some()
+                                    || name.static_id().is_some()
+                                    || name.named().is_some())))
                     {
-                        let indexes = self.parse_array_indices(
-                            first_index,
-                            shape.len(),
-                            false,
-                            format_args!("array `{name}`"),
-                        )?;
-                        let unbounded_outer = self.incomplete_array_names.contains(name)
-                            || name
-                                .named()
-                                .and_then(|name| self.global_arrays.get(name))
-                                .is_some_and(CGlobalArray::is_incomplete);
-                        let offset = flatten_array_indices(indexes, &shape, unbounded_outer);
-                        let struct_array = self.variable_structs.contains_key(name);
-                        let offset = if struct_array {
-                            let struct_name = self
-                                .variable_structs
-                                .get(name)
-                                .expect("struct array has a struct name");
-                            let element_width = self
-                                .structs
-                                .get(struct_name)
-                                .expect("struct array has a declaration")
-                                .size_bytes();
-                            widened_stride(offset, element_width)
+                        // During inference of an automatic bound and for
+                        // extern T a[][n], only the row bound is known.
+                        let array_type = if self.incomplete_array_names.contains(name) {
+                            element.ptr()
                         } else {
-                            offset
+                            ty
                         };
-                        expression = self.index_expression(expression, offset);
-                        if struct_array && self.peek() != Some(&Token::Dot) {
-                            return Err(self.error_here(
-                                "array of struct values are only supported through field access",
-                            ));
-                        }
+                        self.parse_array_offset(
+                            first_index,
+                            array_type.to_kernel_type(),
+                            false,
+                            || format!("array `{name}`"),
+                        )?
                     } else {
-                        let heap_struct = self.struct_pointer_name(&expression);
-                        if let Some(struct_name) = heap_struct {
-                            let element_width = self
-                                .structs
-                                .get(&struct_name)
-                                .ok_or_else(|| {
-                                    self.error_here(format!(
-                                        "cannot index incomplete struct `{struct_name}`"
-                                    ))
-                                })?
-                                .size_bytes();
-                            let byte_pointer = CExpression::Cast {
-                                expression: Box::new(expression),
-                                interface_type: InterfaceType::UInt8Pointer,
-                                struct_name: None,
-                                struct_size: None,
-                                pointee_volatile: false,
-                                pointee_constant: false,
-                                explicit_qualification: false,
-                            };
-                            let offset = widened_stride(first_index, element_width);
-                            expression = self.index_expression(byte_pointer, offset);
-                            if self.peek() != Some(&Token::Dot) {
-                                return Err(self.error_here(
-                                    "array of struct values are only supported through field access",
-                                ));
-                            }
-                        } else {
-                            expression = self.index_expression(expression, first_index);
-                        }
-                    }
+                        first_index
+                    };
+                    expression = self.index_object(expression, index)?;
                 }
                 Some(Token::Dot) | Some(Token::Arrow) => {
                     let dot = self.peek() == Some(&Token::Dot);
+                    let union_base = match &expression {
+                        CExpression::UnionAddress { union_name, .. } => Some(union_name.clone()),
+                        _ => None,
+                    };
                     self.position += 1;
                     let field_position = self.here();
                     let field_name = self.expect_ident("field name")?;
-                    expression = if dot {
+                    let (pointer, field_type, pointee_constant, access_class) = if dot {
                         let struct_value = matches!(
-                            &expression,
-                            CExpression::Variable(name)
-                                if self.variable_struct_values.contains_key(name)
-                                    || (self.variable_structs.contains_key(name)
-                                        && matches!(
-                                            self.variable_types.get(name),
-                                            Some(InterfaceType::UInt8Array(_))
-                                        ))
+                            &expression, CExpression::Variable(name) if self.variable_types.struct_value(name).is_some()
                         );
                         let aggregate_result =
                             matches!(
@@ -18276,92 +17207,83 @@ impl Parser {
                             || aggregate_result
                             || matches!(&expression, CExpression::UnionAddress { .. })
                         {
-                            self.resolve_field_access(expression, &field_name, dot)?
+                            self.resolve_field_access(&expression, &field_name, dot)?
                         } else {
-                            self.resolve_array_struct_field_access(expression, &field_name)?
+                            self.resolve_array_struct_field_access(&expression, &field_name)?
                         }
                     } else {
-                        self.resolve_field_access(expression, &field_name, dot)?
+                        self.resolve_field_access(&expression, &field_name, dot)?
                     };
-                    // Aggregate selections consume an ordinal too, even though
-                    // only a scalar field stores its source. Union members do neither.
-                    if !matches!(expression, CExpression::UnionField { .. }) {
-                        let source = self.mint_field_source_id(field_name, field_position);
-                        if let CExpression::Field { source: slot, .. } = &mut expression {
-                            *slot = source;
+                    expression = if let Some(union_name) = union_base {
+                        CExpression::UnionField {
+                            pointer: Box::new(pointer),
+                            field_type,
+                            union_name,
+                            pointee_constant,
                         }
-                    }
+                    } else {
+                        field_expression(
+                            pointer,
+                            field_type,
+                            self.mint_field_source_id(field_name, field_position),
+                            pointee_constant,
+                            access_class,
+                        )
+                    };
                 }
                 _ => return Ok(expression),
             }
         }
     }
 
-    /// Scalar arrays leave extra subscripts for the element (e.g. a string).
-    /// Embedded struct arrays require the entire subscript chain to match.
-    fn parse_array_indices(
+    fn parse_array_offset(
         &mut self,
         first: CExpression,
-        rank: usize,
+        ty: crate::kernel::ProgramType,
         consume_all: bool,
-        description: std::fmt::Arguments<'_>,
-    ) -> Result<Vec<CExpression>, CSyntaxError> {
+        subject: impl FnOnce() -> String,
+    ) -> Result<CExpression, CSyntaxError> {
+        let strides = ty
+            .index_strides()
+            .ok_or_else(|| self.error_here("array stride overflow"))?;
         let mut indexes = vec![first];
-        while (consume_all || indexes.len() < rank) && self.peek() == Some(&Token::LBracket) {
+        while (consume_all || indexes.len() < strides.len())
+            && self.peek() == Some(&Token::LBracket)
+        {
             self.position += 1;
             indexes.push(self.parse_expression()?);
             self.expect(Token::RBracket)?;
         }
-        if indexes.len() != rank {
+        if indexes.len() != strides.len() {
             return Err(self.error_here(format!(
-                "multidimensional {description} requires {rank} indices, got {}",
+                "multidimensional {} requires {} indices, got {}",
+                subject(),
+                strides.len(),
                 indexes.len()
             )));
         }
-        Ok(indexes)
+        Ok(flatten_array_indices(indexes, ty, strides))
     }
 
-    fn struct_array_field_info<'a>(
+    fn index_object(
         &self,
-        expression: &'a CExpression,
-    ) -> Option<(&'a str, u32, &'a [u32])> {
-        let CExpression::Field {
-            field_type: InterfaceType::UInt8Array(_),
-            field_struct_name: Some(struct_name),
-            array_shape: Some(shape),
-            ..
-        } = expression
-        else {
-            return None;
+        base: CExpression,
+        index: CExpression,
+    ) -> Result<CExpression, CSyntaxError> {
+        let Some(struct_name) = self.struct_pointer_name(&base) else {
+            return Ok(self.index_expression(base, index));
         };
-        Some((
-            struct_name,
-            self.structs.get(struct_name)?.size_bytes(),
-            shape,
-        ))
-    }
-
-    fn scalar_array_field_shape(expression: &CExpression) -> Option<&[u32]> {
-        let CExpression::Field {
-            field_type,
-            field_struct_name,
-            array_shape,
-            ..
-        } = expression
-        else {
-            return None;
-        };
-        let (_, length) = scalar_array_field(field_type)?;
-        if field_struct_name.is_some()
-            && !matches!(field_type, InterfaceType::PointerArray(_, _, _))
-        {
-            return None;
+        if self.peek() != Some(&Token::Dot) {
+            return Err(
+                self.error_here("array of struct values are only supported through field access")
+            );
         }
-        Some(
-            array_shape
-                .as_deref()
-                .unwrap_or(std::slice::from_ref(length)),
-        )
+        let base = self.linearized_array_base(base);
+        let pointer = self.scale_struct_pointer_arithmetic(base, index, CExpression::Add)?;
+        Ok(CExpression::AggregateAddress {
+            pointer: Box::new(pointer),
+            struct_name,
+        })
     }
 
     fn expression_is_float(&self, expression: &CExpression) -> bool {
@@ -18476,274 +17398,60 @@ impl Parser {
             _ => None,
         };
         matches!(
-            interface_type,
-            Some(
-                InterfaceType::Float32Pointer
-                    | InterfaceType::Float64Pointer
-                    | InterfaceType::Float32Array(_)
-                    | InterfaceType::Float64Array(_)
-            )
+            interface_type.and_then(InterfaceType::subscript_type),
+            Some(InterfaceType::Float32 | InterfaceType::Float64)
         )
     }
 
     fn struct_pointer_name(&self, expression: &CExpression) -> Option<String> {
-        match expression {
-            CExpression::Assignment {
-                interface_type,
-                struct_name,
-                ..
-            }
-            | CExpression::ScalarUpdate {
-                interface_type,
-                struct_name,
-                ..
-            } if interface_type.is_object_pointer()
-                && !interface_type
-                    .pointee_type()
-                    .is_some_and(InterfaceType::is_pointer) =>
-            {
-                struct_name.clone()
-            }
-            CExpression::StepResult { struct_name, .. } => struct_name.clone(),
-            CExpression::Variable(name)
-                if matches!(
-                    self.variable_types.get(name),
-                    Some(
-                        InterfaceType::Int32Pointer
-                            | InterfaceType::UInt8Pointer
-                            | InterfaceType::UInt8Array(_)
-                    )
-                ) =>
-            {
-                self.variable_structs.get(name).cloned()
-            }
-            CExpression::Call { function_name, .. } => self
-                .function_declaration_for_call(function_name)
-                .map(|function| function.return_pointer_struct_name.clone())
-                .or_else(|| {
-                    self.variable_function_pointers
-                        .get(&self.resolve_name(function_name))
-                        .map(|signature| signature.return_struct_name.clone())
-                })
-                .flatten(),
-            CExpression::IndirectCall { signature, .. } => signature.return_struct_name.clone(),
-            CExpression::Assignment { struct_name, .. }
-            | CExpression::ScalarUpdate { struct_name, .. } => struct_name.clone(),
-            CExpression::StatementExpression {
-                interface_type: InterfaceType::Int32Pointer | InterfaceType::UInt8Pointer,
-                struct_name,
-                ..
-            } => struct_name.clone(),
-            CExpression::Field {
-                field_type: InterfaceType::Int32Pointer | InterfaceType::UInt8Pointer,
-                field_struct_name: Some(struct_name),
-                ..
-            } => Some(struct_name.clone()),
-            CExpression::Index(base, _, _) => match base.as_ref() {
-                CExpression::Field {
-                    field_type: InterfaceType::PointerArray(_, _, _),
-                    field_struct_name: Some(struct_name),
-                    ..
-                } => Some(struct_name.clone()),
-                CExpression::Variable(name)
-                    if matches!(
-                        self.variable_types.get(name),
-                        Some(InterfaceType::PointerArray(_, _, _))
-                    ) =>
-                {
-                    self.variable_structs.get(name).cloned()
-                }
-                _ => None,
-            },
-            CExpression::Load(pointer, _) => self.struct_pointer_pointer_name(pointer),
-            CExpression::SequentialRead { struct_name, .. }
-            | CExpression::SequentialWrite { struct_name, .. } => struct_name.clone(),
-            CExpression::AddressOf(target) => match target.as_ref() {
-                CExpression::AggregateAddress { struct_name, .. } => Some(struct_name.clone()),
-                CExpression::StatementExpression {
-                    aggregate_lvalue: true,
-                    ..
-                } => self.aggregate_struct_name(target),
-                CExpression::Variable(name) => self.variable_struct_values.get(name).cloned(),
-                _ => None,
-            },
-            // The tag names what a one-level struct pointer points to. A cast
-            // to `struct T **` points to a pointer cell, not to a struct.
-            CExpression::Cast {
-                struct_name: Some(struct_name),
-                interface_type,
-                ..
-            } if !interface_type
-                .pointee_type()
-                .is_some_and(InterfaceType::is_pointer) =>
-            {
-                Some(struct_name.clone())
-            }
-            CExpression::Cast { interface_type, .. }
-                if interface_type
-                    .pointee_type()
-                    .is_some_and(InterfaceType::is_pointer) =>
-            {
-                None
-            }
-            // A cast to another pointer type keeps the struct identity of
-            // the pointer underneath; a cast to an integer does not, so an
-            // `(unsigned long)p + 1` is integer arithmetic, not scaled
-            // struct-pointer arithmetic.
-            CExpression::Cast {
-                expression,
-                interface_type,
-                ..
-            } if interface_type.is_pointer() => self.struct_pointer_name(expression),
-            CExpression::Add(left, _) | CExpression::Subtract(left, _) => {
-                self.struct_pointer_name(left)
-            }
-            // `parse_conditional` has already required the two branches to
-            // agree, with a null pointer constant taking the other's type.
-            CExpression::Ternary {
-                then_branch,
-                else_branch,
-                ..
-            } => {
-                if is_null_pointer_constant(then_branch) {
-                    self.struct_pointer_name(else_branch)
-                } else {
-                    self.struct_pointer_name(then_branch)
-                }
-            }
-            _ => None,
-        }
+        let ty = self.source_expression_type(expression)?;
+        ty.indexed_leaf_type()?.struct_name().map(str::to_owned)
     }
 
-    fn struct_pointer_pointer_name(&self, expression: &CExpression) -> Option<String> {
-        match expression {
-            CExpression::StepResult { struct_name, .. } => struct_name.clone(),
-            CExpression::Variable(name)
-                if self
-                    .variable_types
-                    .get(name)
-                    .is_some_and(|ty| ty.is_numeric_pointer_pointer()) =>
-            {
-                self.variable_structs.get(name).cloned()
-            }
-            CExpression::Call { function_name, .. } => self
-                .function_declaration_for_call(function_name)
-                .map(|function| function.return_pointer_struct_name.clone())
-                .or_else(|| {
-                    self.variable_function_pointers
-                        .get(&self.resolve_name(function_name))
-                        .map(|signature| signature.return_struct_name.clone())
-                })
-                .flatten(),
-            CExpression::IndirectCall { signature, .. } => signature.return_struct_name.clone(),
-            CExpression::Assignment { struct_name, .. }
-            | CExpression::ScalarUpdate { struct_name, .. } => struct_name.clone(),
-            CExpression::StatementExpression {
-                interface_type,
-                struct_name,
-                ..
-            } if interface_type.is_numeric_pointer_pointer() => struct_name.clone(),
-            CExpression::Field {
-                field_type,
-                field_struct_name: Some(struct_name),
-                ..
-            } if field_type.is_numeric_pointer_pointer() => Some(struct_name.clone()),
-            CExpression::AddressOf(target) => match target.as_ref() {
-                CExpression::Variable(name)
-                    if matches!(
-                        self.variable_types.get(name),
-                        Some(InterfaceType::Int32Pointer | InterfaceType::UInt8Pointer)
-                    ) =>
-                {
-                    self.variable_structs.get(name).cloned()
-                }
-                CExpression::Field {
-                    field_type: InterfaceType::Int32Pointer | InterfaceType::UInt8Pointer,
-                    field_struct_name: Some(struct_name),
-                    ..
-                } => Some(struct_name.clone()),
-                CExpression::Load(_, _) => self.struct_pointer_name(target),
-                _ => None,
-            },
-            CExpression::SequentialRead { struct_name, .. }
-            | CExpression::SequentialWrite { struct_name, .. } => struct_name.clone(),
-            CExpression::Cast {
-                struct_name: Some(struct_name),
-                interface_type,
-                ..
-            } if interface_type
-                .pointee_type()
-                .is_some_and(InterfaceType::is_pointer) =>
-            {
-                Some(struct_name.clone())
-            }
-            CExpression::Cast { expression, .. } => self.struct_pointer_pointer_name(expression),
-            CExpression::Add(left, _) | CExpression::Subtract(left, _) => {
-                self.struct_pointer_pointer_name(left)
-            }
-            _ => None,
-        }
-    }
-
-    fn validate_struct_pointer_value(
+    /// Check the entire declared type, including every intermediate pointer
+    /// cell. A store through a dereference has the type of that lvalue.
+    fn validate_record_pointer_value(
         &self,
-        expected_struct: &str,
+        expected: InterfaceType,
         expression: &CExpression,
     ) -> Result<(), CSyntaxError> {
-        if matches!(expression, CExpression::Int32Literal(0)) {
+        if !expected.is_pointer()
+            || !matches!(
+                expected.base_type(),
+                InterfaceType::Struct(_) | InterfaceType::Union(_)
+            )
+            || matches!(expression, CExpression::Int32Literal(0))
+        {
             return Ok(());
         }
-        // C permits assignment from an object-erased void pointer to an
-        // object pointer without an explicit cast (C11 6.3.2.3).
-        if self.source_expression_type(expression) == Some(InterfaceType::VoidPointer) {
+        let Some(actual) = self
+            .source_expression_type(expression)
+            .map(decay_to_pointer)
+        else {
+            return Err(self.error_here(format!("expected `{}`", expected.c_spelling())));
+        };
+        if actual == expected || actual == InterfaceType::Void.ptr() {
             return Ok(());
         }
-        match self.struct_pointer_name(expression) {
-            Some(actual_struct) if actual_struct == expected_struct => Ok(()),
-            Some(actual_struct) => Err(self.error_here(format!(
-                "cannot use `struct {actual_struct} *` where `struct {expected_struct} *` is required"
-            ))),
-            None => Err(self.error_here(format!(
-                "expected a pointer to `struct {expected_struct}`"
-            ))),
-        }
+        Err(self.error_here(format!(
+            "cannot use `{}` where `{}` is required",
+            actual.c_spelling(),
+            expected.c_spelling(),
+        )))
     }
 
-    fn validate_struct_pointer_pointer_value(
-        &self,
-        expected_struct: &str,
-        expression: &CExpression,
-    ) -> Result<(), CSyntaxError> {
-        if matches!(expression, CExpression::Int32Literal(0)) {
-            return Ok(());
-        }
-        match self.struct_pointer_pointer_name(expression) {
-            Some(actual_struct) if actual_struct == expected_struct => Ok(()),
-            Some(actual_struct) => Err(self.error_here(format!(
-                "cannot use `struct {actual_struct} **` where `struct {expected_struct} **` is required"
-            ))),
-            None => Err(self.error_here(format!(
-                "expected a pointer to a pointer to `struct {expected_struct}`"
-            ))),
-        }
-    }
-
-    /// Retain source type identity before char and unsigned char lower to the
-    /// same kernel byte type. This only inspects the expression being checked.
     fn source_expression_type(&self, expression: &CExpression) -> Option<InterfaceType> {
         match expression {
             CExpression::VariableArguments(_) => None,
             CExpression::StepResult { interface_type, .. } => *interface_type,
-            CExpression::StringLiteral(literal) => Some(InterfaceType::CharArray(
-                literal.plain_char(),
-                u32::try_from(literal.bytes().len()).expect("literal length fits u32"),
-            )),
+            CExpression::StringLiteral(literal) => Some(
+                InterfaceType::Char(literal.plain_char())
+                    .array(u32::try_from(literal.bytes().len()).expect("literal length fits u32")),
+            ),
             CExpression::Variable(name) => self.variable_types.get(name).copied(),
-            CExpression::FunctionAddress(name) => {
-                self.function_declaration_for_call(name).map(|header| {
-                    function_pointer_type(&function_pointer_signature_from_header(header))
-                })
-            }
+            CExpression::FunctionAddress(name) => self
+                .function_declaration_for_call(name)
+                .map(|header| function_pointer_signature_from_header(header).pointer_type()),
             CExpression::Cast { interface_type, .. } => Some(*interface_type),
             CExpression::Assignment { interface_type, .. }
             | CExpression::ScalarUpdate { interface_type, .. } => Some(*interface_type),
@@ -18753,11 +17461,12 @@ impl Parser {
             }
             CExpression::SequentialRead { interface_type, .. }
             | CExpression::SequentialWrite { interface_type, .. } => Some(*interface_type),
-            CExpression::Load(pointer, _) | CExpression::Index(pointer, _, _) => {
-                self.source_expression_type(pointer)?.pointee_type()
+            CExpression::Load(pointer, _) => self.source_expression_type(pointer)?.subscript_type(),
+            CExpression::Index(pointer, _, _) => {
+                self.source_expression_type(pointer)?.indexed_leaf_type()
             }
             CExpression::CheckedArrayIndex { index, .. } => self.source_expression_type(index),
-            CExpression::AddressOf(value) => self.source_expression_type(value)?.pointer_type(),
+            CExpression::AddressOf(value) => Some(self.source_expression_type(value)?.ptr()),
             CExpression::PointerOffsetBytes { pointer, .. }
             | CExpression::Subobject { pointer, .. } => self.source_expression_type(pointer),
             CExpression::FloatNegate(value) => self.source_expression_type(value),
@@ -18773,8 +17482,8 @@ impl Parser {
                 integer_promotion_type(self.source_expression_type(left)?)
             }
             CExpression::Add(left, right) => {
-                let left_type = self.source_expression_type(left)?;
-                let right_type = self.source_expression_type(right)?;
+                let left_type = decay_to_pointer(self.source_expression_type(left)?);
+                let right_type = decay_to_pointer(self.source_expression_type(right)?);
                 if left_type.is_object_pointer() && right_type.is_c_integer() {
                     Some(left_type)
                 } else if right_type.is_object_pointer() && left_type.is_c_integer() {
@@ -18784,8 +17493,8 @@ impl Parser {
                 }
             }
             CExpression::Subtract(left, right) => {
-                let left_type = self.source_expression_type(left)?;
-                let right_type = self.source_expression_type(right)?;
+                let left_type = decay_to_pointer(self.source_expression_type(left)?);
+                let right_type = decay_to_pointer(self.source_expression_type(right)?);
                 if left_type.is_object_pointer() && right_type.is_c_integer() {
                     Some(left_type)
                 } else if left_type.is_object_pointer() && right_type.is_object_pointer() {
@@ -18815,7 +17524,12 @@ impl Parser {
             ),
             CExpression::Call { function_name, .. } => self
                 .function_declaration_for_call(function_name)
-                .map(|header| header.return_type),
+                .map(|header| header.return_type)
+                .or_else(|| {
+                    self.variable_types
+                        .callback(&self.resolve_name(function_name))
+                        .map(|signature| signature.return_type)
+                }),
             CExpression::IndirectCall { signature, .. } => Some(signature.return_type),
             CExpression::BuiltinConstantP { .. } | CExpression::Int32Literal(_) => {
                 Some(InterfaceType::Int32)
@@ -18829,9 +17543,13 @@ impl Parser {
             | CExpression::SizeOfType { .. } => Some(InterfaceType::UInt64(LongRank::Long)),
             CExpression::Float32Literal(_) => Some(InterfaceType::Float32),
             CExpression::Float64Literal(_) => Some(InterfaceType::Float64),
-            CExpression::Void
-            | CExpression::AggregateAddress { .. }
-            | CExpression::UnionAddress { .. } => None,
+            CExpression::AggregateAddress { struct_name, .. } => {
+                Some(InterfaceType::struct_type(struct_name))
+            }
+            CExpression::UnionAddress { union_name, .. } => {
+                Some(InterfaceType::union_type(union_name))
+            }
+            CExpression::Void => None,
         }
     }
 
@@ -18856,7 +17574,6 @@ impl Parser {
             *expression = CExpression::Cast {
                 expression: Box::new(value),
                 interface_type,
-                struct_name: None,
                 struct_size: None,
                 pointee_volatile: false,
                 pointee_constant,
@@ -18888,7 +17605,6 @@ impl Parser {
             *expression = CExpression::Cast {
                 expression: Box::new(value),
                 interface_type: decay_to_pointer(expected),
-                struct_name: None,
                 struct_size: None,
                 pointee_volatile: false,
                 pointee_constant,
@@ -18927,7 +17643,7 @@ impl Parser {
         expected: InterfaceType,
         expression: &CExpression,
     ) -> Result<Option<InterfaceType>, CSyntaxError> {
-        if !expected.is_pointer() && expected.pointee_type().is_none() {
+        if !expected.is_pointer() && expected.array_length().is_none() {
             return Ok(None);
         }
         let Some(actual) = self.source_expression_type(expression) else {
@@ -18939,8 +17655,11 @@ impl Parser {
         // Preserve the existing byte-string literal extension for an array
         // the literal initializes. Its ordinary C source type remains char[].
         if initializes_array
-            && expected == InterfaceType::UInt8Pointer
-            && matches!(actual, InterfaceType::CharPointer(_))
+            && expected == InterfaceType::UInt8.ptr()
+            && matches!(
+                actual,
+                InterfaceType::Pointer(interned!(InterfaceType::Char(_)))
+            )
             && matches!(expression, CExpression::StringLiteral(_))
         {
             return Ok(None);
@@ -18948,19 +17667,15 @@ impl Parser {
         if actual == expected
             || !actual.is_pointer()
             || !expected.is_pointer()
-            || actual == InterfaceType::VoidPointer
-            || expected == InterfaceType::VoidPointer
+            || actual == InterfaceType::Void.ptr()
+            || expected == InterfaceType::Void.ptr()
         {
             return Ok(None);
         }
         // GCC and Clang convert between pointers to the two signednesses of
         // one integer width with at most a `-Wpointer-sign` warning, and the
         // kernel reads a cell through either as its bits.
-        // A struct or union pointer uses an integer pointer type as its
-        // placeholder, so only a pointer to an actual integer converts.
-        if same_width_integer_pointers(actual, expected)
-            && (one_byte_pointer(actual) || self.struct_pointer_name(expression).is_none())
-        {
+        if same_width_integer_pointers(actual, expected) {
             return Ok(Some(expected));
         }
         if long_rank_pointers_differ(actual, expected) {
@@ -18968,18 +17683,10 @@ impl Parser {
         }
         // `uint8 *` also types the byte pointers lowering makes, so only the
         // other character pointer types identify a source-level mismatch.
-        let is_char_pointer = |ty| {
-            matches!(
-                ty,
-                InterfaceType::CharPointer(_)
-                    | InterfaceType::CharPointerPointer(_)
-                    | InterfaceType::Int8Pointer
-                    | InterfaceType::Int8PointerPointer
-            )
+        let is_char_pointer = |ty: InterfaceType| {
+            ty.is_pointer()
+                && matches!(ty.base_type(), InterfaceType::Char(_) | InterfaceType::Int8)
         };
-        // GCC 14 rejects a pointer to `int *` converted to a pointer to
-        // `unsigned int *` (`-Wincompatible-pointer-types`): only the first
-        // level may differ in signedness.
         let signedness_pointer_pointers = actual
             .pointee_type()
             .zip(expected.pointee_type())
@@ -18998,12 +17705,8 @@ impl Parser {
         actual: InterfaceType,
     ) -> CSyntaxError {
         let is_character = |ty: InterfaceType| {
-            let mut ty = ty;
-            while let Some(pointee) = ty.pointee_type() {
-                ty = pointee;
-            }
             matches!(
-                ty,
+                ty.base_type(),
                 InterfaceType::Char(_) | InterfaceType::Int8 | InterfaceType::UInt8
             )
         };
@@ -19014,8 +17717,8 @@ impl Parser {
         };
         self.error_here(format!(
             "incompatible C pointer types: expected `{}`, got `{}`; {note}",
-            describe_pointer_cast_type(expected, None),
-            describe_pointer_cast_type(actual, None),
+            describe_pointer_cast_type(expected),
+            describe_pointer_cast_type(actual),
         ))
     }
 
@@ -19026,15 +17729,14 @@ impl Parser {
     ) -> CSyntaxError {
         self.error_here(format!(
             "incompatible C pointer types: expected `{}`, got `{}`; long and long long are distinct types",
-            describe_pointer_cast_type(expected, None),
-            describe_pointer_cast_type(actual, None),
+            describe_pointer_cast_type(expected),
+            describe_pointer_cast_type(actual),
         ))
     }
 
     fn validate_pointer_cast(
         &self,
         expected: InterfaceType,
-        expected_struct_name: Option<&str>,
         expression: &CExpression,
         cast_position: &ErrorContext,
     ) -> Result<(), CSyntaxError> {
@@ -19047,14 +17749,9 @@ impl Parser {
             return Ok(());
         }
 
-        let actual_struct_name = if actual.pointee_type().is_some_and(InterfaceType::is_pointer) {
-            self.struct_pointer_pointer_name(expression)
-        } else {
-            self.struct_pointer_name(expression)
-        };
         let refusal = || {
-            let expected = describe_pointer_cast_type(expected, expected_struct_name);
-            let actual = describe_pointer_cast_type(actual, actual_struct_name.as_deref());
+            let expected = describe_pointer_cast_type(expected);
+            let actual = describe_pointer_cast_type(actual);
             cast_position.error(format!(
                 "incompatible C pointer types: retyping object-pointer casts are unsupported; expected `{expected}`, got `{actual}`"
             ))
@@ -19071,55 +17768,54 @@ impl Parser {
         // kernel reads a cell of either signedness through either type as
         // its bits. Neither case retypes an ordinary typed object pointer in
         // the memory model.
-        let signedness_cast = same_width_integer_pointers(expected, actual)
-            && actual != expected
-            && actual_struct_name.is_none()
-            && expected_struct_name.is_none();
-        // C character pointers inspect a local bit-field record's object
-        // representation. Retyping to any wider scalar remains restricted.
-        let bit_field_representation_cast = one_byte_pointer(expected)
-            && actual_struct_name
-                .as_ref()
-                .is_some_and(|name| self.bit_field_records.contains_key(name));
-        if expected == InterfaceType::VoidPointer
-            || actual == InterfaceType::VoidPointer
+        let signedness_cast = same_width_integer_pointers(expected, actual) && actual != expected;
+        // A character view of a bool, union or local bit-field record
+        // supplies an address. Access to its bytes still needs authority.
+        let representation_cast = one_byte_pointer(expected)
+            && (matches!(
+                actual.pointee(),
+                Some(InterfaceType::Bool | InterfaceType::Union(_))
+            ) || actual
+                .pointee()
+                .and_then(InterfaceType::struct_name)
+                .is_some_and(|name| self.bit_field_records.contains_key(name)));
+        // A suitably converted pointer to a union points at a member
+        // (C11 6.7.2.1p16). The member type must be declared by this union.
+        let union_member = actual
+            .pointee()
+            .and_then(InterfaceType::union_name)
+            .and_then(|name| self.unions.get(name))
+            .is_some_and(|layout| {
+                layout
+                    .fields
+                    .values()
+                    .any(|field| Some(field.interface_type) == expected.pointee())
+            });
+        if expected == InterfaceType::Void.ptr()
+            || actual == InterfaceType::Void.ptr()
             || signedness_cast
-            || bit_field_representation_cast
+            || union_member
+            || representation_cast
         {
             return Ok(());
         }
 
-        if actual != expected || actual_struct_name.as_deref() != expected_struct_name {
+        if actual != expected {
             return Err(refusal());
         }
         Ok(())
     }
 
-    fn validate_struct_pointer_assignment(
+    fn validate_pointer_assignment(
         &self,
-        expected_struct: Option<&String>,
         target_type: Option<InterfaceType>,
         expression: &mut CExpression,
     ) -> Result<(), CSyntaxError> {
-        if let Some(target_type) = target_type {
-            self.validate_char_pointer_assignment(target_type, expression)?;
-        }
-        let Some(expected_struct) = expected_struct else {
+        let Some(ty) = target_type else {
             return Ok(());
         };
-        match target_type {
-            Some(
-                InterfaceType::Int32Pointer
-                | InterfaceType::CharPointer(_)
-                | InterfaceType::UInt8Pointer
-                | InterfaceType::Float32Pointer
-                | InterfaceType::Float64Pointer,
-            ) => self.validate_struct_pointer_value(expected_struct, expression),
-            Some(ty) if ty.is_numeric_pointer_pointer() => {
-                self.validate_struct_pointer_pointer_value(expected_struct, expression)
-            }
-            _ => Ok(()),
-        }
+        self.validate_char_pointer_assignment(ty, expression)?;
+        self.validate_record_pointer_value(ty, expression)
     }
 
     fn dereference_expression(&self, pointer: CExpression) -> CExpression {
@@ -19129,7 +17825,7 @@ impl Parser {
                 struct_name,
             }
         } else {
-            let loaded_type = self.classed_pointee_type(&pointer);
+            let loaded_type = self.classed_pointee_type(&pointer, InterfaceType::subscript_type);
             CExpression::Load(Box::new(pointer), loaded_type)
         }
     }
@@ -19137,49 +17833,38 @@ impl Parser {
     /// `base[index]`, carrying the element type when its access class needs
     /// it.
     fn index_expression(&self, base: CExpression, index: CExpression) -> CExpression {
-        let element_type = self.classed_pointee_type(&base);
+        let element_type = self.classed_pointee_type(&base, InterfaceType::indexed_leaf_type);
+        let base = self.linearized_array_base(base);
         CExpression::Index(Box::new(base), Box::new(index), element_type)
     }
 
-    /// The type `*pointer` loads, with its access class, when the kernel
-    /// type of the loaded value cannot give the class: a `long` or
-    /// `long long`, a pointer whose pointee the kernel type erases, or an
-    /// `int *` that `pointer` is known not to hold as a struct pointer.
-    fn classed_pointee_type(&self, pointer: &CExpression) -> Option<CClassedType> {
-        let pointee = self.source_expression_type(pointer)?.pointee_type()?;
-        let class = pointee
-            .access_class()
-            .or_else(|| {
-                self.points_to_no_struct(pointer)
-                    .then(|| int_pointer_class(pointee))
-                    .flatten()
-            })
-            .filter(|class| {
-                crate::kernel::effective_type::CAccessClass::of_kernel_type(
-                    pointee.to_kernel_type(),
-                )
-                .as_ref()
-                    != Some(class)
-            });
+    /// Retain access information the kernel type alone cannot supply,
+    /// including the source rank of `long` and the rank of its pointee.
+    /// A flat subscript or initializer counts cells instead of rows.
+    fn linearized_array_base(&self, base: CExpression) -> CExpression {
+        match self
+            .source_expression_type(&base)
+            .and_then(InterfaceType::subscript_type)
+            .and_then(InterfaceType::array_leaf_type)
+        {
+            Some(cell) => row_pointers::array_decay(base, cell),
+            None => base,
+        }
+    }
+
+    fn classed_pointee_type(
+        &self,
+        pointer: &CExpression,
+        element: fn(InterfaceType) -> Option<InterfaceType>,
+    ) -> Option<CClassedType> {
+        let pointee = element(self.source_expression_type(pointer)?)?;
+        let class = pointee.declared_class();
         let volatile = self.expression_pointee_is_volatile(pointer);
         (class.is_some() || volatile).then_some(CClassedType {
             interface_type: pointee,
             class,
             volatile,
         })
-    }
-
-    /// Whether what `pointer` points to is known not to involve a struct:
-    /// a variable or member declared without one. Other expressions are not
-    /// known, and their loads stay unclassed.
-    fn points_to_no_struct(&self, pointer: &CExpression) -> bool {
-        match pointer {
-            CExpression::Variable(name) => !self.variable_structs.contains_key(name),
-            CExpression::Field {
-                field_struct_name, ..
-            } => field_struct_name.is_none(),
-            _ => false,
-        }
     }
 
     /// The strict-aliasing class of struct `name`
@@ -19189,30 +17874,26 @@ impl Parser {
         struct_class_in(name, &self.structs, &self.unions)
     }
 
-    /// The class a local of type `interface_type` records, when the struct it may
-    /// name says more than the type: a struct pointer or an array of
-    /// structs, or, when it names none, an `int *`, `int **` or byte array,
-    /// whose types the frontend shares with struct pointers and arrays.
+    /// The declaration supplies the complete record class where available.
     fn local_declared_class(
         &self,
         interface_type: InterfaceType,
-        struct_name: Option<&str>,
     ) -> Option<crate::kernel::effective_type::CAccessClass> {
-        use crate::kernel::effective_type::{CAccessClass, CPointeeBase, CScalarClass};
-        match struct_name {
-            Some(name) if matches!(interface_type, InterfaceType::UInt8Array(_)) => {
+        use crate::kernel::effective_type::{CAccessClass, CPointeeBase};
+        match interface_type.base_type().struct_name() {
+            Some(name)
+                if matches!(
+                    interface_type.array_leaf_type(),
+                    Some(InterfaceType::Struct(_))
+                ) =>
+            {
                 Some(CAccessClass::Struct(self.struct_class(name)))
             }
             Some(name) => struct_pointer_class(
                 interface_type,
                 CPointeeBase::Struct(self.struct_class(name)),
             ),
-            None => match interface_type {
-                InterfaceType::Int8Array(_) | InterfaceType::UInt8Array(_) => {
-                    Some(CAccessClass::Scalar(CScalarClass::Char))
-                }
-                _ => int_pointer_class(interface_type),
-            },
+            None => interface_type.declared_class(),
         }
     }
 
@@ -19224,16 +17905,13 @@ impl Parser {
         container: &str,
         field: &RecordField,
     ) -> Option<crate::kernel::effective_type::CAccessClass> {
-        let member = match field.struct_name.as_deref() {
+        let member = match field.interface_type.base_type().struct_name() {
             Some(name) if field.interface_type.is_pointer() => struct_pointer_class(
                 field.interface_type,
                 crate::kernel::effective_type::CPointeeBase::Struct(self.struct_class(name)),
             ),
             Some(_) => return None,
-            None => field
-                .interface_type
-                .access_class()
-                .or_else(|| int_pointer_class(field.interface_type)),
+            None => field.interface_type.access_class(),
         };
         Some(crate::kernel::effective_type::CAccessClass::member(
             self.struct_class(container),
@@ -19243,65 +17921,55 @@ impl Parser {
 
     fn resolve_field_access(
         &self,
-        base: CExpression,
+        base: &CExpression,
         field_name: &str,
         dot: bool,
-    ) -> Result<CExpression, CSyntaxError> {
-        let (struct_name, union_name) = match &base {
-            CExpression::Assignment { .. } => (self.struct_pointer_name(&base), None),
-            CExpression::Call { function_name, .. } if !dot => {
-                let struct_name = self
-                    .function_declaration_for_call(function_name)
-                    .filter(|function| function.return_type == InterfaceType::Int32Pointer)
-                    .and_then(|function| function.return_pointer_struct_name.clone());
-                (struct_name, None)
+    ) -> Result<
+        (
+            CExpression,
+            InterfaceType,
+            bool,
+            Option<crate::kernel::effective_type::CAccessClass>,
+        ),
+        CSyntaxError,
+    > {
+        if matches!(base, CExpression::Field { field_type, .. } if field_type.array_leaf_type().and_then(InterfaceType::struct_name).is_some())
+        {
+            return Err(
+                self.error_here("arrays of embedded structs require an index before field access")
+            );
+        }
+        let object_type = self.source_expression_type(base).and_then(|ty| {
+            if dot {
+                Some(ty)
+            } else {
+                decay_to_pointer(ty).pointee()
             }
-            CExpression::Call { .. }
-            | CExpression::IndirectCall { .. }
-            | CExpression::Ternary { .. }
-            | CExpression::StatementExpression { .. } => (self.aggregate_struct_name(&base), None),
-            CExpression::StepResult { struct_name, .. } => (struct_name.clone(), None),
-            CExpression::Variable(base_name) => {
-                (self.variable_structs.get(base_name).cloned(), None)
-            }
-            CExpression::Field {
-                field_struct_name, ..
-            } => {
-                if self.struct_array_field_info(&base).is_some() {
-                    return Err(self.error_here(
-                        "arrays of embedded structs require an index before field access",
-                    ));
-                }
-                (field_struct_name.clone(), None)
-            }
-            CExpression::Load(_, _) | CExpression::Index(_, _, _) => {
-                (self.struct_pointer_name(&base), None)
-            }
-            CExpression::SequentialRead {
-                interface_type,
-                struct_name,
-                ..
-            }
-            | CExpression::SequentialWrite {
-                interface_type,
-                struct_name,
-                ..
-            } if interface_type.is_object_pointer() => (struct_name.clone(), None),
-            CExpression::AggregateAddress { struct_name, .. } => (Some(struct_name.clone()), None),
-            CExpression::UnionAddress { union_name, .. } => (None, Some(union_name)),
-            CExpression::Cast {
-                struct_name: Some(struct_name),
-                ..
-            } => (Some(struct_name.clone()), None),
-            _ => (None, None),
-        };
+        });
+        let struct_name = object_type.and_then(InterfaceType::struct_name);
+        let union_name = object_type.and_then(InterfaceType::union_name);
         if let Some(struct_name) = struct_name {
-            let layout = self.structs.get(&struct_name).ok_or_else(|| {
+            let layout = self.structs.get(struct_name).ok_or_else(|| {
                 self.error_here(format!(
                     "cannot access field through incomplete struct `{struct_name}`"
                 ))
             })?;
-            return self.struct_member(base, &struct_name, layout, field_name);
+            let field = layout.fields.get(field_name).ok_or_else(|| {
+                self.error_here(format!(
+                    "struct `{struct_name}` has no field `{field_name}`"
+                ))
+            })?;
+            if field.long_double {
+                return Err(self.error_here(
+                    "long double member value operations need an extended-precision model",
+                ));
+            }
+            return Ok((
+                member_pointer(base.clone(), field),
+                field.interface_type,
+                field.pointee_constant,
+                self.member_access_class(struct_name, field),
+            ));
         }
         if let Some(union_name) = union_name {
             let layout = self.unions.get(union_name).ok_or_else(|| {
@@ -19315,16 +17983,15 @@ impl Parser {
                     "long double member value operations need an extended-precision model",
                 ));
             }
-            if field.struct_name.is_some()
-                || field.union_name.is_some()
-                || field.array_shape.is_some()
+            if field.interface_type.base_type().struct_name().is_some()
+                || field.interface_type.union_name().is_some()
+                || field.array_shape().is_some_and(|dims| dims.len() > 1)
             {
                 return Err(self.error_here(format!(
                     "union `{union_name}` member `{field_name}` has a parsed ABI layout but compound member access is not yet supported"
                 )));
             }
-            let union_name = union_name.clone();
-            let pointer = offset_field_pointer(base, field.offset_bytes);
+            let pointer = offset_field_pointer(base.clone(), field.offset_bytes);
             let pointer = if field.interface_type.array_length().is_some() {
                 CExpression::Subobject {
                     pointer: Box::new(pointer),
@@ -19333,12 +18000,7 @@ impl Parser {
             } else {
                 pointer
             };
-            return Ok(CExpression::UnionField {
-                pointer: Box::new(pointer),
-                field_type: field.interface_type,
-                union_name,
-                pointee_constant: field.pointee_constant,
-            });
+            return Ok((pointer, field.interface_type, field.pointee_constant, None));
         }
         Err(self.error_here(format!(
             "cannot access field `{field_name}` through a non-struct-pointer expression"
@@ -19347,55 +18009,28 @@ impl Parser {
 
     fn resolve_array_struct_field_access(
         &self,
-        base: CExpression,
+        base: &CExpression,
         field_name: &str,
-    ) -> Result<CExpression, CSyntaxError> {
-        let (element_pointer, struct_name) = match base {
-            CExpression::Index(array, index, _) => {
-                let struct_name = match array.as_ref() {
-                    CExpression::Variable(name)
-                        if self.variable_array_shapes.contains_key(name)
-                            || self.incomplete_array_names.contains(name) =>
-                    {
-                        self.variable_structs.get(name).cloned()
-                    }
-                    CExpression::Cast {
-                        expression,
-                        interface_type,
-                        ..
-                    } if *interface_type == InterfaceType::UInt8Pointer => {
-                        self.struct_pointer_name(expression)
-                    }
-                    _ => None,
-                };
-                let struct_name = struct_name.ok_or_else(|| {
-                    self.error_here("`.` currently supports only indexed arrays of structs")
-                })?;
-                (CExpression::Add(array, index), struct_name)
-            }
-            CExpression::AggregateAddress {
-                pointer,
-                struct_name,
-            } => (*pointer, struct_name),
-            _ => {
-                return Err(
-                    self.error_here("`.` currently supports only indexed arrays of structs")
-                );
-            }
+    ) -> Result<
+        (
+            CExpression,
+            InterfaceType,
+            bool,
+            Option<crate::kernel::effective_type::CAccessClass>,
+        ),
+        CSyntaxError,
+    > {
+        let CExpression::AggregateAddress {
+            pointer,
+            struct_name,
+        } = base
+        else {
+            return Err(self.error_here("`.` currently supports only indexed arrays of structs"));
         };
-        let layout = self.structs.get(&struct_name).ok_or_else(|| {
+        let element_pointer = pointer.as_ref().clone();
+        let layout = self.structs.get(struct_name).ok_or_else(|| {
             self.error_here(format!("unknown struct declaration `{struct_name}`"))
         })?;
-        self.struct_member(element_pointer, &struct_name, layout, field_name)
-    }
-
-    fn struct_member(
-        &self,
-        base: CExpression,
-        struct_name: &str,
-        layout: &RecordLayout,
-        field_name: &str,
-    ) -> Result<CExpression, CSyntaxError> {
         let field = layout.fields.get(field_name).ok_or_else(|| {
             self.error_here(format!(
                 "struct `{struct_name}` has no field `{field_name}`"
@@ -19406,31 +18041,12 @@ impl Parser {
                 "long double member value operations need an extended-precision model",
             ));
         }
-        let pointer = Box::new(member_pointer(base, field));
-        if let Some(name) = &field.union_name {
-            return Ok(CExpression::UnionAddress {
-                pointer,
-                union_name: name.clone(),
-            });
-        }
-        if field.interface_type == InterfaceType::Int32
-            && let Some(name) = &field.struct_name
-        {
-            return Ok(CExpression::AggregateAddress {
-                pointer,
-                struct_name: name.clone(),
-            });
-        }
-        Ok(CExpression::Field {
-            pointer,
-            field_type: field.interface_type,
-            field_struct_name: field.struct_name.clone(),
-            function_pointer_signature: field.function_pointer_signature.clone(),
-            array_shape: field.array_shape.clone(),
-            source: None,
-            pointee_constant: field.pointee_constant,
-            access_class: self.member_access_class(struct_name, field),
-        })
+        Ok((
+            member_pointer(element_pointer, field),
+            field.interface_type,
+            field.pointee_constant,
+            self.member_access_class(struct_name, field),
+        ))
     }
 
     /// Constant conveniences are fallbacks, not C identifier reservations.
@@ -19489,7 +18105,11 @@ impl Parser {
         if !is_plain_struct_type(&ty) {
             return Err(self.error_here("`__builtin_offsetof` requires a complete struct type"));
         }
-        let name = ty.struct_name.as_ref().expect("plain struct has a tag");
+        let name = ty
+            .interface_type
+            .base_type()
+            .struct_name()
+            .expect("plain struct has a tag");
         self.expect(Token::Comma)?;
         let member = self.expect_ident("offsetof member name")?;
         if self.peek() != Some(&Token::RParen) {
@@ -19523,7 +18143,7 @@ impl Parser {
         let ty = self.parse_type()?;
         if ty.compatibility_identity == CompatibilityIdentity::Unavailable
             || ty.enum_name.is_some()
-            || ty.function_pointer_signature.is_some()
+            || ty.interface_type.is_function_pointer()
             || ty.long_double
             || ty.opaque_builtin
         {
@@ -19542,8 +18162,6 @@ impl Parser {
         // GNU compatibility ignores only the outermost const/volatile
         // qualifiers, not the qualifications of pointed-to types.
         let compatible = left.interface_type == right.interface_type
-            && left.struct_name == right.struct_name
-            && left.union_name == right.union_name
             && left.pointee_constant == right.pointee_constant
             && (left.volatile_levels >> 1) == (right.volatile_levels >> 1);
         Ok(CExpression::Int32Literal(u32::from(compatible)))
@@ -19642,7 +18260,6 @@ impl Parser {
                 {
                     return Ok(CExpression::SizeOfType {
                         interface_type,
-                        struct_name: None,
                         bytes: interface_type.abi_size_bytes(),
                     });
                 }
@@ -19667,7 +18284,6 @@ impl Parser {
                     })?;
                 return Ok(CExpression::SizeOfType {
                     interface_type,
-                    struct_name: None,
                     bytes: interface_type.abi_size_bytes(),
                 });
             }
@@ -19676,35 +18292,30 @@ impl Parser {
             if parsed_type.interface_type == InterfaceType::Void {
                 return Err(self.error_at_previous("`sizeof(void)` is not supported"));
             }
-            if let (InterfaceType::Int32, Some(name)) =
-                (parsed_type.interface_type, &parsed_type.struct_name)
-            {
+            if let Some(name) = parsed_type.interface_type.struct_name() {
                 let bytes = self
                     .structs
                     .get(name)
                     .ok_or_else(|| self.error_here(format!("unknown struct declaration `{name}`")))?
                     .size_bytes();
                 return Ok(CExpression::SizeOfStruct {
-                    name: (name.clone()),
+                    name: name.to_owned(),
                     bytes,
                 });
             }
-            if let (InterfaceType::Int32, Some(name)) =
-                (parsed_type.interface_type, &parsed_type.union_name)
-            {
+            if let Some(name) = parsed_type.interface_type.union_name() {
                 let bytes = self
                     .unions
                     .get(name)
                     .ok_or_else(|| self.error_here(format!("unknown union declaration `{name}`")))?
                     .size_bytes;
                 return Ok(CExpression::SizeOfUnion {
-                    name: (name.clone()),
+                    name: name.to_owned(),
                     bytes,
                 });
             }
             return Ok(CExpression::SizeOfType {
                 interface_type: parsed_type.interface_type,
-                struct_name: parsed_type.struct_name,
                 bytes: parsed_type.interface_type.abi_size_bytes(),
             });
         }
@@ -19811,8 +18422,6 @@ impl Parser {
                         "GNU statement expressions require a modeled scalar or pointer final value",
                     ));
                 }
-                let struct_name = candidate.struct_pointer_name(&value);
-                let function_pointer_signature = candidate.function_pointer_signature(&value);
                 let pointee_constant = candidate.expression_pointee_is_constant(&value);
                 *self = candidate;
                 self.expect(Token::RBrace)?;
@@ -19834,8 +18443,6 @@ impl Parser {
                     body: Box::new(body),
                     value: Box::new(value),
                     interface_type,
-                    struct_name,
-                    function_pointer_signature,
                     pointee_constant,
                 });
             }
@@ -20004,38 +18611,43 @@ fn static_integer_value(expression: &CExpression) -> Option<u32> {
 
 fn flatten_array_indices(
     indexes: Vec<CExpression>,
-    dimensions: &[u32],
-    unbounded_outer: bool,
+    mut ty: crate::kernel::ProgramType,
+    strides: Vec<u32>,
 ) -> CExpression {
-    indexes
-        .into_iter()
-        .enumerate()
-        .map(|(index, expression)| {
-            let length = dimensions[index];
-            let expression = if unbounded_outer && index == 0 {
-                expression
-            } else {
-                match static_integer_value(&expression) {
-                    Some(value) if value < length => expression,
-                    _ => CExpression::CheckedArrayIndex {
-                        index: Box::new(expression),
-                        length,
-                    },
-                }
-            };
-            let stride = array_shape_element_count(&dimensions[index + 1..])
-                .expect("validated array shape has a representable stride");
-            if stride == 1 {
-                expression
-            } else {
-                CExpression::Multiply(
-                    Box::new(expression),
-                    Box::new(CExpression::Int32Literal(stride)),
-                )
+    let mut terms = Vec::with_capacity(indexes.len());
+    for (mut expression, stride) in indexes.into_iter().zip(strides) {
+        // A pointer (including an omitted outer bound) carries no static
+        // length. Every array layer contributes its own bounds check.
+        if let Some((element, length)) = ty.array_parts() {
+            if !static_integer_value(&expression).is_some_and(|value| value < length) {
+                expression = CExpression::CheckedArrayIndex {
+                    index: Box::new(expression),
+                    length,
+                };
             }
-        })
-        .reduce(|left, right| CExpression::Add(Box::new(left), Box::new(right)))
-        .expect("a multidimensional access has at least one index")
+            ty = element;
+        } else {
+            ty = ty
+                .pointee()
+                .expect("a subscript follows an array or a pointer");
+        }
+        terms.push(if stride == 1 {
+            expression
+        } else {
+            CExpression::Multiply(
+                Box::new(expression),
+                Box::new(CExpression::Int32Literal(stride)),
+            )
+        });
+    }
+    let mut terms = terms.into_iter();
+    let mut offset = terms
+        .next()
+        .expect("a multidimensional access has at least one index");
+    for term in terms {
+        offset = CExpression::Add(Box::new(offset), Box::new(term));
+    }
+    offset
 }
 
 fn parse_integer_literal_magnitude(literal: &str) -> Result<u64, &'static str> {
@@ -20072,16 +18684,11 @@ fn parse_integer_literal_magnitude(literal: &str) -> Result<u64, &'static str> {
 fn function_pointer_signature_from_header(header: &CFunctionHeader) -> CallbackInterface {
     CallbackInterface::new(
         header.return_type,
-        header.return_pointer_struct_name.clone(),
         header
             .parameters
             .iter()
             .map(|parameter| {
-                CallbackParameter::new(
-                    parameter.interface_type,
-                    parameter.struct_name.clone(),
-                    parameter.pointee_constant,
-                )
+                CallbackParameter::new(parameter.interface_type, parameter.pointee_constant)
             })
             .collect(),
         header.return_pointee_constant,
@@ -20099,37 +18706,10 @@ pub fn function_address_signature(
     if header.variadic || header.returns_twice || header.compile_time_error {
         return None;
     }
-    let InterfaceType::FunctionPointer(signature) =
-        function_pointer_type(&function_pointer_signature_from_header(header))
-    else {
-        unreachable!("a function pointer type");
-    };
+    let signature = function_pointer_signature_from_header(header).kernel_signature();
     (signature != crate::kernel::CallbackSignature::UNSPECIFIED).then_some(signature)
 }
 
-fn function_pointer_type(signature: &CallbackInterface) -> InterfaceType {
-    InterfaceType::FunctionPointer(
-        crate::kernel::ProgramType::qualified_function_pointer_signature(
-            signature.return_type().to_kernel_type(),
-            signature.return_pointee_constant,
-            &signature
-                .parameters()
-                .iter()
-                .map(|parameter| {
-                    (
-                        parameter.interface_type().to_kernel_type(),
-                        parameter.pointee_constant,
-                    )
-                })
-                .collect::<Vec<_>>(),
-        ),
-    )
-}
-
-/// Whether `left` and `right` are pointers of the same depth to 64-bit
-/// integers of different `long`/`long long` rank, whatever their signedness:
-/// GCC and Clang refuse to convert between them implicitly, since `long` and
-/// `long long` are distinct types even where they share a representation.
 fn long_rank_pointers_differ(left: InterfaceType, right: InterfaceType) -> bool {
     let depth = |ty: InterfaceType| ty.pointee_type().is_some_and(InterfaceType::is_pointer);
     left.is_pointer()
@@ -20150,55 +18730,44 @@ fn long_rank_pointers_differ(left: InterfaceType, right: InterfaceType) -> bool 
 fn one_byte_pointer(ty: InterfaceType) -> bool {
     matches!(
         ty,
-        InterfaceType::CharPointer(_) | InterfaceType::Int8Pointer | InterfaceType::UInt8Pointer
+        InterfaceType::Pointer(interned!(InterfaceType::Char(_)))
+            | InterfaceType::Pointer(interned!(InterfaceType::Int8))
+            | InterfaceType::Pointer(interned!(InterfaceType::UInt8))
     )
 }
 
 /// `long *` and `unsigned long long *` differ in rank as well as signedness,
 /// so they are not such a pair.
 fn same_width_integer_pointers(left: InterfaceType, right: InterfaceType) -> bool {
-    let width = |ty| match ty {
-        InterfaceType::CharPointer(_)
-        | InterfaceType::Int8Pointer
-        | InterfaceType::UInt8Pointer => Some((1, None)),
-        InterfaceType::Int16Pointer | InterfaceType::UInt16Pointer => Some((2, None)),
-        InterfaceType::Int32Pointer | InterfaceType::UInt32Pointer => Some((4, None)),
-        InterfaceType::Int64Pointer(rank) | InterfaceType::UInt64Pointer(rank) => {
-            Some((8, Some(rank)))
-        }
-        _ => None,
+    let class = |ty: InterfaceType| {
+        let element = ty.pointee()?;
+        (element.is_c_integer() && element != InterfaceType::Bool)
+            .then(|| (element.abi_size_bytes(), element.long_rank()))
     };
-    width(left).is_some_and(|width_left| width(right) == Some(width_left))
+    class(left).is_some_and(|width| class(right) == Some(width))
 }
 
 fn decay_to_pointer(ty: InterfaceType) -> InterfaceType {
-    if ty.is_pointer() {
-        ty
-    } else {
-        ty.pointee_type()
-            .and_then(InterfaceType::pointer_type)
-            .unwrap_or(ty)
-    }
+    ty.array_element_type()
+        .map(InterfaceType::ptr)
+        .unwrap_or(ty)
 }
 
-fn describe_pointer_cast_type(interface_type: InterfaceType, struct_name: Option<&str>) -> String {
+fn describe_pointer_cast_type(interface_type: InterfaceType) -> String {
     // The kernel spelling erases `long`/`long long` rank; spell it in C.
-    let spelling = match interface_type {
-        InterfaceType::CharPointer(_) => "char*".to_string(),
-        InterfaceType::CharPointerPointer(_) => "char**".to_string(),
-        InterfaceType::FunctionPointer(_) => return "function pointer".to_string(),
-        InterfaceType::Int64Pointer(rank) => format!("{}*", rank.signed_spelling()),
-        InterfaceType::UInt64Pointer(rank) => format!("{}*", rank.unsigned_spelling()),
-        InterfaceType::Int64PointerPointer(rank) => format!("{}**", rank.signed_spelling()),
-        InterfaceType::UInt64PointerPointer(rank) => format!("{}**", rank.unsigned_spelling()),
-        _ => crate::kernel::program_type_spelling(interface_type.to_kernel_type()).to_string(),
-    };
+    if interface_type.is_function_pointer() {
+        return "function pointer".to_owned();
+    }
+    if matches!(
+        interface_type.base_type(),
+        InterfaceType::Char(_) | InterfaceType::Int64(_) | InterfaceType::UInt64(_)
+    ) {
+        return interface_type.c_spelling();
+    }
+    let spelling = crate::kernel::program_type_spelling(interface_type.to_kernel_type());
     let base = spelling.trim_end_matches('*');
     let pointers = &spelling[base.len()..];
-    match struct_name {
-        Some(name) => format!("struct {name} {pointers}"),
-        None => format!("{base} {pointers}"),
-    }
+    format!("{base} {pointers}")
 }
 
 fn describe_function_pointer_signature(signature: &CallbackInterface) -> String {
@@ -20206,10 +18775,7 @@ fn describe_function_pointer_signature(signature: &CallbackInterface) -> String 
         .parameters
         .iter()
         .map(|parameter| {
-            let ty = match &parameter.struct_name {
-                Some(name) => format!("struct {name}*"),
-                None => parameter.interface_type.c_spelling(),
-            };
+            let ty = parameter.interface_type.c_spelling().replace(" *", "*");
             if parameter.pointee_constant {
                 format!("const {ty}")
             } else {
@@ -20218,10 +18784,7 @@ fn describe_function_pointer_signature(signature: &CallbackInterface) -> String 
         })
         .collect::<Vec<_>>()
         .join(", ");
-    let return_type = match &signature.return_struct_name {
-        Some(name) => format!("struct {name}*"),
-        None => signature.return_type.c_spelling(),
-    };
+    let return_type = signature.return_type.c_spelling().replace(" *", "*");
     let qualifier = if signature.return_pointee_constant {
         "const "
     } else {
@@ -21033,13 +19596,13 @@ fn expression_reads_value(expression: &CExpression, kind: ValueRead<'_>) -> bool
             if parser.variable_is_constant(name) {
                 return false;
             }
-            if parser.variable_struct_values.contains_key(name) {
+            if parser.variable_types.struct_value(name).is_some() {
                 return true;
             }
             let is_array = parser
                 .variable_types
                 .get(name)
-                .is_some_and(|ty| ty.is_non_pointer_array());
+                .is_some_and(|ty| ty.array_parts().is_some());
             !is_array
                 && (parser.address_taken_variables.contains(name)
                     || parser.variable_has_static_storage(name))
@@ -21224,10 +19787,7 @@ impl ImportedFunction {
     /// (`design/effective-types.md`): its struct for a struct pointer,
     /// otherwise the pointee type's class.
     pub fn return_pointee_class(&self) -> Option<crate::kernel::effective_type::CAccessClass> {
-        if self.return_struct_name.is_some() {
-            return None;
-        }
-        match self.return_pointer_struct_name.as_deref() {
+        match self.return_pointer_struct_name() {
             Some(name) => struct_pointer_class(
                 self.return_type,
                 crate::kernel::effective_type::CPointeeBase::Struct(struct_class_in(
@@ -21239,9 +19799,7 @@ impl ImportedFunction {
             .pointee(),
             None => {
                 let pointee = self.return_type.pointee_type()?;
-                pointee
-                    .access_class()
-                    .or_else(|| int_pointer_class(pointee))
+                pointee.access_class()
             }
         }
     }
@@ -21344,7 +19902,7 @@ impl ImportedParameter {
                 .to_kernel_aggregate_layout();
             return crate::kernel::program_parameter_with_aggregate_layout(
                 self.name.clone(),
-                crate::kernel::ProgramType::UInt8Pointer,
+                layout.address_type(),
                 layout,
             )
             .with_volatile(self.is_volatile())
@@ -21352,19 +19910,17 @@ impl ImportedParameter {
             .with_constant(self.is_constant())
             .with_pointee_constant(self.pointee_is_constant());
         }
-        let interface_type = self
-            .array_element_width
-            .map(|_| crate::kernel::ProgramType::UInt8Pointer)
-            .unwrap_or_else(|| self.interface_type.to_kernel_type());
-        let pointee_class = (self.struct_name.is_none() && self.array_element_width.is_none())
-            .then(|| {
-                let pointee = self.interface_type.pointee_type()?;
-                pointee
-                    .access_class()
-                    .or_else(|| int_pointer_class(pointee))
-            })
-            .flatten()
-            .or_else(|| self.pointee_struct_class.clone());
+        let interface_type = self.interface_type.to_kernel_type();
+        // The C layout supplies a record's aliasing class, independently
+        // of whether the parameter was written as an array or a pointer.
+        // A nominal tag alone gives no C access rights or restrictions.
+        let pointee_class = match self.interface_type.pointee_type() {
+            Some(InterfaceType::Struct(_)) => self
+                .pointee_struct_layout()
+                .and_then(|layout| layout.class.clone())
+                .map(crate::kernel::effective_type::CAccessClass::Struct),
+            other => other.and_then(InterfaceType::access_class),
+        };
         let mut parameter = crate::kernel::program_parameter(self.name.clone(), interface_type)
             .with_volatile(self.is_volatile())
             .with_pointee_volatile(self.pointee_is_volatile())
@@ -21386,9 +19942,6 @@ impl CGlobal {
 
         id.initialize_metadata(StaticBindingMetadata {
             program_type: self.interface_type.to_kernel_type(),
-            array_shape: None,
-            struct_name: (self.struct_name.as_deref()).map(std::sync::Arc::from),
-            aggregate: false,
             volatile: self.volatile,
             pointee_volatile: self.pointee_volatile,
             constant: self.constant,
@@ -21402,16 +19955,11 @@ impl CGlobalArray {
         let Some(id) = self.kernel_name.static_id() else {
             return;
         };
-        let Some(length) = self.length else {
+        let Some(ty) = self.complete_c_type() else {
             return;
         };
         id.initialize_metadata(StaticBindingMetadata {
-            program_type: array_type_for_element(self.element_type, length)
-                .expect("complete global array type")
-                .to_kernel_type(),
-            array_shape: (self.shape.as_deref()).map(std::sync::Arc::from),
-            struct_name: None,
-            aggregate: false,
+            program_type: ty.to_kernel_type(),
             volatile: false,
             pointee_volatile: false,
             constant: self.constant,
@@ -21423,19 +19971,15 @@ impl CGlobalArray {
 fn prepare_aggregate_binding(
     binding: &BindingName,
     layout: &RecordLayout,
-    name: &str,
     constant: bool,
     length: Option<u32>,
 ) {
     let Some(id) = binding.static_id() else {
         return;
     };
+    let record = record_value_type(layout).to_kernel_type();
     id.initialize_metadata(StaticBindingMetadata {
-        program_type: InterfaceType::UInt8Array(length.unwrap_or(1) * layout.size_bytes())
-            .to_kernel_type(),
-        array_shape: length.map(|n| std::sync::Arc::from([n])),
-        struct_name: Some(std::sync::Arc::from(name)),
-        aggregate: true,
+        program_type: length.map_or(record, |n| record.array(n)),
         volatile: false,
         pointee_volatile: false,
         constant,
@@ -21451,13 +19995,6 @@ impl CStaticLocal {
 
         id.initialize_metadata(StaticBindingMetadata {
             program_type: self.interface_type.to_kernel_type(),
-            array_shape: None,
-            struct_name: (self
-                .kernel_name
-                .static_id()
-                .and_then(StaticBindingId::struct_name))
-            .map(std::sync::Arc::from),
-            aggregate: false,
             volatile: self.volatile,
             pointee_volatile: self.pointee_volatile,
             constant: self.constant,
@@ -21473,12 +20010,7 @@ impl CStaticArray {
         };
 
         id.initialize_metadata(StaticBindingMetadata {
-            program_type: array_type_for_element(self.element_type, self.length)
-                .expect("complete static array type")
-                .to_kernel_type(),
-            array_shape: Some(std::sync::Arc::from(self.shape.as_slice())),
-            struct_name: None,
-            aggregate: false,
+            program_type: self.interface_type.to_kernel_type(),
             volatile: false,
             pointee_volatile: false,
             constant: self.constant,
@@ -21496,20 +20028,13 @@ impl Parser {
             object.prepare_static_binding();
         }
         for object in self.global_aggregates.values() {
-            prepare_aggregate_binding(
-                &object.kernel_name,
-                &object.layout,
-                &object.struct_name,
-                object.constant,
-                None,
-            );
+            prepare_aggregate_binding(&object.kernel_name, &object.layout, object.constant, None);
         }
         for object in self.global_aggregate_arrays.values() {
             if let Some(length) = object.length {
                 prepare_aggregate_binding(
                     &object.kernel_name,
                     &object.layout,
-                    &object.struct_name,
                     object.constant,
                     Some(length),
                 );
@@ -21546,7 +20071,7 @@ mod scope_metadata_tests {
             let fields = vec![
                 (
                     "values".into(),
-                    InterfaceType::UInt32Array(length),
+                    InterfaceType::UInt32.array(length),
                     0,
                     width,
                 ),
@@ -21554,7 +20079,7 @@ mod scope_metadata_tests {
             ];
             let layout = RecordLayout::from_explicit_fields(fields.clone(), width + 4, 4).unwrap();
             assert_eq!(
-                layout.field("values").unwrap().array_shape(),
+                layout.field("values").unwrap().array_shape().as_deref(),
                 Some(&[length][..])
             );
             assert_eq!(layout.to_kernel_aggregate_layout().fields().len(), 2);
@@ -21568,7 +20093,7 @@ mod scope_metadata_tests {
         let empty = RecordLayout::from_explicit_fields(
             vec![
                 ("marker".into(), InterfaceType::UInt8, 0, 1),
-                ("empty".into(), InterfaceType::UInt8Array(0), 0, 0),
+                ("empty".into(), InterfaceType::UInt8.array(0), 0, 0),
             ],
             1,
             1,
@@ -21577,7 +20102,12 @@ mod scope_metadata_tests {
         assert_eq!(empty.field("empty").unwrap().byte_width(), 0);
         assert!(
             RecordLayout::from_explicit_fields(
-                vec![("too_big".into(), InterfaceType::UInt32Array(u32::MAX), 0, 0)],
+                vec![(
+                    "too_big".into(),
+                    InterfaceType::UInt32.array(u32::MAX),
+                    0,
+                    0
+                )],
                 4,
                 4
             )
@@ -21597,27 +20127,24 @@ mod scope_metadata_tests {
             }
             parser
                 .variable_types
-                .insert("p".into(), InterfaceType::UInt32Array(2));
-            parser.variable_array_shapes.insert("p".into(), vec![2]);
+                .insert("p".into(), InterfaceType::UInt32.array(2));
             parser.variable_constants.insert("p".into());
             parser.push_scope();
             assert_eq!(parser.declare_name("p").unwrap(), ("p").into());
             assert_eq!(parser.scopes.last().unwrap().len(), 1);
             let saved = parser.scopes.last().unwrap()[0].shadowed.as_ref().unwrap();
-            assert_eq!(saved.interface_type, InterfaceType::UInt32Array(2));
-            assert_eq!(saved.array_shape.as_deref(), Some([2].as_slice()));
+            assert_eq!(saved.interface_type, InterfaceType::UInt32.array(2));
             assert!(saved.constant);
             assert_eq!(parser.variable_types.len(), count);
             parser
                 .variable_types
-                .insert("p".into(), InterfaceType::Int32Pointer);
+                .insert("p".into(), InterfaceType::Int32.ptr());
             parser.pop_scope();
             assert_eq!(parser.variable_types.len(), count + 1);
             assert_eq!(
                 parser.variable_types[&("p").into()],
-                InterfaceType::UInt32Array(2)
+                InterfaceType::UInt32.array(2)
             );
-            assert_eq!(parser.variable_array_shapes[&("p").into()], vec![2]);
             assert!(parser.variable_constants.contains(&("p").into()));
         }
     }

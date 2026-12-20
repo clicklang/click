@@ -1,5 +1,4 @@
 use super::*;
-use crate::kernel::ArrayCell;
 use crate::kernel::{AlgebraicTermNode, LoopEffectOrigin, SpecIntegerExpression};
 use crate::surface::validation::{pointee_less_access_message, pointee_less_pointer_spelling};
 use std::sync::Arc;
@@ -25,9 +24,10 @@ pub(super) fn typed_let_program_value(
     click_type: Option<&ClickType>,
 ) -> SpecExpression {
     match click_type {
-        Some(ClickType::Program(ty @ (InterfaceType::VoidPointer | InterfaceType::Pointer))) => {
-            SpecExpression::PointerCoercion(Box::new(value), ty.to_kernel_type())
-        }
+        Some(ClickType::Program(
+            ty @ (InterfaceType::Pointer(interned!(InterfaceType::Void))
+            | InterfaceType::Pointer(interned!(InterfaceType::Opaque))),
+        )) => SpecExpression::PointerCoercion(Box::new(value), ty.to_kernel_type()),
         Some(ClickType::Program(ty)) => value.at_machine_type(ty.to_kernel_type()),
         _ => value,
     }
@@ -44,8 +44,13 @@ fn cast_pure_function_array_pointer(
         && matches!(literal.address().offset.view(), OffsetView::Constant(0))
         && matches!(
             (literal.program_type(), destination),
-            (ProgramType::Int8Pointer, ProgramType::UInt8Pointer)
-                | (ProgramType::UInt8Pointer, ProgramType::Int8Pointer)
+            (
+                ProgramType::Pointer(interned!(ProgramType::Int8)),
+                ProgramType::Pointer(interned!(ProgramType::UInt8))
+            ) | (
+                ProgramType::Pointer(interned!(ProgramType::UInt8)),
+                ProgramType::Pointer(interned!(ProgramType::Int8))
+            )
         )
     {
         // A cast between character pointers keeps the existing byte view.
@@ -106,7 +111,8 @@ fn exact_readable_type(value_type: ProgramType) -> bool {
     value_type.is_bool_or_numeric_up_to_64_bits()
         // A value of a type parameter, as a generic record's `T` field:
             // the kernel keys its reads by a point as it does a scalar's.
-        || matches!(value_type, ProgramType::Parameter(_)) || value_type.is_pointer()
+            || matches!(value_type, ProgramType::Parameter(_)
+    ) || value_type.is_thin_pointer()
 }
 
 fn is_unsuffixed_integer_literal_expression(expression: &SyntaxTerm) -> bool {
@@ -260,7 +266,7 @@ mod declared_scope;
 mod elaborator;
 mod predicate_scope;
 mod typing_environment;
-use declarations::{Declarations, typed_load_array_element_type};
+use declarations::Declarations;
 use elaborator::Elaborator;
 pub(in crate::surface) use elaborator::{ElaboratedProofClause, elaborate_proof_clause};
 use typing_environment::{PointInputs, TypingEnvironment};
@@ -268,6 +274,24 @@ use typing_environment::{PointInputs, TypingEnvironment};
 mod elaboration_tests;
 #[cfg(test)]
 mod tests;
+
+impl SpecBinding {
+    fn click_type(&self) -> Option<ClickType> {
+        match self {
+            Self::Variable(ty) => ty.map(ClickType::Program),
+            Self::Expression(value) => spec_expression_click_type(value),
+        }
+    }
+
+    fn pointee_type(&self) -> Option<ProgramType> {
+        match self {
+            Self::Variable(ty) => ty
+                .and_then(InterfaceType::pointee_type)
+                .map(InterfaceType::to_kernel_type),
+            Self::Expression(value) => bound_value_pointee_type(value),
+        }
+    }
+}
 
 /// The typing environment elaboration reads: the type each name bound
 /// outside the term has in this context. Lowering records a name's type only
@@ -314,7 +338,7 @@ impl SpecElaborationContext {
         name: &Q,
     ) -> Option<ProgramType> {
         match self.values.get(name)? {
-            SpecExpression::Value(value)
+            SpecBinding::Expression(SpecExpression::Value(value))
                 if matches!(value.program_type(), ProgramType::Parameter(_)) =>
             {
                 Some(value.program_type())
@@ -338,7 +362,7 @@ impl SpecElaborationContext {
         &self,
         name: &Q,
     ) -> Option<ProgramType> {
-        self.values.get(name).and_then(bound_value_pointee_type)
+        self.values.get(name)?.pointee_type()
     }
 
     /// The type of a name bound to a program value, as a program binding
@@ -347,10 +371,7 @@ impl SpecElaborationContext {
         &self,
         name: &Q,
     ) -> Option<ClickType> {
-        if let Some(element) = self.slice_bindings.get(name) {
-            return Some(ClickType::Program(InterfaceType::Slice(*element)));
-        }
-        self.values.get(name).and_then(spec_expression_click_type)
+        self.values.get(name)?.click_type()
     }
 }
 
@@ -373,10 +394,9 @@ fn resolve_resource_field_schema(
                         "Resource values are supported as theorem parameters only",
                     ));
                 }
-                ClickType::Program(ty)
-                | ClickType::CObjectPointer {
-                    interface_type: ty, ..
-                } => crate::kernel::ResourceFieldType::Program(ty.to_kernel_type()),
+                ClickType::Program(ty) => {
+                    crate::kernel::ResourceFieldType::Program(ty.to_kernel_type())
+                }
                 ClickType::Algebraic(application) => crate::kernel::ResourceFieldType::Algebraic(
                     algebraic_kernel_type(environment, application).map_err(ClickError::new)?,
                 ),
@@ -715,30 +735,6 @@ fn contract_expression_is_sequence(expression: &SyntaxTerm) -> bool {
         _ => false,
     }
 }
-/// A match binding shadows same-named values in the other carriers.
-fn bind_match_value(
-    environment: &mut SpecElaborationContext,
-    binding: &SurfaceBinder,
-    value: SpecAlgebraicValue,
-) {
-    match value {
-        SpecAlgebraicValue::Program(value) => {
-            environment.integer_values.remove(binding);
-            environment.algebraic_values.remove(binding);
-            environment.values.insert(binding, value);
-        }
-        SpecAlgebraicValue::Algebraic(value) => {
-            environment.values.remove(binding);
-            environment.integer_values.remove(binding);
-            environment.algebraic_values.insert(binding.clone(), value);
-        }
-        SpecAlgebraicValue::Integer(value) => {
-            environment.values.remove(binding);
-            environment.algebraic_values.remove(binding);
-            environment.integer_values.insert(binding.clone(), value);
-        }
-    }
-}
 
 fn match_binding_variables(
     scope: &SpecElaborationContext,
@@ -854,7 +850,6 @@ type FunctionContractSummary = (
 #[cfg(test)]
 pub(in crate::surface) fn register_kernel_fold_read_definitions(
     spec_definitions: SpecDefinitions<'_>,
-    struct_layouts: &BTreeMap<String, crate::languages::interface::RecordLayout>,
 ) {
     for definition in spec_definitions.functions.global_definitions() {
         if !definition.type_parameters().is_empty()
@@ -866,8 +861,7 @@ pub(in crate::surface) fn register_kernel_fold_read_definitions(
             .parameters()
             .iter()
             .map(|parameter| match parameter.click_type() {
-                ClickType::Program(interface_type)
-                | ClickType::CObjectPointer { interface_type, .. } => Some((
+                ClickType::Program(interface_type) => Some((
                     parameter.name().to_string(),
                     interface_type.to_kernel_type(),
                 )),
@@ -879,14 +873,13 @@ pub(in crate::surface) fn register_kernel_fold_read_definitions(
         };
         let entry_state = ExecutionState::new().with_population_creation_tracking();
         let mut lowerer = AnnotationLowerer::new(AnnotationInputs {
-            spelled_local_types: Default::default(),
+            local_types: Default::default(),
             spec_definitions,
             entry_state: &entry_state,
-            result_type: ProgramType::Int32,
+            result_type: ProgramType::Void,
             entry_values: Default::default(),
             aggregate_parameters: Default::default(),
             program_parameter_types: Default::default(),
-            parameter_pointer_structs: Default::default(),
             // The body names the parameters at the types the definition
             // declares.
             click_parameter_types: definition
@@ -895,22 +888,6 @@ pub(in crate::surface) fn register_kernel_fold_read_definitions(
                 .map(|parameter| (parameter.name().to_string(), parameter.click_type().clone()))
                 .collect::<BTreeMap<_, _>>()
                 .into(),
-            pointer_element_types: definition
-                .parameters()
-                .iter()
-                .filter_map(|parameter| {
-                    Some((
-                        parameter.name().to_string(),
-                        click_array_element_type(parameter.click_type().interface_type()?)?,
-                    ))
-                })
-                .collect::<BTreeMap<_, _>>()
-                .into(),
-            parameter_pointer_element_widths: click_parameter_pointer_element_widths_with_layouts(
-                definition.parameters(),
-                struct_layouts,
-            )
-            .into(),
             quantifier_producer: crate::kernel::Producer::ResourceQuantifier,
         });
         let Some(body) = definition.body() else {
@@ -1014,8 +991,7 @@ fn resource_parameter_types(definition: &ResourceDefinition) -> BTreeMap<String,
         .parameters()
         .iter()
         .filter_map(|parameter| match parameter.click_type() {
-            ClickType::Program(interface_type)
-            | ClickType::CObjectPointer { interface_type, .. } => Some((
+            ClickType::Program(interface_type) => Some((
                 parameter.name().to_string(),
                 interface_type.to_kernel_type(),
             )),
@@ -1048,38 +1024,19 @@ fn resource_body_name_types(
 }
 
 fn resource_lowerer<'a>(
-    definition: &ResourceDefinition,
     spec_definitions: SpecDefinitions<'a>,
-    struct_layouts: &BTreeMap<String, crate::languages::interface::RecordLayout>,
     entry_state: &'a ExecutionState,
     program_parameter_types: BTreeMap<String, ProgramType>,
 ) -> AnnotationLowerer<'a> {
     AnnotationLowerer::new(AnnotationInputs {
-        spelled_local_types: Default::default(),
+        local_types: Default::default(),
         spec_definitions,
         entry_state,
-        result_type: ProgramType::Int32,
+        result_type: ProgramType::Void,
         entry_values: Default::default(),
         aggregate_parameters: Default::default(),
         program_parameter_types: program_parameter_types.into(),
-        parameter_pointer_structs: Default::default(),
         click_parameter_types: Default::default(),
-        pointer_element_types: definition
-            .parameters()
-            .iter()
-            .filter_map(|parameter| {
-                Some((
-                    parameter.name().to_string(),
-                    click_array_element_type(parameter.interface_type())?,
-                ))
-            })
-            .collect::<BTreeMap<_, _>>()
-            .into(),
-        parameter_pointer_element_widths: click_parameter_pointer_element_widths_with_layouts(
-            definition.parameters(),
-            struct_layouts,
-        )
-        .into(),
         quantifier_producer: crate::kernel::Producer::ResourceQuantifier,
     })
 }
@@ -1087,7 +1044,6 @@ fn resource_lowerer<'a>(
 pub(in crate::surface) fn lower_composite_resource_condition(
     definition: &ResourceDefinition,
     spec_definitions: SpecDefinitions<'_>,
-    struct_layouts: &BTreeMap<String, crate::languages::interface::RecordLayout>,
 ) -> Result<Option<SpecProposition>, ClickError> {
     let Some(condition) = definition
         .composite_body()
@@ -1098,9 +1054,7 @@ pub(in crate::surface) fn lower_composite_resource_condition(
     };
     let entry_state = ExecutionState::new().with_population_creation_tracking();
     let mut lowerer = resource_lowerer(
-        definition,
         spec_definitions,
-        struct_layouts,
         &entry_state,
         resource_parameter_types(definition),
     );
@@ -1120,15 +1074,8 @@ pub(in crate::surface) struct LoweredResourceBody {
 pub(in crate::surface) fn lower_composite_resource_body(
     definition: &ResourceDefinition,
     spec_definitions: SpecDefinitions<'_>,
-    struct_layouts: &BTreeMap<String, crate::languages::interface::RecordLayout>,
 ) -> Result<LoweredResourceBody, ClickError> {
-    lower_composite_resource_body_with_bindings(
-        definition,
-        spec_definitions,
-        &[],
-        &BTreeMap::new(),
-        struct_layouts,
-    )
+    lower_composite_resource_body_with_bindings(definition, spec_definitions, &[], &BTreeMap::new())
 }
 
 /// A resource fact the specification lowering refuses is a type error in the
@@ -1142,16 +1089,13 @@ pub(in crate::surface) fn lower_composite_resource_body_with_bindings(
     spec_definitions: SpecDefinitions<'_>,
     bindings: &[(String, ClickType)],
     integer_binding_variables: &BTreeMap<String, crate::kernel::Variable>,
-    struct_layouts: &BTreeMap<String, crate::languages::interface::RecordLayout>,
 ) -> Result<LoweredResourceBody, ClickError> {
     let body = definition
         .composite_body()
         .expect("only composite definitions have logical facts");
     let entry_state = ExecutionState::new().with_population_creation_tracking();
     let mut lowerer = resource_lowerer(
-        definition,
         spec_definitions,
-        struct_layouts,
         &entry_state,
         resource_body_name_types(definition, body),
     );
@@ -1253,7 +1197,6 @@ pub(in crate::surface) fn annotated_function(
         spec_definitions,
         resource_environment,
         None,
-        None,
     )
 }
 
@@ -1280,7 +1223,6 @@ pub(in crate::surface) fn annotated_function_with_assumptions(
     spec_definitions: SpecDefinitions<'_>,
     resource_environment: &ResourceEnvironment,
     frame_entry: Option<ResourceFrameEntry<'_>>,
-    pointer_element_types: Option<&BTreeMap<String, ProgramType>>,
 ) -> Result<ProgramFunction, ClickError> {
     annotate_function(
         function_block,
@@ -1290,7 +1232,6 @@ pub(in crate::surface) fn annotated_function_with_assumptions(
         spec_definitions,
         resource_environment,
         frame_entry,
-        pointer_element_types,
         false,
         None,
     )
@@ -1462,14 +1403,8 @@ struct LoopAnnotationShape {
     entry_values: Arc<ProgramValueBindings>,
     aggregate_parameters: Arc<BTreeSet<String>>,
     program_parameter_types: Arc<BTreeMap<String, ProgramType>>,
-    /// The struct each struct-pointer parameter points to, by name.
-    parameter_pointer_structs: Arc<BTreeMap<String, String>>,
-    /// The struct the result points to, for a struct-pointer result.
-    result_pointer_struct: Option<String>,
     /// The declared types of a theorem's native parameters, by name.
     click_parameter_types: Arc<BTreeMap<String, ClickType>>,
-    pointer_element_types: Arc<BTreeMap<String, ProgramType>>,
-    parameter_pointer_element_widths: Arc<BTreeMap<String, u32>>,
     records: Vec<LoopLoweringRecord>,
     contract_mutable: Vec<MemorySegment>,
     resource_derived_mutable_frame: bool,
@@ -1518,7 +1453,6 @@ pub(in crate::surface) fn annotated_loop_function(
     spec_definitions: SpecDefinitions<'_>,
     resource_environment: &ResourceEnvironment,
     frame_entry: Option<ResourceFrameEntry<'_>>,
-    pointer_element_types: Option<&BTreeMap<String, ProgramType>>,
     loop_index: usize,
     source_layout: &SourceExecutionLayout,
 ) -> Result<LoopAnnotation, ClickError> {
@@ -1531,7 +1465,6 @@ pub(in crate::surface) fn annotated_loop_function(
         spec_definitions,
         resource_environment,
         frame_entry,
-        pointer_element_types,
         true,
         Some(source_layout),
     )?;
@@ -1608,33 +1541,21 @@ pub(in crate::surface) fn annotated_loop_function_extending(
         structural_clauses: function_block.structural_clauses(),
         implicit_contract_mutable_segments,
         inherits_resource_derived_frame: shape.resource_derived_mutable_frame,
-        result_pointer_struct: shape.result_pointer_struct.clone(),
         global_declarations: Some(parsed_function.global_declarations()),
         loop_index,
         statement_index: record.statement_index,
         next_quantifier_variable: previous.quantifiers_after,
         ..AnnotationLowerer::new(AnnotationInputs {
-            spelled_local_types: parsed_function
-                .spelled_local_types()
-                .cloned()
-                .unwrap_or_default()
-                .into(),
+            local_types: parsed_function.shared_local_types(),
             spec_definitions,
             entry_state: frame_entry
                 .and_then(|frame_entry| frame_entry.checked_entry_state)
                 .unwrap_or(entry_state),
-            result_type: if parsed_function.return_struct_name().is_some() {
-                ProgramType::UInt8Pointer
-            } else {
-                parsed_function.return_type().to_kernel_type()
-            },
+            result_type: parsed_function.return_type().kernel_result_type(),
             entry_values: shape.entry_values.clone(),
             aggregate_parameters: shape.aggregate_parameters.clone(),
             program_parameter_types: shape.program_parameter_types.clone(),
-            parameter_pointer_structs: shape.parameter_pointer_structs.clone(),
             click_parameter_types: shape.click_parameter_types.clone(),
-            pointer_element_types: shape.pointer_element_types.clone(),
-            parameter_pointer_element_widths: shape.parameter_pointer_element_widths.clone(),
             quantifier_producer: crate::kernel::Producer::FunctionQuantifier,
         })
     };
@@ -1939,7 +1860,6 @@ fn annotate_function(
     spec_definitions: SpecDefinitions<'_>,
     resource_environment: &ResourceEnvironment,
     frame_entry: Option<ResourceFrameEntry<'_>>,
-    pointer_element_types: Option<&BTreeMap<String, ProgramType>>,
     record_loops: bool,
     source_layout: Option<&SourceExecutionLayout>,
 ) -> Result<(ProgramFunction, Option<LoopAnnotationShape>), ClickError> {
@@ -2003,17 +1923,10 @@ fn annotate_function(
         structural_clauses: function_block.structural_clauses(),
         implicit_contract_mutable_segments,
         inherits_resource_derived_frame: resource_derived_mutable_frame,
-        result_pointer_struct: parsed_function
-            .return_pointer_struct_name()
-            .map(str::to_owned),
         global_declarations: Some(parsed_function.global_declarations()),
         loop_records: record_loops.then(Vec::new),
         ..AnnotationLowerer::new(AnnotationInputs {
-            spelled_local_types: parsed_function
-                .spelled_local_types()
-                .cloned()
-                .unwrap_or_default()
-                .into(),
+            local_types: parsed_function.shared_local_types(),
             spec_definitions,
             // `old(...)` names the function entry. A frontier loop is annotated
             // from the proof's execution start, which a proof that unfolds a
@@ -2025,11 +1938,7 @@ fn annotate_function(
             entry_state: frame_entry
                 .and_then(|frame_entry| frame_entry.checked_entry_state)
                 .unwrap_or(entry_state),
-            result_type: if parsed_function.return_struct_name().is_some() {
-                ProgramType::UInt8Pointer
-            } else {
-                parsed_function.return_type().to_kernel_type()
-            },
+            result_type: parsed_function.return_type().kernel_result_type(),
             entry_values: parameter_values(ParameterBinding::new(
                 parsed_function.parameters(),
                 arguments,
@@ -2043,27 +1952,7 @@ fn annotate_function(
                 .collect::<BTreeSet<_>>()
                 .into(),
             program_parameter_types: program_parameter_types(parsed_function.parameters()).into(),
-            parameter_pointer_structs: parameter_pointer_structs(parsed_function.parameters())
-                .into(),
             click_parameter_types: Default::default(),
-            pointer_element_types: parsed_function
-                .parameters()
-                .iter()
-                .filter_map(|parameter| {
-                    if parameter.is_struct_value() {
-                        return Some((parameter.name().to_string(), ProgramType::Int32));
-                    }
-                    Some((
-                        parameter.name().to_string(),
-                        click_array_element_type(parameter.interface_type())?,
-                    ))
-                })
-                .collect::<BTreeMap<_, _>>()
-                .into(),
-            parameter_pointer_element_widths: parameter_pointer_element_widths(
-                parsed_function.parameters(),
-            )
-            .into(),
             quantifier_producer: crate::kernel::Producer::FunctionQuantifier,
         })
     };
@@ -2074,17 +1963,6 @@ fn annotate_function(
         source_layout,
         None,
     )?;
-    match pointer_element_types {
-        Some(types) => Arc::make_mut(&mut lowerer.pointer_element_types)
-            .extend(types.iter().map(|(name, element)| (name.clone(), *element))),
-        None => collect_local_pointer_element_types(
-            parsed_kernel_function.body(),
-            Arc::make_mut(&mut lowerer.pointer_element_types),
-        ),
-    }
-    // Loop-level resource declarations are lowered once, before the body, so
-    // every loop reaches its footprint and its body resource context without
-    // re-walking the contract.
     let loop_resources = loop_resource_declarations(
         function_block,
         parsed_function,
@@ -2139,20 +2017,12 @@ fn annotate_function(
             entry_values: lowerer.entry_values,
             aggregate_parameters: lowerer.aggregate_parameters,
             program_parameter_types: lowerer.program_parameter_types,
-            parameter_pointer_structs: lowerer.parameter_pointer_structs,
             click_parameter_types: lowerer.click_parameter_types,
-            result_pointer_struct: lowerer.result_pointer_struct,
-            pointer_element_types: lowerer.pointer_element_types,
-            parameter_pointer_element_widths: lowerer.parameter_pointer_element_widths,
             c_loops: std::sync::OnceLock::new(),
         });
     let source_body = parsed_kernel_function.body().clone();
     let mut function = program_function(
-        if parsed_function.return_struct_name().is_some() {
-            ProgramType::UInt8Pointer
-        } else {
-            parsed_function.return_type().to_kernel_type()
-        },
+        parsed_function.return_type().kernel_result_type(),
         parsed_function.name().to_string(),
         parsed_function
             .parameters()
@@ -2347,26 +2217,15 @@ pub(in crate::surface) fn lower_branch_interface_fact(
         None => parameter_binding.parameters.iter().collect(),
     };
     let mut lowerer = AnnotationLowerer {
-        result_pointer_struct: parsed_function
-            .return_pointer_struct_name()
-            .map(str::to_owned),
         local_type_state: Some(current_state),
         global_declarations: Some(parsed_function.global_declarations()),
         branch_join_target: Some(branch_join_target),
         retained_states: Some(retained_states),
         ..AnnotationLowerer::new(AnnotationInputs {
-            spelled_local_types: parsed_function
-                .spelled_local_types()
-                .cloned()
-                .unwrap_or_default()
-                .into(),
+            local_types: parsed_function.shared_local_types(),
             spec_definitions,
             entry_state,
-            result_type: if parsed_function.return_struct_name().is_some() {
-                ProgramType::UInt8Pointer
-            } else {
-                parsed_function.return_type().to_kernel_type()
-            },
+            result_type: parsed_function.return_type().kernel_result_type(),
             entry_values: parameter_values_named(parameter_binding, &names)?.into(),
             aggregate_parameters: parameters
                 .iter()
@@ -2375,13 +2234,7 @@ pub(in crate::surface) fn lower_branch_interface_fact(
                 .collect::<BTreeSet<_>>()
                 .into(),
             program_parameter_types: program_parameter_types(parameters.iter().copied()).into(),
-            parameter_pointer_structs: parameter_pointer_structs(parameters.iter().copied()).into(),
             click_parameter_types: Default::default(),
-            pointer_element_types: parameter_array_element_types(parameters.iter().copied()).into(),
-            parameter_pointer_element_widths: parameter_pointer_element_widths(
-                parameters.iter().copied(),
-            )
-            .into(),
             quantifier_producer: crate::kernel::Producer::ProofQuantifier,
         })
     };
@@ -2395,12 +2248,12 @@ pub(in crate::surface) fn lower_branch_interface_fact(
 /// The elaborator and context of a fixed-state proof: `old(...)` names the
 /// function entry, a predicate call stays a predicate, recorded states
 /// are fixed states, and the proof's current locals and `result` are fixed
-/// values. `array_element_types` names the array parameters and proof-local
+/// values. `pointer_types` names the array parameters and proof-local
 /// array bindings in scope; `opaque_click_functions` names the calls the
 /// proof unfolds itself.
 #[allow(clippy::too_many_arguments)]
 fn fixed_state_elaboration<'a>(
-    array_element_types: BTreeMap<String, ProgramType>,
+    pointer_types: BTreeMap<String, ProgramType>,
     bound_array_memories: BTreeMap<String, SpecPoint>,
     entry_state: &'a ExecutionState,
     entry_values: ProgramValueBindings,
@@ -2409,20 +2262,13 @@ fn fixed_state_elaboration<'a>(
     retained_states: &'a RecordedStates,
     spec_definitions: SpecDefinitions<'a>,
     _opaque_click_functions: BTreeSet<String>,
-    parameter_pointer_element_widths: BTreeMap<String, u32>,
 ) -> (AnnotationLowerer<'a>, SpecElaborationContext) {
     let result = result.map(|value| RetainedProgramValue::from(value.to_stored().into_value()));
     let lowerer = AnnotationLowerer {
-        result_pointer_struct: result.as_ref().and_then(|value| {
-            match crate::surface::PointerElement::of(value.value().pointer()?) {
-                crate::surface::PointerElement::Struct(name) => Some(name),
-                _ => None,
-            }
-        }),
         retained_states: Some(retained_states),
         reads_retired_instances: true,
         ..AnnotationLowerer::new(AnnotationInputs {
-            spelled_local_types: Default::default(),
+            local_types: Default::default(),
             spec_definitions,
             entry_state,
             result_type: result
@@ -2431,11 +2277,8 @@ fn fixed_state_elaboration<'a>(
                 .unwrap_or(ProgramType::Int32),
             entry_values: entry_values.into(),
             aggregate_parameters: Default::default(),
-            program_parameter_types: Default::default(),
-            parameter_pointer_structs: Default::default(),
+            program_parameter_types: pointer_types.into(),
             click_parameter_types: Default::default(),
-            pointer_element_types: array_element_types.into(),
-            parameter_pointer_element_widths: parameter_pointer_element_widths.into(),
             quantifier_producer: crate::kernel::Producer::ProofQuantifier,
         })
     };
@@ -2445,7 +2288,7 @@ fn fixed_state_elaboration<'a>(
     let mut context = SpecElaborationContext {
         values: current_values
             .into_retained()
-            .map(|(name, value)| (name, SpecExpression::value(value)))
+            .map(|(name, value)| (name, SpecExpression::value(value).into()))
             .collect(),
         // A bound array name reads in the memory its binding names. Without
         // this an argument that names another state (`old(a)`, `at(point, a)`)
@@ -2465,7 +2308,7 @@ fn fixed_state_elaboration<'a>(
 #[allow(clippy::too_many_arguments)]
 pub(in crate::surface) fn elaborate_fixed_state_proposition_with_algebraic_and_integer_values(
     proposition: &SyntaxProposition,
-    array_element_types: BTreeMap<String, ProgramType>,
+    pointer_types: BTreeMap<String, ProgramType>,
     bound_array_memories: BTreeMap<String, SpecPoint>,
     entry_state: &ExecutionState,
     current_type_state: &ExecutionState,
@@ -2477,12 +2320,11 @@ pub(in crate::surface) fn elaborate_fixed_state_proposition_with_algebraic_and_i
     retained_states: &RecordedStates,
     spec_definitions: SpecDefinitions<'_>,
     opaque_click_functions: BTreeSet<String>,
-    pointer_element_widths: BTreeMap<String, u32>,
     declarations: FixedStateDeclarations,
     elaborated: Option<&ElaboratedProofClause>,
 ) -> Result<SpecProposition, String> {
     let (mut lowerer, context) = fixed_state_elaboration(
-        array_element_types,
+        pointer_types,
         bound_array_memories,
         entry_state,
         entry_values,
@@ -2491,11 +2333,9 @@ pub(in crate::surface) fn elaborate_fixed_state_proposition_with_algebraic_and_i
         retained_states,
         spec_definitions,
         opaque_click_functions,
-        pointer_element_widths,
     );
     // What the clause's names are declared as: the structs C parameters
     // point to, and the types of a theorem's native parameters.
-    lowerer.parameter_pointer_structs = declarations.parameter_pointer_structs.into();
     lowerer.click_parameter_types = declarations.click_parameter_types.into();
     // A declared object has a type before it has a value. In particular,
     // forming and casting its address must not read uninitialized storage.
@@ -2507,8 +2347,7 @@ pub(in crate::surface) fn elaborate_fixed_state_proposition_with_algebraic_and_i
     context.integer_values = integer_values.clone();
     // A proof local bound to a captured value shadows older bindings of any sort.
     for (name, value) in declarations.local_values.iter() {
-        context.values.insert(name.clone(), value.clone());
-        context.slice_bindings.remove(name);
+        context.values.insert(name.clone(), value.clone().into());
         context.array_refs.remove(name);
         context.algebraic_values.remove(name);
         context.integer_values.remove(name);
@@ -2541,7 +2380,7 @@ pub(in crate::surface) fn elaborate_fixed_state_proposition_with_algebraic_and_i
     }
     lowerer.capture_referenced_names = Some(Arc::new(referenced.clone()));
     for name in referenced {
-        if let Some(value) = context.values.get(&name) {
+        if let Some(SpecBinding::Expression(value)) = context.values.get(&name) {
             let captured =
                 crate::kernel::SpecIntegerExpression::FromMachine(Box::new(value.clone()));
             if let Some(variable) =
@@ -2599,7 +2438,6 @@ pub(in crate::surface) fn fixed_state_contract_let_kind(
         &retained_states,
         spec_definitions,
         BTreeSet::new(),
-        BTreeMap::new(),
     );
     lowerer.click_parameter_types = click_parameter_types.clone().into();
     lowerer.local_type_state = Some(state);
@@ -2615,7 +2453,7 @@ pub(in crate::surface) fn fixed_state_contract_let_kind(
 #[allow(clippy::too_many_arguments)]
 pub(in crate::surface) fn elaborate_fixed_state_algebraic_expression(
     expression: &SyntaxTerm,
-    array_element_types: BTreeMap<String, ProgramType>,
+    pointer_types: BTreeMap<String, ProgramType>,
     entry_state: &ExecutionState,
     current_state: Option<&ExecutionState>,
     entry_values: ProgramValueBindings,
@@ -2626,10 +2464,9 @@ pub(in crate::surface) fn elaborate_fixed_state_algebraic_expression(
     retained_states: &RecordedStates,
     spec_definitions: SpecDefinitions<'_>,
     opaque_click_functions: BTreeSet<String>,
-    pointer_element_widths: BTreeMap<String, u32>,
 ) -> Result<SpecAlgebraicExpression, String> {
     let (mut lowerer, mut context) = fixed_state_elaboration(
-        array_element_types,
+        pointer_types,
         BTreeMap::new(),
         entry_state,
         entry_values,
@@ -2638,7 +2475,6 @@ pub(in crate::surface) fn elaborate_fixed_state_algebraic_expression(
         retained_states,
         spec_definitions,
         opaque_click_functions,
-        pointer_element_widths,
     );
     // Arguments resolve names in the scope a goal at this point does.
     lowerer.local_type_state = current_state;
@@ -2655,7 +2491,7 @@ pub(in crate::surface) fn elaborate_fixed_state_algebraic_expression(
 #[allow(clippy::too_many_arguments)]
 pub(in crate::surface) fn elaborate_fixed_state_integer_expression(
     expression: &SyntaxTerm,
-    array_element_types: BTreeMap<String, ProgramType>,
+    pointer_types: BTreeMap<String, ProgramType>,
     entry_state: &ExecutionState,
     current_state: Option<&ExecutionState>,
     entry_values: ProgramValueBindings,
@@ -2667,7 +2503,7 @@ pub(in crate::surface) fn elaborate_fixed_state_integer_expression(
 ) -> Result<crate::kernel::SpecIntegerExpression, String> {
     elaborate_fixed_state_integer_expression_with_integer_values(
         expression,
-        array_element_types,
+        pointer_types,
         entry_state,
         current_state,
         entry_values,
@@ -2678,7 +2514,6 @@ pub(in crate::surface) fn elaborate_fixed_state_integer_expression(
         retained_states,
         spec_definitions,
         opaque_click_functions,
-        BTreeMap::new(),
     )
 }
 
@@ -2690,7 +2525,7 @@ pub(in crate::surface) fn elaborate_fixed_state_integer_expression(
 #[allow(clippy::too_many_arguments)]
 pub(in crate::surface) fn elaborate_fixed_state_integer_expression_with_integer_values(
     expression: &SyntaxTerm,
-    array_element_types: BTreeMap<String, ProgramType>,
+    pointer_types: BTreeMap<String, ProgramType>,
     entry_state: &ExecutionState,
     current_state: Option<&ExecutionState>,
     entry_values: ProgramValueBindings,
@@ -2701,10 +2536,9 @@ pub(in crate::surface) fn elaborate_fixed_state_integer_expression_with_integer_
     retained_states: &RecordedStates,
     spec_definitions: SpecDefinitions<'_>,
     opaque_click_functions: BTreeSet<String>,
-    pointer_element_widths: BTreeMap<String, u32>,
 ) -> Result<crate::kernel::SpecIntegerExpression, String> {
     let (mut lowerer, context) = fixed_state_elaboration(
-        array_element_types,
+        pointer_types,
         BTreeMap::new(),
         entry_state,
         entry_values,
@@ -2713,7 +2547,6 @@ pub(in crate::surface) fn elaborate_fixed_state_integer_expression_with_integer_
         retained_states,
         spec_definitions,
         opaque_click_functions,
-        pointer_element_widths,
     );
     // Arguments resolve names in the scope a goal at this point does.
     lowerer.local_type_state = current_state;
@@ -2820,7 +2653,7 @@ fn max_spec_integer_expression_variable(
 /// and typed, so it lowers directly rather than as a written term.
 pub(in crate::surface) fn lower_fixed_state_program_fragment(
     expression: &ProgramExpression,
-    array_element_types: BTreeMap<String, ProgramType>,
+    pointer_types: BTreeMap<String, ProgramType>,
     entry_state: &ExecutionState,
     entry_values: ProgramValueBindings,
     current_values: ProgramValueBindings,
@@ -2830,7 +2663,7 @@ pub(in crate::surface) fn lower_fixed_state_program_fragment(
     let predicates = PredicateEnvironment::new(&[]);
     let functions = ClickFunctionEnvironment::new(&[]);
     let (mut lowerer, context) = fixed_state_elaboration(
-        array_element_types,
+        pointer_types,
         BTreeMap::new(),
         entry_state,
         entry_values,
@@ -2839,7 +2672,6 @@ pub(in crate::surface) fn lower_fixed_state_program_fragment(
         &retained_states,
         SpecDefinitions::without_structs(&predicates, &functions),
         BTreeSet::new(),
-        BTreeMap::new(),
     );
     // A state the fragment enters reads only the names it reads.
     let mut names = BTreeSet::new();
@@ -2854,7 +2686,7 @@ pub(in crate::surface) fn lower_fixed_state_program_fragment(
 #[allow(clippy::too_many_arguments)]
 pub(in crate::surface) fn elaborate_fixed_state_expression(
     expression: &SyntaxTerm,
-    array_element_types: BTreeMap<String, ProgramType>,
+    pointer_types: BTreeMap<String, ProgramType>,
     entry_state: &ExecutionState,
     current_state: Option<&ExecutionState>,
     entry_values: ProgramValueBindings,
@@ -2863,11 +2695,10 @@ pub(in crate::surface) fn elaborate_fixed_state_expression(
     retained_states: &RecordedStates,
     spec_definitions: SpecDefinitions<'_>,
     opaque_click_functions: BTreeSet<String>,
-    pointer_element_widths: BTreeMap<String, u32>,
 ) -> Result<SpecExpression, String> {
     elaborate_fixed_state_expression_with_algebraic_values(
         expression,
-        array_element_types,
+        pointer_types,
         entry_state,
         current_state,
         entry_values,
@@ -2877,14 +2708,13 @@ pub(in crate::surface) fn elaborate_fixed_state_expression(
         retained_states,
         spec_definitions,
         opaque_click_functions,
-        pointer_element_widths,
     )
 }
 
 #[allow(clippy::too_many_arguments)]
 pub(in crate::surface) fn elaborate_fixed_state_expression_with_algebraic_values(
     expression: &SyntaxTerm,
-    array_element_types: BTreeMap<String, ProgramType>,
+    pointer_types: BTreeMap<String, ProgramType>,
     entry_state: &ExecutionState,
     current_state: Option<&ExecutionState>,
     entry_values: ProgramValueBindings,
@@ -2894,11 +2724,10 @@ pub(in crate::surface) fn elaborate_fixed_state_expression_with_algebraic_values
     retained_states: &RecordedStates,
     spec_definitions: SpecDefinitions<'_>,
     opaque_click_functions: BTreeSet<String>,
-    pointer_element_widths: BTreeMap<String, u32>,
 ) -> Result<SpecExpression, String> {
     elaborate_fixed_state_expression_with_algebraic_and_integer_values(
         expression,
-        array_element_types,
+        pointer_types,
         entry_state,
         current_state,
         entry_values,
@@ -2909,14 +2738,13 @@ pub(in crate::surface) fn elaborate_fixed_state_expression_with_algebraic_values
         retained_states,
         spec_definitions,
         opaque_click_functions,
-        pointer_element_widths,
     )
 }
 
 #[allow(clippy::too_many_arguments)]
 pub(in crate::surface) fn elaborate_fixed_state_expression_with_algebraic_and_integer_values(
     expression: &SyntaxTerm,
-    array_element_types: BTreeMap<String, ProgramType>,
+    pointer_types: BTreeMap<String, ProgramType>,
     entry_state: &ExecutionState,
     current_state: Option<&ExecutionState>,
     entry_values: ProgramValueBindings,
@@ -2927,10 +2755,9 @@ pub(in crate::surface) fn elaborate_fixed_state_expression_with_algebraic_and_in
     retained_states: &RecordedStates,
     spec_definitions: SpecDefinitions<'_>,
     opaque_click_functions: BTreeSet<String>,
-    pointer_element_widths: BTreeMap<String, u32>,
 ) -> Result<SpecExpression, String> {
     let (mut lowerer, mut context) = fixed_state_elaboration(
-        array_element_types,
+        pointer_types,
         BTreeMap::new(),
         entry_state,
         entry_values,
@@ -2939,7 +2766,6 @@ pub(in crate::surface) fn elaborate_fixed_state_expression_with_algebraic_and_in
         retained_states,
         spec_definitions,
         opaque_click_functions,
-        pointer_element_widths,
     );
     // Arguments resolve names in the scope a goal at this point does.
     lowerer.local_type_state = current_state;
@@ -3063,20 +2889,6 @@ fn program_parameter_types<'a>(
         .collect()
 }
 
-fn parameter_array_element_types<'a>(
-    parameters: impl IntoIterator<Item = &'a crate::languages::interface::ImportedParameter>,
-) -> BTreeMap<String, ProgramType> {
-    parameters
-        .into_iter()
-        .filter_map(|p| {
-            Some((
-                p.name().to_owned(),
-                click_array_element_type(p.interface_type())?,
-            ))
-        })
-        .collect()
-}
-
 fn contract_term_lowerer<'a>(
     parameters: &[&crate::languages::interface::ImportedParameter],
     entry_state: &'a ExecutionState,
@@ -3087,20 +2899,14 @@ fn contract_term_lowerer<'a>(
     AnnotationLowerer {
         global_declarations: Some(global_declarations),
         ..AnnotationLowerer::new(AnnotationInputs {
-            spelled_local_types: Default::default(),
+            local_types: Default::default(),
             spec_definitions,
             entry_state,
             result_type: result_type.unwrap_or(ProgramType::Int32),
             entry_values: Default::default(),
             aggregate_parameters: Default::default(),
             program_parameter_types: program_parameter_types(parameters.iter().copied()).into(),
-            parameter_pointer_structs: parameter_pointer_structs(parameters.iter().copied()).into(),
             click_parameter_types: Default::default(),
-            pointer_element_types: parameter_array_element_types(parameters.iter().copied()).into(),
-            parameter_pointer_element_widths: parameter_pointer_element_widths(
-                parameters.iter().copied(),
-            )
-            .into(),
             quantifier_producer: crate::kernel::Producer::RequirementQuantifier,
         })
     }
@@ -3170,8 +2976,8 @@ pub(in crate::surface) fn elaborate_contract_range_types(
 ) {
     let predicates = PredicateEnvironment::new(&[]);
     let click_functions = ClickFunctionEnvironment::new(&[]);
-    let struct_sizes = file.struct_sizes.clone();
-    let definitions = SpecDefinitions::of_file(&predicates, &click_functions, &struct_sizes);
+    let record_sizes = file.record_sizes.clone();
+    let definitions = SpecDefinitions::of_file(&predicates, &click_functions, &record_sizes);
     // A bodiless function's contract names the program's linked globals,
     // gathered once for every such block.
     let linked_globals = std::cell::OnceCell::new();
@@ -3274,19 +3080,7 @@ pub(in crate::surface) fn elaborate_structural_clause_range_types(
         CodeRegion::Loop(loop_index) => SpecElaborationContext::for_loop_invariant(*loop_index),
         _ => SpecElaborationContext::default(),
     };
-    let values = PersistentBinderMap::default();
-    let scope = declared_scope::DeclaredScope {
-        declarations: &declarations,
-        integer_values: &context.integer_values,
-        algebraic_values: &context.algebraic_values,
-        values: &values,
-        proof_local_values: &values,
-        contract_result_in_scope: false,
-        contract_exception_type: None,
-        retained_states: None,
-        point: None,
-        current_state: None,
-    };
+    let scope = declared_scope::DeclaredScope::of_context(&declarations, &context, None);
     let elaborator = Elaborator {
         declarations: declarations.clone(),
         definitions,
@@ -3318,15 +3112,12 @@ pub(in crate::surface) fn elaborate_proof_resource_range_types(
     let mut declarations = Declarations::of_function(function);
     declarations.source_bindings = scope.cloned();
     declarations.statement_declarations = None;
-    let integer_values = PersistentBinderMap::default();
-    let algebraic_values = PersistentBinderMap::default();
-    let values = PersistentBinderMap::default();
     let declared = declared_scope::DeclaredScope {
         declarations: &declarations,
-        integer_values: &integer_values,
-        algebraic_values: &algebraic_values,
-        values: &values,
-        proof_local_values: &values,
+        integer_values: &PersistentBinderMap::default(),
+        algebraic_values: &PersistentBinderMap::default(),
+        values: &PersistentBinderMap::default(),
+        proof_local_values: &PersistentBinderMap::default(),
         contract_result_in_scope: result_in_scope,
         contract_exception_type: None,
         retained_states,
@@ -3360,8 +3151,8 @@ pub(in crate::surface) fn elaborate_module_range_types(
 ) {
     let predicates = PredicateEnvironment::new(&[]);
     let click_functions = ClickFunctionEnvironment::new(&[]);
-    let struct_sizes = file.struct_sizes.clone();
-    let definitions = SpecDefinitions::of_file(&predicates, &click_functions, &struct_sizes);
+    let record_sizes = file.record_sizes.clone();
+    let definitions = SpecDefinitions::of_file(&predicates, &click_functions, &record_sizes);
     // A theorem's clauses name its parameters, at their declared types.
     for theorem in &mut file.theorem_definitions {
         let function = declared_parameters_function(
@@ -3458,7 +3249,6 @@ fn declared_parameter(
         crate::languages::interface::ImportedParameter::from_binding(
             interface_type,
             parameter.binding_name(),
-            parameter.struct_name().map(str::to_string),
         ),
     )
 }
@@ -3479,7 +3269,6 @@ fn elaborate_resource_body_range_types(
             crate::languages::interface::ImportedParameter::from_binding(
                 witness.interface_type,
                 witness.name.as_str(),
-                None,
             ),
         );
     }
@@ -3489,7 +3278,6 @@ fn elaborate_resource_body_range_types(
                 crate::languages::interface::ImportedParameter::from_binding(
                     interface_type,
                     field.name.as_str(),
-                    None,
                 ),
             );
         }
@@ -3529,15 +3317,10 @@ fn elaborate_resource_body_range_types(
                     field_type,
                 ) && let Some(interface_type) = click_type.interface_type()
                 {
-                    let struct_name = match &click_type {
-                        ClickType::CObjectPointer { struct_name, .. } => Some(struct_name.clone()),
-                        _ => None,
-                    };
                     arm_parameters.push(
                         crate::languages::interface::ImportedParameter::from_binding(
                             interface_type,
                             binding_name.as_str(),
-                            struct_name,
                         ),
                     );
                 }
@@ -3570,7 +3353,11 @@ fn elaborate_range_type(
     let Some(element_type) = elaborator.contract_pointer_element_type(base, typing) else {
         return;
     };
-    let cell = element_type.is_pointer()
+    // A plain range over a matrix counts its contiguous cells. The
+    // surface name can retain a row even when the executable range has
+    // already projected the address for a flattened access.
+    let element_type = element_type.without_array_bounds();
+    let cell = element_type.is_thin_pointer()
         || matches!(
             element_type,
             ProgramType::Bool
@@ -3639,16 +3426,9 @@ fn function_contract_summary_with_source(
     );
     let mut lowerer = AnnotationLowerer {
         structural_clauses: function_block.structural_clauses(),
-        result_pointer_struct: parsed_function
-            .return_pointer_struct_name()
-            .map(str::to_owned),
         global_declarations: Some(parsed_function.global_declarations()),
         ..AnnotationLowerer::new(AnnotationInputs {
-            spelled_local_types: parsed_function
-                .spelled_local_types()
-                .cloned()
-                .unwrap_or_default()
-                .into(),
+            local_types: parsed_function.shared_local_types(),
             spec_definitions,
             entry_state: &entry_state,
             result_type: parsed_function.return_type().to_kernel_type(),
@@ -3665,24 +3445,7 @@ fn function_contract_summary_with_source(
                 })
                 .collect::<BTreeMap<_, _>>()
                 .into(),
-            parameter_pointer_structs: parameter_pointer_structs(parsed_function.parameters())
-                .into(),
             click_parameter_types: Default::default(),
-            pointer_element_types: parsed_function
-                .parameters()
-                .iter()
-                .filter_map(|parameter| {
-                    Some((
-                        parameter.name().to_string(),
-                        click_array_element_type(parameter.interface_type())?,
-                    ))
-                })
-                .collect::<BTreeMap<_, _>>()
-                .into(),
-            parameter_pointer_element_widths: parameter_pointer_element_widths(
-                parsed_function.parameters(),
-            )
-            .into(),
             quantifier_producer: crate::kernel::Producer::RequirementQuantifier,
         })
     };
@@ -3709,7 +3472,8 @@ fn function_contract_summary_with_source(
                     name,
                     SpecExpression::ProgramExpression(ProgramExpression::Variable(
                         parameter.binding_name().clone(),
-                    )),
+                    ))
+                    .into(),
                 )
             }),
     );
@@ -3862,7 +3626,8 @@ fn function_contract_summary_with_source(
         "exception".to_string(),
         SpecExpression::ProgramExpression(ProgramExpression::Variable(
             crate::kernel::CONTRACT_EXCEPTION,
-        )),
+        ))
+        .into(),
     );
     exceptional_context.contract_exception_type = function_block
         .signature()
@@ -4058,50 +3823,6 @@ fn proposition_supported_in_opaque_contract(proposition: &SyntaxProposition) -> 
     }
 }
 
-/// The pointee type of each of `parsed_function`'s local pointers and arrays,
-/// for a caller that annotates the function repeatedly and indexes it once
-/// (`SourceExecutionLayout::local_pointer_element_types`).
-pub(in crate::surface) fn local_pointer_element_types(
-    kernel_source: &ProgramFunction,
-) -> BTreeMap<String, ProgramType> {
-    let mut types = BTreeMap::new();
-    collect_local_pointer_element_types(kernel_source.body(), &mut types);
-    types
-}
-
-/// Index declarations once, before any loop resource or invariant is lowered.
-/// Frontends give shadowed locals distinct kernel names; this index records
-/// types, never values or read authority, and never walks execution history.
-fn collect_local_pointer_element_types(
-    body: &ProgramStatement,
-    types: &mut BTreeMap<String, ProgramType>,
-) {
-    let mut pending = vec![body];
-    while let Some(statement) = pending.pop() {
-        crate::instrumentation::record_deterministic_work(1);
-        match statement {
-            ProgramStatement::Declare {
-                name, program_type, ..
-            } => {
-                let element = program_type
-                    .pointee_type()
-                    .or_else(|| program_type.array_element_type());
-                if let Some(element) = element
-                    && let Some(name) = name.named()
-                {
-                    types.insert(name.to_owned(), element);
-                }
-            }
-            ProgramStatement::Seq(statements) => {
-                // The pair nodes beyond the first the tree held.
-                crate::instrumentation::record_deterministic_work(statements.len() - 2);
-            }
-            _ => {}
-        }
-        crate::kernel::for_each_statement_child(statement, |child| pending.push(child));
-    }
-}
-
 /// Bind a typed frontend's loop clauses to the declarations live at each loop
 /// head. Typed statements have declaration IDs but no C statement-site scope.
 /// Carry the lexical scope through the one preorder walk used to number loops.
@@ -4202,7 +3923,7 @@ mod typed_loop_binding_tests {
                 .into();
         let inner: crate::kernel::BindingName =
             crate::kernel::LocalBindingId::new(owner, false, 2, Some("bytes".into())).into();
-        let slice = ProgramType::SlicePointer(crate::kernel::SliceElement::UInt8);
+        let slice = ProgramType::UInt8.slice().ptr();
         let loop_body = || {
             crate::kernel::program_while(
                 crate::kernel::program_expression::int32_literal(1),
@@ -4498,24 +4219,21 @@ struct UnfoldingPredicates {
 /// The entry environment and binder identity for a fresh lowering pass.
 /// Supply the shared maps directly to avoid allocating temporary empty maps.
 struct AnnotationInputs<'a> {
-    spelled_local_types: Arc<BTreeMap<String, ProgramType>>,
+    local_types: Arc<BTreeMap<crate::kernel::BindingName, InterfaceType>>,
     spec_definitions: SpecDefinitions<'a>,
     entry_state: &'a ExecutionState,
     result_type: ProgramType,
     entry_values: Arc<ProgramValueBindings>,
     program_parameter_types: Arc<BTreeMap<String, ProgramType>>,
-    parameter_pointer_structs: Arc<BTreeMap<String, String>>,
     click_parameter_types: Arc<BTreeMap<String, ClickType>>,
-    pointer_element_types: Arc<BTreeMap<String, ProgramType>>,
     aggregate_parameters: Arc<BTreeSet<String>>,
-    parameter_pointer_element_widths: Arc<BTreeMap<String, u32>>,
     quantifier_producer: crate::kernel::Producer,
 }
 
 impl<'a> AnnotationLowerer<'a> {
     fn new(inputs: AnnotationInputs<'a>) -> Self {
         Self {
-            spelled_local_types: inputs.spelled_local_types,
+            local_types: inputs.local_types,
             capture_referenced_names: None,
             source_bindings: None,
             structural_clauses: StructuralClauses::empty(),
@@ -4531,12 +4249,8 @@ impl<'a> AnnotationLowerer<'a> {
             global_declarations: None,
             type_inference_failure: None,
             program_parameter_types: inputs.program_parameter_types,
-            parameter_pointer_structs: inputs.parameter_pointer_structs,
-            result_pointer_struct: None,
             click_parameter_types: inputs.click_parameter_types,
-            pointer_element_types: inputs.pointer_element_types,
             aggregate_parameters: inputs.aggregate_parameters,
-            parameter_pointer_element_widths: inputs.parameter_pointer_element_widths,
             quantified_values: BinderMap::new(),
             algebraic_variables: BinderMap::new(),
             loop_index: 0,
@@ -4555,10 +4269,8 @@ impl<'a> AnnotationLowerer<'a> {
 }
 
 struct AnnotationLowerer<'a> {
-    /// The declared type of each local the front end binds by its spelling
-    /// alone, for the function being lowered
-    /// (`ImportedFunction::spelled_local_types`).
-    spelled_local_types: Arc<BTreeMap<String, ProgramType>>,
+    /// Local declarations shared by all clauses and loop annotations.
+    local_types: Arc<BTreeMap<crate::kernel::BindingName, InterfaceType>>,
     capture_referenced_names: Option<Arc<BTreeSet<String>>>,
     source_bindings: Option<syntax::CSourceBindings>,
     structural_clauses: &'a StructuralClauses,
@@ -4590,20 +4302,9 @@ struct AnnotationLowerer<'a> {
     /// in scope: a clause's range over a `size_t` parameter is a `size_t`
     /// range.
     program_parameter_types: Arc<BTreeMap<String, ProgramType>>,
-    /// The struct each struct-pointer parameter points to, by name.
-    parameter_pointer_structs: Arc<BTreeMap<String, String>>,
-    /// The struct the result points to, for a struct-pointer result.
-    result_pointer_struct: Option<String>,
     /// The declared types of a theorem's native parameters, by name.
     click_parameter_types: Arc<BTreeMap<String, ClickType>>,
-    /// Declared pointee types of parameters and encountered automatic locals.
-    /// Local names are the frontend's distinct kernel bindings.
-    pointer_element_types: Arc<BTreeMap<String, ProgramType>>,
     aggregate_parameters: Arc<BTreeSet<String>>,
-    /// Source-side pointee widths which are not representable in the kernel's
-    /// nominal `ProgramType` (notably pointers to structs, which use the compatible
-    /// `int32*` carrier).  Pointer arithmetic must retain this physical width.
-    parameter_pointer_element_widths: Arc<BTreeMap<String, u32>>,
     quantified_values: BinderMap<ProgramValue>,
     algebraic_variables: BinderMap<SpecAlgebraicExpression>,
     loop_index: usize,
@@ -4682,94 +4383,6 @@ struct LoopLoweringRecord {
     bindings_empty_after: bool,
 }
 
-/// [`parameter_pointer_element_widths`] for the parameters among `names`,
-/// found through the binding's index when it has one.
-pub(in crate::surface) fn parameter_pointer_element_widths_named(
-    parameter_binding: ParameterBinding<'_>,
-    names: &BTreeSet<String>,
-) -> BTreeMap<String, u32> {
-    let Some(index) = parameter_binding.index else {
-        return parameter_pointer_element_widths(parameter_binding.parameters);
-    };
-    parameter_pointer_element_widths(
-        names
-            .iter()
-            .filter_map(|name| Some(&parameter_binding.parameters[index.position(name)?])),
-    )
-}
-
-pub(in crate::surface) fn parameter_pointer_element_widths<'a>(
-    parameters: impl IntoIterator<Item = &'a crate::languages::interface::ImportedParameter>,
-) -> BTreeMap<String, u32> {
-    parameters
-        .into_iter()
-        .filter_map(|parameter| {
-            parameter
-                .array_element_width()
-                .or_else(|| {
-                    parameter
-                        .interface_type()
-                        .pointee_type()
-                        .filter(|ty| ty.is_pointer())
-                        .map(|ty| ty.to_kernel_type().byte_width())
-                })
-                .or_else(|| {
-                    parameter
-                        .pointee_struct_layout()
-                        .and_then(|layout| layout.size().bytes())
-                })
-                .or_else(|| {
-                    parameter
-                        .struct_layout()
-                        .and_then(|layout| layout.size().bytes())
-                })
-                .map(|width| (parameter.name().to_string(), width))
-        })
-        .collect()
-}
-
-/// Widths which remain knowable for Click-defined resource parameters. Such
-/// parameters retain array element types, while a struct-pointer parameter's
-/// layout is unavailable outside the C translation unit.
-pub(in crate::surface) fn click_parameter_pointer_element_widths_with_layouts(
-    parameters: &[FunctionParameter],
-    struct_layouts: &BTreeMap<String, crate::languages::interface::RecordLayout>,
-) -> BTreeMap<String, u32> {
-    parameters
-        .iter()
-        .filter_map(|parameter| {
-            parameter
-                .click_type()
-                .interface_type()
-                .and_then(|ty| ty.pointee_type())
-                .filter(|ty| ty.is_pointer())
-                .map(|ty| {
-                    (
-                        parameter.name().to_string(),
-                        ty.to_kernel_type().byte_width(),
-                    )
-                })
-                .or_else(|| {
-                    parameter
-                        .struct_name()
-                        .and_then(|name| struct_layouts.get(name))
-                        .and_then(|layout| {
-                            Some((parameter.name().to_string(), layout.size().bytes()?))
-                        })
-                })
-                .or_else(|| {
-                    parameter
-                        .click_type()
-                        .interface_type()
-                        .and_then(click_array_element_type)
-                        .map(|element| (parameter.name().to_string(), element.byte_width()))
-                })
-        })
-        .collect()
-}
-
-/// Lower explicit arithmetic evidence without constructing or cloning a C
-/// state. Its only environment is the already captured mathematical bindings.
 pub(in crate::surface) fn lower_integer_arithmetic_proposition(
     proposition: &SyntaxProposition,
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
@@ -6011,8 +5624,11 @@ impl AnnotationLowerer<'_> {
                     .expect("machine integer")
                     .symbolic_value(variable)
             }
-            program_type if program_type.is_pointer() => {
-                if matches!(program_type, ProgramType::FunctionPointer(_)) {
+            program_type if program_type.is_thin_pointer() => {
+                if matches!(
+                    program_type,
+                    ProgramType::Pointer(interned!(ProgramType::Function(_)))
+                ) {
                     ProgramValue::typed_pointer(Address::symbolic_function(variable), program_type)
                 } else {
                     ProgramValue::typed_pointer(Address::symbolic(variable), program_type)
@@ -6024,7 +5640,7 @@ impl AnnotationLowerer<'_> {
         };
         body_environment
             .values
-            .insert(name.clone(), SpecExpression::value(value.clone()));
+            .insert(name.clone(), SpecExpression::value(value.clone()).into());
         let previous = self.quantified_values.insert(name.clone(), value);
         #[cfg(test)]
         typing_environment::check_declared_binder(name, click_type, &body_environment);
@@ -6127,7 +5743,7 @@ impl AnnotationLowerer<'_> {
         let mut body_environment = environment.clone();
         body_environment
             .values
-            .insert(item.clone(), item_value.clone());
+            .insert(item.clone(), item_value.clone().into());
         let previous = self.quantified_values.insert(item.clone(), item_carrier);
         let body = self.lower_surface_proposition(body, &body_environment);
         match previous {
@@ -6201,7 +5817,7 @@ impl AnnotationLowerer<'_> {
             lowered_arguments.push(match argument {
                 crate::surface::SurfaceArgument::ArrayRef { array, view } => {
                     let array_ref = self.lower_surface_array_ref(array, environment)?;
-                    let pointer = match view.and_then(|view| view.pointer_to()) {
+                    let pointer = match view.map(ProgramType::ptr) {
                         Some(pointer_type) => {
                             SpecExpression::Cast(Box::new(array_ref.pointer), pointer_type)
                         }
@@ -6264,23 +5880,19 @@ impl AnnotationLowerer<'_> {
                 crate::surface::SurfaceArgument::ArrayRef { array, view } => {
                     let mut array_ref = self.lower_surface_array_ref(array, environment)?;
                     if let Some(view) = view {
-                        if let Some(pointer_type) = view.pointer_to() {
-                            array_ref.pointer =
-                                SpecExpression::Cast(Box::new(array_ref.pointer), pointer_type);
-                        }
-                        array_ref.element_type = *view;
-                    } else if matches!(array_ref.pointer, SpecExpression::PointerOffset { .. })
-                        && let Some(pointer_type) = array_ref.element_type.pointer_to()
-                    {
-                        // Byte offsets carry no pointee type. Restore the array's
-                        // element type when binding the predicate parameter.
                         array_ref.pointer =
-                            SpecExpression::Cast(Box::new(array_ref.pointer), pointer_type);
+                            SpecExpression::Cast(Box::new(array_ref.pointer), view.ptr());
+                        array_ref.element_type = *view;
+                    } else if matches!(array_ref.pointer, SpecExpression::PointerOffset { .. }) {
+                        array_ref.pointer = SpecExpression::Cast(
+                            Box::new(array_ref.pointer),
+                            array_ref.element_type.ptr(),
+                        );
                     }
                     // A bare read of the parameter is the array's pointer.
                     predicate_environment
                         .values
-                        .insert(name.clone(), array_ref.pointer.clone());
+                        .insert(name.clone(), array_ref.pointer.clone().into());
                     predicate_environment.array_refs.insert(name, array_ref);
                 }
                 crate::surface::SurfaceArgument::Native(term) => {
@@ -6293,7 +5905,8 @@ impl AnnotationLowerer<'_> {
                             }
                             Some((target, _)) => SpecExpression::Cast(Box::new(value), target),
                             None => value,
-                        },
+                        }
+                        .into(),
                     );
                 }
                 _ => unreachable!(
@@ -6731,11 +6344,13 @@ impl AnnotationLowerer<'_> {
             }
         };
         match lowered {
-            ProgramExpression::TypedLoad { value_type, .. }
-                if inline_array_element_type(*value_type).is_some() =>
-            {
-                Ok(pointer)
-            }
+            ProgramExpression::TypedLoad {
+                value_type: ProgramType::Array(element, _),
+                ..
+            } => Ok(SpecExpression::PointerCoercion(
+                Box::new(pointer),
+                element.get().ptr(),
+            )),
             ProgramExpression::TypedLoad { value_type, .. } => Ok(SpecExpression::MemoryLoad {
                 point: environment.current_point.clone(),
                 pointer: Box::new(pointer),
@@ -6935,30 +6550,12 @@ impl AnnotationLowerer<'_> {
             ));
         }
         let mut body_environment = environment.clone();
-        let reference =
-            SpecExpression::ProgramExpression(ProgramExpression::Variable(name.kernel_name()));
         let reference_type = click_type
             .and_then(ClickType::interface_type)
-            .or_else(|| spec_expression_click_type(&value).and_then(|ty| ty.interface_type()))
-            .map(|ty| ty.to_kernel_type());
-        let reference = match reference_type {
-            Some(ty) if matches!(name, SurfaceBinder::Generated(_)) => {
-                SpecExpression::Cast(Box::new(reference), ty)
-            }
-            _ => reference,
-        };
-        // A slice binding's methods resolve by its slice type.
-        match reference_type {
-            Some(ProgramType::SlicePointer(element)) => {
-                body_environment
-                    .slice_bindings
-                    .insert(name.clone(), element);
-            }
-            _ => {
-                body_environment.slice_bindings.remove(name);
-            }
-        }
-        body_environment.values.insert(name.clone(), reference);
+            .or_else(|| spec_expression_click_type(&value).and_then(|ty| ty.interface_type()));
+        body_environment
+            .values
+            .insert(name, SpecBinding::Variable(reference_type));
         Ok(SpecExpression::Let {
             name: name.kernel_name(),
             value: Box::new(value),
@@ -7038,51 +6635,50 @@ impl AnnotationLowerer<'_> {
     ) -> Result<SpecElaborationContext, String> {
         let mut scope = environment.clone();
         for (binding, field_type) in bindings.iter().zip(field_types) {
-            let algebraic = |algebraic_type| {
-                SpecAlgebraicValue::Algebraic(SpecAlgebraicExpression {
-                    algebraic_type,
-                    node: SpecAlgebraicExpressionNode::Binding(binding.kernel_name()),
-                })
-            };
-            let value = match field_type {
-                AlgebraicValueType::Program(value_type)
-                | AlgebraicValueType::ObjectPointer(value_type, _) => {
-                    let value = SpecExpression::ProgramExpression(ProgramExpression::Variable(
-                        binding.kernel_name(),
-                    ));
-                    let value = if matches!(binding, SurfaceBinder::Generated(_)) {
-                        SpecExpression::Cast(Box::new(value), *value_type)
-                    } else {
-                        value
+            match field_type {
+                AlgebraicValueType::Program(ty) | AlgebraicValueType::ObjectPointer(ty, _) => {
+                    scope.integer_values.remove(binding);
+                    scope.algebraic_values.remove(binding);
+                    scope.values.insert(
+                        binding,
+                        SpecBinding::Variable(Some(InterfaceType::from(*ty))),
+                    );
+                }
+                AlgebraicValueType::Application(_) | AlgebraicValueType::Parameter(_) => {
+                    let algebraic_type = match field_type {
+                        AlgebraicValueType::Application(app) => {
+                            self.spec_definitions.functions.datatypes()?.resolve(app)?
+                        }
+                        AlgebraicValueType::Parameter(name) => {
+                            AlgebraicType::parameter(name.clone())
+                        }
+                        _ => unreachable!(),
                     };
-                    // A slice binder's methods resolve by its slice type.
-                    match value_type {
-                        ProgramType::SlicePointer(element) => {
-                            scope.slice_bindings.insert(binding, *element);
-                        }
-                        _ => {
-                            scope.slice_bindings.remove(binding);
-                        }
-                    }
-                    SpecAlgebraicValue::Program(value)
-                }
-                AlgebraicValueType::Application(app) => {
-                    algebraic(self.spec_definitions.functions.datatypes()?.resolve(app)?)
-                }
-                AlgebraicValueType::Parameter(name) => {
-                    algebraic(AlgebraicType::parameter(name.clone()))
+                    scope.values.remove(binding);
+                    scope.integer_values.remove(binding);
+                    scope.algebraic_values.insert(
+                        binding,
+                        SpecAlgebraicExpression {
+                            algebraic_type,
+                            node: SpecAlgebraicExpressionNode::Binding(binding.kernel_name()),
+                        },
+                    );
                 }
                 AlgebraicValueType::Integer => {
                     let variable = allocate_quantifier_variable(
                         &mut self.next_quantifier_variable,
                         self.quantifier_producer,
                     )?;
-                    SpecAlgebraicValue::Integer(SpecIntegerExpression::Term(
-                        crate::kernel::IntegerTerm::var(variable).into(),
-                    ))
+                    scope.values.remove(binding);
+                    scope.algebraic_values.remove(binding);
+                    scope.integer_values.insert(
+                        binding,
+                        SpecIntegerExpression::Term(
+                            crate::kernel::IntegerTerm::var(variable).into(),
+                        ),
+                    );
                 }
-            };
-            bind_match_value(&mut scope, binding, value);
+            }
         }
         Ok(scope)
     }
@@ -7127,11 +6723,9 @@ impl AnnotationLowerer<'_> {
                     let mut array_ref = self.lower_surface_array_ref(array, environment)?;
                     // A character array of the other signedness is passed
                     // as the parameter's own element pointer.
-                    if let Some(view) = view
-                        && let Some(pointer_type) = view.pointer_to()
-                    {
+                    if let Some(view) = view {
                         array_ref.pointer =
-                            cast_pure_function_array_pointer(array_ref.pointer, pointer_type);
+                            cast_pure_function_array_pointer(array_ref.pointer, view.ptr());
                         array_ref.element_type = *view;
                     }
                     Ok(object_pointer_argument(
@@ -7180,7 +6774,7 @@ impl AnnotationLowerer<'_> {
             crate::kernel::Address::null(),
             interface_type.to_kernel_type(),
         ));
-        match click_array_element_type(interface_type) {
+        match interface_type.to_kernel_type().subscript_type() {
             Some(element_type) => crate::kernel::SpecPureFunctionArgument::ArrayRef {
                 // A function that reads no memory reads its arrays at no
                 // state.
@@ -7269,9 +6863,9 @@ impl AnnotationLowerer<'_> {
         // C-valued subfolds can occur inside Integer expressions, so
         // guard the kernel's carrier here as well as in validation.
         let interface_type = |expression: &SpecExpression| match expression {
-            SpecExpression::Cast(_, ty) | SpecExpression::PointerCoercion(_, ty) => Some(
-                ClickType::Program(generics::interface_type_from_program_type(*ty)),
-            ),
+            SpecExpression::Cast(_, ty) | SpecExpression::PointerCoercion(_, ty) => {
+                Some(ClickType::Program(InterfaceType::from(*ty)))
+            }
             _ => spec_expression_click_type(expression),
         };
         let unsupported = |expression: &SpecExpression| {
@@ -7285,16 +6879,11 @@ impl AnnotationLowerer<'_> {
             return Err("C-valued range fold requires an int32 accumulator; other C accumulator types are not supported".to_string());
         }
         let mut body_environment = environment.clone();
-        body_environment.values.insert(
-            accumulator.clone(),
-            SpecExpression::ProgramExpression(ProgramExpression::Variable(
-                (accumulator.clone()).into(),
-            )),
-        );
-        body_environment.values.insert(
-            item.clone(),
-            SpecExpression::ProgramExpression(ProgramExpression::Variable((item.clone()).into())),
-        );
+        for name in [accumulator, item] {
+            body_environment
+                .values
+                .insert(name, SpecBinding::Variable(Some(InterfaceType::Int32)));
+        }
         Ok(SpecExpression::RangeFold {
             start: Box::new(start),
             end: Box::new(end),
@@ -7341,48 +6930,26 @@ impl AnnotationLowerer<'_> {
         segment: &ContractSegment,
         environment: &SpecElaborationContext,
     ) -> Result<u32, SegmentWidthError> {
-        // Whole-object bounds were prepared in four-byte coordinates, as
-        // in `ContractSegment::cell_width`.
-        // Instantiating a typed declaration must not reinterpret those bounds
-        // using the caller's byte-array backing or pointer value type.
-        if matches!(
-            segment.surface,
-            ContractSegmentSurface::Object(_) | ContractSegmentSurface::ObjectPlace { .. }
-        ) {
-            return Ok(4);
-        }
         if let Some(width) = segment.stored_element_width() {
             return Ok(width);
         }
         // Whole-object and field syntax has already lowered its storage
         // size to the carrier's coordinates. Only an element range still
         // needs the instantiated generic pointee's physical stride.
-        let untyped = || SegmentWidthError::Untyped;
-        if !matches!(segment.surface, ContractSegmentSurface::Range { .. }) {
-            return self
-                .program_expression_array_element_type(
-                    &segment.base,
-                    &TypingEnvironment::of(environment),
-                )
-                .map(ProgramType::byte_width)
-                .ok_or_else(untyped);
-        }
-        // A range steps by its base's element, as elaboration reads it: a
-        // parameter's declared width, or what the pointer the base names
-        // steps by (`PointerElement::of_name`).
-        match self
-            .program_expression_array_element_width(&segment.base, environment)
-            .map_err(SegmentWidthError::Lowering)?
+        if matches!(segment.surface, ContractSegmentSurface::Range { .. })
+            && let Some(width) = self
+                .program_expression_array_element_width(&segment.base, environment)
+                .map_err(SegmentWidthError::Lowering)?
         {
-            Some(width) => Ok(width),
-            None => self
-                .program_expression_array_element_type(
-                    &segment.base,
-                    &TypingEnvironment::of(environment),
-                )
-                .map(ProgramType::byte_width)
-                .ok_or_else(untyped),
+            return Ok(width);
         }
+        self.spec_definitions
+            .element_width_if_pointer(self.program_expression_array_element_type(
+                &segment.base,
+                &TypingEnvironment::of(environment),
+            ))
+            .map_err(SegmentWidthError::Lowering)?
+            .ok_or(SegmentWidthError::Untyped)
     }
 
     pub(super) fn lower_contract_segment_base_to_spec(
@@ -7738,16 +7305,12 @@ impl AnnotationLowerer<'_> {
                 .metadata()
                 .ok_or_else(|| format!("unknown C static declaration `{id}`"))?;
             let pointer = crate::kernel::SymbolicMemory::global_pointer(&name);
-            if metadata.aggregate || metadata.array_shape.is_some() {
-                let pointer_type = if metadata.aggregate {
-                    ProgramType::UInt8Pointer
-                } else {
-                    metadata
-                        .program_type
-                        .array_element_type()
-                        .and_then(ProgramType::pointer_to)
-                        .ok_or_else(|| format!("static array `{id}` has no element pointer type"))?
-                };
+            if metadata.program_type.is_aggregate() {
+                let pointer_type = metadata
+                    .program_type
+                    .array_element_type()
+                    .unwrap_or(metadata.program_type)
+                    .ptr();
                 return Ok(SpecExpression::value(ProgramValue::typed_pointer(
                     pointer,
                     pointer_type,
@@ -7758,10 +7321,7 @@ impl AnnotationLowerer<'_> {
                     "volatile object `{id}` cannot be read in a specification"
                 ));
             }
-            // A typed read names its scalar type separately from the storage
-            // address. Use the byte-address carrier also for bools and pointer
-            // cells whose C pointer-to-type has no kernel carrier.
-            let pointer_type = ProgramType::UInt8Pointer;
+            let pointer_type = metadata.program_type.ptr();
             return Ok(SpecExpression::MemoryLoad {
                 point: environment.current_point.clone(),
                 pointer: Box::new(SpecExpression::value(ProgramValue::typed_pointer(
@@ -7860,7 +7420,10 @@ impl AnnotationLowerer<'_> {
             }
         }
         match name.named_in(&environment.values) {
-            Some(value) => Ok(value.clone()),
+            Some(SpecBinding::Variable(_)) => Ok(SpecExpression::ProgramExpression(
+                ProgramExpression::Variable(name),
+            )),
+            Some(SpecBinding::Expression(value)) => Ok(value.clone()),
             None if environment
                 .reference_state
                 .as_ref()
@@ -7880,16 +7443,16 @@ impl AnnotationLowerer<'_> {
                 // An object that holds one value of a library or enum type, a
                 // borrowed Rust `Vec` or iterator, is read as that value, as
                 // the program reads it.
-                if let Some(value_type @ ProgramType::Parameter(parameter)) = state
+                let layout = state
                     .locals()
                     .aggregate_layout(&name)
-                    .and_then(crate::kernel::AggregateLayout::value_type)
-                {
+                    .expect("checked aggregate state binding");
+                if let Some(value_type @ ProgramType::Parameter(parameter)) = layout.value_type() {
                     return Ok(SpecExpression::MemoryLoad {
                         point: environment.current_point.clone(),
                         pointer: Box::new(SpecExpression::value(ProgramValue::typed_pointer(
                             pointer.clone(),
-                            ProgramType::PointerTo(crate::kernel::Pointee::Parameter(parameter)),
+                            ProgramType::Parameter(parameter).ptr(),
                         ))),
                         value_type,
                         exact: false,
@@ -7897,7 +7460,7 @@ impl AnnotationLowerer<'_> {
                 }
                 Ok(SpecExpression::value(ProgramValue::typed_pointer(
                     pointer.clone(),
-                    ProgramType::UInt8Pointer,
+                    layout.address_type(),
                 )))
             }
             // An automatic array names its storage, decayed to a pointer to
@@ -7932,21 +7495,17 @@ impl AnnotationLowerer<'_> {
                     .expect("checked storage aggregate binding");
                 Ok(SpecExpression::value(ProgramValue::typed_pointer(
                     pointer.clone(),
-                    ProgramType::UInt8Pointer,
+                    self.entry_state
+                        .locals()
+                        .aggregate_layout(&name)
+                        .expect("checked storage aggregate binding")
+                        .address_type(),
                 )))
             }
             None if let Some(value_type) = self.entry_state.global_object_type(&name) => {
-                // A `bool` object has no C pointer type, so its cell is read
-                // through its storage's byte address, as a static's is; the
-                // load names its `Bool` type. Others read through `&g`.
-                let pointer = match self.entry_state.locals().global_object_pointer(&name) {
-                    Some(slot) if value_type.pointer_to().is_none() => SpecExpression::value(
-                        ProgramValue::typed_pointer(slot.clone(), ProgramType::UInt8Pointer),
-                    ),
-                    _ => SpecExpression::ProgramExpression(ProgramExpression::AddressOf(Box::new(
-                        ProgramExpression::Variable(name.clone()),
-                    ))),
-                };
+                let pointer = SpecExpression::ProgramExpression(ProgramExpression::AddressOf(
+                    Box::new(ProgramExpression::Variable(name.clone())),
+                ));
                 Ok(SpecExpression::MemoryLoad {
                     point: environment.current_point.clone(),
                     pointer: Box::new(pointer),
@@ -7989,12 +7548,16 @@ impl AnnotationLowerer<'_> {
         {
             return Ok(SpecExpression::value(ProgramValue::typed_pointer(
                 destination.clone(),
-                ProgramType::UInt8Pointer,
+                self.entry_state
+                    .locals()
+                    .aggregate_layout(crate::kernel::CONTRACT_RESULT)
+                    .expect("checked result object")
+                    .address_type(),
             )));
         }
 
         if let ProgramExpression::AddressOf(target)
-        | ProgramExpression::CheckedObjectAddress(target) = expression
+        | ProgramExpression::CheckedObjectAddress(_, target) = expression
             && let ProgramExpression::Variable(crate::kernel::BindingName::Generated(_)) =
                 target.as_ref()
         {
@@ -8002,23 +7565,14 @@ impl AnnotationLowerer<'_> {
         }
 
         if let ProgramExpression::AddressOf(target)
-        | ProgramExpression::CheckedObjectAddress(target) = expression
+        | ProgramExpression::CheckedObjectAddress(_, target) = expression
             && let ProgramExpression::Variable(name) = target.as_ref()
             && let Some(id) = name.static_id()
         {
             let metadata = id
                 .metadata()
                 .ok_or_else(|| format!("unknown C static declaration `{id}`"))?;
-            let pointer_type = if metadata.aggregate {
-                ProgramType::UInt8Pointer
-            } else {
-                metadata
-                    .program_type
-                    .array_element_type()
-                    .unwrap_or(metadata.program_type)
-                    .pointer_to()
-                    .ok_or_else(|| format!("static object `{id}` has no address type"))?
-            };
+            let pointer_type = metadata.program_type.ptr();
             return Ok(SpecExpression::value(ProgramValue::typed_pointer(
                 crate::kernel::SymbolicMemory::global_pointer(name),
                 pointer_type,
@@ -8037,12 +7591,19 @@ impl AnnotationLowerer<'_> {
         }
         if !environment.checking_definedness
             && let ProgramExpression::AddressOf(target)
-            | ProgramExpression::CheckedObjectAddress(target) = expression
+            | ProgramExpression::CheckedObjectAddress(_, target) = expression
             && let ProgramExpression::Index(base, index) = target.as_ref()
-            && let ProgramExpression::TypedLoad { value_type, .. } = base.as_ref()
-            && let Some(element_type) = inline_array_element_type(*value_type)
-            && let Some(pointer_type) = element_type.pointer_to()
+            && matches!(
+                base.as_ref(),
+                ProgramExpression::TypedLoad {
+                    value_type: ProgramType::Array(..),
+                    ..
+                }
+            )
+            && let Some(element_type) = self
+                .program_expression_array_element_type(base, &TypingEnvironment::of(environment))
         {
+            let pointer_type = element_type.ptr();
             // An inline array decays to its logical address without reading
             // its elements. Preserve that rule when taking an element's address.
             return Ok(SpecExpression::PointerOffset {
@@ -8053,7 +7614,7 @@ impl AnnotationLowerer<'_> {
         }
         if !environment.checking_definedness
             && let ProgramExpression::AddressOf(target)
-            | ProgramExpression::CheckedObjectAddress(target) = expression
+            | ProgramExpression::CheckedObjectAddress(_, target) = expression
             && let ProgramExpression::Index(base, index) = target.as_ref()
             && let Some(byte_width) =
                 self.program_expression_array_element_width(base, environment)?
@@ -8067,7 +7628,7 @@ impl AnnotationLowerer<'_> {
             });
         }
         if let ProgramExpression::AddressOf(target)
-        | ProgramExpression::CheckedObjectAddress(target) = expression
+        | ProgramExpression::CheckedObjectAddress(_, target) = expression
             && let ProgramExpression::TypedLoad {
                 pointer,
                 value_type,
@@ -8100,8 +7661,7 @@ impl AnnotationLowerer<'_> {
                 .any(|step| matches!(step, crate::kernel::SpecAddressStep::Subobject { .. }))
                 && let ProgramExpression::Cast {
                     expression,
-                    target_type: ProgramType::Int32Pointer,
-                    pointee_struct: Some(tag),
+                    target_type: ProgramType::Pointer(interned!(ProgramType::Struct(tag))),
                     pointee_struct_size,
                     pointee_volatile: false,
                     pointee_constant: false,
@@ -8116,7 +7676,7 @@ impl AnnotationLowerer<'_> {
                 && character_view.is_character_pointer()
             {
                 source.member_cast = Some(std::sync::Arc::new(crate::kernel::MemberCastSpelling {
-                    tag: std::sync::Arc::from(tag.as_str()),
+                    tag: std::sync::Arc::from(tag.name()),
                     size: *pointee_struct_size,
                     character_view: *character_view,
                 }));
@@ -8130,7 +7690,10 @@ impl AnnotationLowerer<'_> {
                     pointee_constant: *pointee_constant,
                     access_class: access_class.clone(),
                     source,
-                    checked: matches!(expression, ProgramExpression::CheckedObjectAddress(_)),
+                    checked_extent: match expression {
+                        ProgramExpression::CheckedObjectAddress(extent, _) => Some(*extent),
+                        _ => None,
+                    },
                 },
             )));
         }
@@ -8277,7 +7840,7 @@ impl AnnotationLowerer<'_> {
                         || self
                             .program_expression_array_element_width(expression, environment)?
                             .is_some())
-                || target_type.is_pointer() =>
+                || target_type.is_thin_pointer() =>
             {
                 let value = boxed(expression)?;
                 Ok(
@@ -8302,13 +7865,16 @@ impl AnnotationLowerer<'_> {
                     exact: false,
                 })
             }
+            // An inline array designates its storage. Decay preserves the
+            // complete element type, including a pointer or a nested row.
             ProgramExpression::TypedLoad {
                 pointer,
-                value_type,
+                value_type: ProgramType::Array(element, _),
                 ..
-            } if inline_array_element_type(*value_type).is_some() => {
-                self.lower_program_expression_to_spec(pointer, environment)
-            }
+            } => Ok(SpecExpression::PointerCoercion(
+                boxed(pointer)?,
+                element.get().ptr(),
+            )),
             ProgramExpression::TypedLoad {
                 pointer,
                 value_type,
@@ -8332,7 +7898,8 @@ impl AnnotationLowerer<'_> {
                             name.to_owned(),
                             SpecExpression::ProgramExpression(ProgramExpression::Variable(
                                 parameter.clone(),
-                            )),
+                            ))
+                            .into(),
                         );
                     }
                     return Ok(SpecExpression::AggregateFieldValue {
@@ -8638,7 +8205,8 @@ pub(super) fn aggregate_projection_environment(
     {
         projection_environment.values.insert(
             name.to_owned(),
-            SpecExpression::ProgramExpression(ProgramExpression::Variable(parameter.clone())),
+            SpecExpression::ProgramExpression(ProgramExpression::Variable(parameter.clone()))
+                .into(),
         );
     }
     projection_environment
@@ -8674,17 +8242,6 @@ pub(super) fn indexed_array_read(
     }
 }
 
-/// Inline field loads that decay to an address during specification lowering.
-/// The 16-bit and pointer array forms keep their ordinary load semantics.
-pub(super) fn inline_array_element_type(ty: ProgramType) -> Option<ProgramType> {
-    match ty {
-        ProgramType::Array(ArrayCell::Int16, _)
-        | ProgramType::Array(ArrayCell::UInt16, _)
-        | ProgramType::Array(ArrayCell::Pointer(_), _) => None,
-        _ => ty.array_element_type(),
-    }
-}
-
 /// Only direct object projections qualify. Address-taking, casts and loaded
 /// pointers keep ordinary C memory semantics.
 pub(super) fn aggregate_projection_root(
@@ -8705,7 +8262,7 @@ pub(super) fn aggregate_projection_root(
             pointer,
             value_type,
             ..
-        } if inline_array_element_type(*value_type).is_some() => aggregate_projection_root(pointer),
+        } if value_type.array_element_type().is_some() => aggregate_projection_root(pointer),
         _ => None,
     }
 }
@@ -8767,19 +8324,7 @@ fn spec_expression_click_type(expression: &SpecExpression) -> Option<ClickType> 
         SpecExpression::Value(value) => {
             return Some(generics::click_type_from_stored_value(value.retained()));
         }
-        SpecExpression::PureFunctionApplication {
-            result_object_class,
-            ..
-        } => {
-            let ty = expression.declared_program_type()?;
-            if let Some(class) = result_object_class {
-                return Some(ClickType::from_object_pointer_class(
-                    generics::interface_type_from_program_type(ty),
-                    class,
-                ));
-            }
-            ty
-        }
+        SpecExpression::PureFunctionApplication { .. } => expression.declared_program_type()?,
         SpecExpression::LoopEntryState(inner) => {
             return spec_expression_click_type(inner);
         }
@@ -8789,12 +8334,18 @@ fn spec_expression_click_type(expression: &SpecExpression) -> Option<ClickType> 
         SpecExpression::Let { body, .. } => {
             return spec_expression_click_type(body);
         }
-        SpecExpression::PointerOffset { .. } => ProgramType::VoidPointer,
+        SpecExpression::SliceLength(_) => ProgramType::UInt64,
+        SpecExpression::SliceData(slice) => {
+            let wide = spec_expression_click_type(slice)?.interface_type()?;
+            return Some(ClickType::Program(wide.slice_element()?.ptr()));
+        }
+        SpecExpression::SliceFromRawParts { data, .. } => {
+            let thin = spec_expression_click_type(data)?.interface_type()?;
+            return Some(ClickType::Program(thin.widened()?));
+        }
         _ => expression.declared_program_type()?,
     };
-    Some(ClickType::Program(
-        generics::interface_type_from_program_type(program_type),
-    ))
+    Some(ClickType::Program(InterfaceType::from(program_type)))
 }
 
 fn algebraic_kernel_type_arguments(
@@ -8816,15 +8367,10 @@ fn click_type_to_algebraic_value_type(
             Err("specification function datatype fields are not supported".into())
         }
         ClickType::Parameter(name) => Err(format!("unresolved type parameter `{name}`")),
-        ClickType::Program(interface_type) => {
-            Ok(AlgebraicValueType::Program(interface_type.to_kernel_type()))
-        }
-        ClickType::CObjectPointer { interface_type, .. } => Ok(AlgebraicValueType::ObjectPointer(
-            interface_type.to_kernel_type(),
-            click_type
-                .pointer_object_class()
-                .expect("nominal pointer type"),
-        )),
+        ClickType::Program(ty) => Ok(match click_type.pointer_object_class() {
+            Some(class) => AlgebraicValueType::ObjectPointer(ty.to_kernel_type(), class),
+            None => AlgebraicValueType::Program(ty.to_kernel_type()),
+        }),
         ClickType::Integer => Ok(AlgebraicValueType::Integer),
         ClickType::Algebraic(application) if application.rigid => {
             Ok(AlgebraicValueType::Parameter(application.name.clone()))
@@ -8863,7 +8409,10 @@ pub(in crate::surface) fn click_function_signature(
         .iter()
         .map(|p| {
             let ty = p.click_type();
-            if let Some(element) = ty.interface_type().and_then(click_array_element_type) {
+            if let Some(element) = ty
+                .interface_type()
+                .and_then(|ty| ty.to_kernel_type().pointee_type())
+            {
                 return Ok(K::ArrayRef(element));
             }
             value_type(ty)
@@ -9009,7 +8558,6 @@ mod integer_source_quantifier_tests {
                         &ClickFunctionEnvironment::new(&[]),
                     ),
                     BTreeSet::new(),
-                    BTreeMap::new(),
                     // The theorem declares `x`, as its application does.
                     FixedStateDeclarations {
                         click_parameter_types: BTreeMap::from([(
@@ -9083,7 +8631,6 @@ mod integer_source_quantifier_tests {
                     &ClickFunctionEnvironment::new(&[]),
                 ),
                 BTreeSet::new(),
-                BTreeMap::new(),
                 Default::default(),
                 None,
             )
@@ -9116,18 +8663,6 @@ mod quantifier_capture_scaling_tests {
     include!(
         "../../scaling_tests/surface/lowering/annotations/quantifier_capture_scaling_tests.rs"
     );
-}
-
-#[cfg(test)]
-mod local_pointer_type_index_tests {
-    use super::*;
-
-    #[cfg(test)]
-    mod scaling_tests {
-        include!(
-            "../../scaling_tests/surface/lowering/annotations/local_pointer_type_index_tests.rs"
-        );
-    }
 }
 
 #[cfg(test)]
@@ -9192,37 +8727,16 @@ pub(super) fn cast_to_spec(
     }
 }
 
-/// What a fixed-state clause's names are declared as, beyond the values the
-/// fixed state binds them to: the struct each C parameter it names points
-/// to, and the declared type of each native parameter of a theorem.
+/// Declarations of theorem parameters visible in a fixed-state clause.
 #[derive(Default)]
 pub(in crate::surface) struct FixedStateDeclarations {
     pub(in crate::surface) at_exceptional_exit: bool,
-    pub(in crate::surface) parameter_pointer_structs: BTreeMap<String, String>,
     pub(in crate::surface) click_parameter_types: BTreeMap<String, ClickType>,
     /// The resource each `Resource` parameter of a theorem an application
     /// instantiates is bound to: the resource its argument names.
     pub(in crate::surface) resource_values: PersistentBinderMap<crate::kernel::Resource>,
     /// Proof-local machine values bound by name, shadowing the program's.
     pub(in crate::surface) local_values: PersistentBinderMap<SpecExpression>,
-}
-
-/// The struct each struct-pointer parameter points to, by name: what the
-/// declarations give a contract's struct-pointer parameter, which no source
-/// binding resolves, so it is typed as an object of that struct.
-pub(in crate::surface) fn parameter_pointer_structs<'p>(
-    parameters: impl IntoIterator<Item = &'p crate::languages::interface::ImportedParameter>,
-) -> BTreeMap<String, String> {
-    parameters
-        .into_iter()
-        .filter(|parameter| parameter.interface_type().is_pointer())
-        .filter_map(|parameter| {
-            Some((
-                parameter.name().to_string(),
-                parameter.struct_name()?.to_string(),
-            ))
-        })
-        .collect()
 }
 
 /// A lowered argument as its parameter takes it: an object pointer's with
@@ -9539,17 +9053,6 @@ fn contract_expression_names_binder(expression: &SyntaxTerm, binder: &SurfaceBin
     }
 }
 
-/// The element type an array reference carries when no `ProgramType` for its
-/// base's pointee is known and the base is not a pointee-less pointer: a
-/// struct pointee (`&job`, a `struct node *` binder), whose fields and widths
-/// come from the declared struct rather than from this type; a typed `let`
-/// binder, whose declared type the elaboration context does not record; or a
-/// string literal substituted for a `uint8[]` parameter, as `printf`'s
-/// format, whose `char` pointee is not the parameter's `uint8`.
-fn unrepresented_pointee_placeholder() -> ProgramType {
-    ProgramType::Int32
-}
-
 /// Refuses a read of the object the call at `region` receives as its
 /// by-value parameter `name` where that object does not live
 /// (`TypeScope::object_lives`). The object lives only while the call runs,
@@ -9599,7 +9102,7 @@ fn point_environment(
     values.extend(
         entry_values
             .iter_retained()
-            .map(|(name, value)| (name.clone(), SpecExpression::value(value.clone()))),
+            .map(|(name, value)| (name.clone(), SpecExpression::value(value.clone()).into())),
     );
     if let Some(names) = &capture_referenced_names {
         for name in names.iter() {
@@ -9621,20 +9124,20 @@ fn point_environment(
                     Some(
                         ProgramValue::typed_pointer(
                             state.locals().aggregate_object_pointer(name)?.clone(),
-                            ProgramType::UInt8Pointer,
+                            layout.address_type(),
                         )
                         .into(),
                     )
                 })
             {
-                values.insert(name.clone(), SpecExpression::value(value));
+                values.insert(name.clone(), SpecExpression::value(value).into());
             }
         }
     } else {
         values.extend(state.locals().object_values().filter_map(|(name, value)| {
             Some((
                 state.locals().active_source_name(name)?.to_owned(),
-                SpecExpression::value(value.clone().into_value()),
+                SpecExpression::value(value.clone().into_value()).into(),
             ))
         }));
         // A local that keeps its value in memory is named by the read of
@@ -9646,14 +9149,14 @@ fn point_environment(
                 .filter_map(|(name, _, _)| {
                     Some((
                         state.locals().active_source_name(name)?.to_owned(),
-                        SpecExpression::value(state.held_local_value(name)?),
+                        SpecExpression::value(state.held_local_value(name)?).into(),
                     ))
                 }),
         );
     }
     // A proof local's captured value is the same in every state.
     for (name, value) in environment.proof_local_values.iter() {
-        values.insert(name.clone(), value.clone());
+        values.insert(name.clone(), value.clone().into());
     }
     let mut array_refs = environment
         .array_refs
@@ -9702,7 +9205,6 @@ fn point_environment(
     }
     Ok(Some(SpecElaborationContext {
         values,
-        slice_bindings: environment.slice_bindings.clone(),
         integer_values: environment.integer_values.clone(),
         algebraic_values: environment.algebraic_values.clone(),
         array_refs: array_refs.into_iter().collect(),
@@ -9878,7 +9380,7 @@ pub(super) fn region_result_field(
         Some(position) => {
             let (element, count) = field
                 .program_type()
-                .array_elements()
+                .array_parts()
                 .ok_or("result field is not an array")?;
             if position >= count {
                 return Err(format!("result array field has {count} elements"));
@@ -9890,7 +9392,7 @@ pub(super) fn region_result_field(
         }
         None => (field.offset_bytes(), field.program_type()),
     };
-    if value_type.array_elements().is_some() {
+    if value_type.array_parts().is_some() {
         return Err("read an element of the aggregate result array field".into());
     }
     Ok((offset, value_type))
@@ -9965,9 +9467,9 @@ pub(super) fn resolve_region_view_read(
     };
     let click_type = match field_type {
         crate::kernel::ResourceFieldType::Integer => ClickType::Integer,
-        crate::kernel::ResourceFieldType::Program(field_type) => ClickType::Program(
-            crate::surface::generics::interface_type_from_program_type(*field_type),
-        ),
+        crate::kernel::ResourceFieldType::Program(field_type) => {
+            ClickType::Program(InterfaceType::from(*field_type))
+        }
         crate::kernel::ResourceFieldType::Algebraic(field_type) => ClickType::Algebraic(
             crate::surface::proof::surface_synthesis::surface_algebraic_type(field_type),
         ),
@@ -10063,7 +9565,7 @@ pub(super) fn region_parameter_field_read(
         [RegionParameterAccess::Index(index)] => {
             let (element, length) = field
                 .program_type()
-                .array_elements()
+                .array_parts()
                 .ok_or_else(|| format!("`{}.{field_name}` is not an array", spelled()))?;
             let position = literal_element_index(index).ok_or_else(|| {
                 format!(
@@ -10096,7 +9598,7 @@ pub(super) fn region_parameter_field_read(
             ));
         }
     };
-    if value_type.array_elements().is_some() {
+    if value_type.array_parts().is_some() {
         return Err(format!("read an element of `{}.{field_name}`", spelled()));
     }
     Ok(ProgramExpression::TypedLoad {

@@ -47,7 +47,7 @@ fn private_member_facts_cannot_use_ambient_cell_ownership() {
     ]);
     let definition = CompositeResourceDefinition::new(
         "reference",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         None,
         false,
         vec![ResourceSpec::owned_memory(MemorySegment::new(
@@ -137,7 +137,7 @@ fn authority_count_observation_rejects_unchecked_deltas_and_scales() {
             "reference",
             vec![crate::kernel::program_parameter(
                 "p",
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )],
             None,
             false,

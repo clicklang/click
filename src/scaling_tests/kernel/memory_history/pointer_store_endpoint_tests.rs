@@ -29,7 +29,7 @@ fn version_pointer_store_preserves_width_history_and_scales() {
             .clone()
             .with_memory(state.memory().clone().store(pointer, value))
     };
-    let pointer = |target: Address| ProgramValue::typed_pointer(target, ProgramType::Int32Pointer);
+    let pointer = |target: Address| ProgramValue::typed_pointer(target, ProgramType::Int32.ptr());
     fn read(
         state: &ExecutionState,
         address: &Address,

@@ -7,7 +7,7 @@ use crate::kernel::{ProgramExpression, ProgramFunction, ProgramStatement, Progra
 
 fn declare(summary: &mut AddressTakenSummary, name: &crate::kernel::BindingName, ty: ProgramType) {
     // A slice is one value, as a pointer is (`design/rust-slice-values.md`).
-    if ty.is_pointer() || ty.is_slice_pointer() || ty.is_bool_or_numeric_up_to_64_bits() {
+    if ty.is_pointer() || ty.is_bool_or_numeric_up_to_64_bits() {
         summary.scalar_declarations.insert(name.to_owned());
     } else {
         summary.taken.insert(name.to_owned());
@@ -150,7 +150,7 @@ pub(super) fn summarize(function: &ProgramFunction, summary: &mut AddressTakenSu
                 }
             }
             ProgramExpression::AddressOf(value)
-            | ProgramExpression::CheckedObjectAddress(value) => {
+            | ProgramExpression::CheckedObjectAddress(_, value) => {
                 expressions.push((value, true));
             }
             _ => crate::kernel::program_expression::for_each_child(expression, |child| {
@@ -184,13 +184,10 @@ mod tests {
     #[test]
     fn imported_addressability_tracks_captures_escapes_and_arrays() {
         let first = imported(program_seq(
-            program_declare("capture", ProgramType::Int32Pointer),
+            program_declare("capture", ProgramType::Int32.ptr()),
             program_seq(
                 program_declare("escaped", ProgramType::Int32),
-                program_declare(
-                    "array",
-                    ProgramType::Array(crate::kernel::ArrayCell::Int32, 2),
-                ),
+                program_declare("array", ProgramType::Int32.array(2)),
             ),
         ));
         let second = imported(program_call(

@@ -23,7 +23,7 @@ pub(super) fn existential_definition(count: u32) -> CompositeResourceDefinition 
     }));
     let mut definition = CompositeResourceDefinition::new(
         "existential_return",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         None,
         false,
         children,
@@ -31,7 +31,7 @@ pub(super) fn existential_definition(count: u32) -> CompositeResourceDefinition 
     );
     definition
         .witnesses
-        .push(program_parameter("hidden", ProgramType::Int32Pointer));
+        .push(program_parameter("hidden", ProgramType::Int32.ptr()));
     definition
 }
 
@@ -46,7 +46,7 @@ pub(super) fn existential_outputs(
             .admit(
                 ResourceFact::own_composite(
                     "existential_return".into(),
-                    vec![ProgramValue::pointer(pointer.clone())],
+                    vec![crate::kernel::test_terms::int32_pointer(pointer.clone())],
                 ),
                 ReturnOwnershipOrigin::EntryBorrow,
                 facts,
@@ -158,14 +158,14 @@ fn viewed_existential_children_keep_their_binding_and_never_gain_owned_custody()
             access,
             "existential_return".into(),
             vec![variable("p")],
-            vec![ProgramType::Int32Pointer],
+            vec![ProgramType::Int32.ptr()],
             ResourceTransferRole::Borrow,
             ResourceStateSource::Current,
         )
         .unwrap();
         let parent = CompositeResourceDefinition::new(
             "wrapper",
-            vec![program_parameter("p", ProgramType::Int32Pointer)],
+            vec![program_parameter("p", ProgramType::Int32.ptr())],
             None,
             false,
             vec![child],
@@ -175,9 +175,9 @@ fn viewed_existential_children_keep_their_binding_and_never_gain_owned_custody()
             .admit(
                 ResourceFact::own_composite(
                     "wrapper".into(),
-                    vec![ProgramValue::pointer(Address::symbolic(Variable(
-                        8_850_002,
-                    )))],
+                    vec![crate::kernel::test_terms::int32_pointer(Address::symbolic(
+                        Variable(8_850_002),
+                    ))],
                 ),
                 ReturnOwnershipOrigin::EntryBorrow,
                 &facts,
@@ -217,7 +217,7 @@ fn unsupported_existentials_refuse_and_migrated_failures_do_not_retry() {
         match variant {
             0 => definition
                 .witnesses
-                .push(program_parameter("second", ProgramType::Int32Pointer)),
+                .push(program_parameter("second", ProgramType::Int32.ptr())),
             1 => definition.contains.push(composite_spec(
                 "existential_return",
                 variable("hidden"),
@@ -275,7 +275,7 @@ fn existential_binding_retains_the_recorded_word_origin() {
             ResourceFact::own_composite(
                 "existential_return".into(),
                 vec![
-                    ProgramValue::pointer(pointer),
+                    crate::kernel::test_terms::int32_pointer(pointer),
                     crate::kernel::test_terms::uint64_value(
                         crate::kernel::test_terms::integer_address(&hidden),
                     ),
@@ -295,7 +295,7 @@ fn existential_binding_retains_the_recorded_word_origin() {
     let body = bodies.get(source).unwrap();
     assert_eq!(
         body.witnesses[&source],
-        vec![ProgramValue::pointer(hidden.clone())]
+        vec![crate::kernel::test_terms::int32_pointer(hidden.clone())]
     );
     assert_eq!(body.transfers[1].fact, owner(hidden, 0, 1));
 }
@@ -307,7 +307,7 @@ fn nested_existential_returns_keep_bindings_and_do_not_infer_them_from_siblings(
     let mut outer = existential_definition(0);
     outer
         .witnesses
-        .push(program_parameter("second", ProgramType::Int32Pointer));
+        .push(program_parameter("second", ProgramType::Int32.ptr()));
     outer.contains.push(composite_spec(
         "leaf",
         variable("hidden"),
@@ -320,7 +320,7 @@ fn nested_existential_returns_keep_bindings_and_do_not_infer_them_from_siblings(
     ));
     let leaf = CompositeResourceDefinition::new(
         "leaf",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         None,
         false,
         vec![ResourceSpec::owned_memory(MemorySegment::new(
@@ -370,7 +370,7 @@ fn a_nested_witness_does_not_select_a_matching_sibling_description() {
     let pointer = Address::symbolic(Variable(8_850_050));
     let parent = CompositeResourceDefinition::new(
         "a_parent",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         None,
         false,
         vec![
@@ -398,10 +398,10 @@ fn a_nested_witness_does_not_select_a_matching_sibling_description() {
     );
     witnessed
         .witnesses
-        .push(program_parameter("hidden", ProgramType::Int32Pointer));
+        .push(program_parameter("hidden", ProgramType::Int32.ptr()));
     let leaf = CompositeResourceDefinition::new(
         "leaf",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         None,
         false,
         vec![ResourceSpec::owned_memory(MemorySegment::new(
@@ -415,7 +415,7 @@ fn a_nested_witness_does_not_select_a_matching_sibling_description() {
         .admit(
             ResourceFact::own_composite(
                 "a_parent".into(),
-                vec![ProgramValue::pointer(pointer.clone())],
+                vec![crate::kernel::test_terms::int32_pointer(pointer.clone())],
             ),
             ReturnOwnershipOrigin::Description,
             &facts,

@@ -1104,12 +1104,12 @@ fn return_argument_facts_do_not_project_mutable_memory_invariants() {
         "cell".into(),
         vec![ProgramValue::typed_pointer(
             pointer.clone(),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         )],
     );
     let definition = CompositeResourceDefinition::new(
         "cell",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         None,
         false,
         vec![ResourceSpec::owned_memory(MemorySegment::new(
@@ -1430,7 +1430,7 @@ fn return_exchange_keeps_the_published_body_state() {
                 point: SpecPoint::Current,
                 pointer: Box::new(SpecExpression::value(ProgramValue::Pointer(Pointer::new(
                     pointer.clone(),
-                    ProgramType::Int32Pointer,
+                    ProgramType::Int32.ptr(),
                 )))),
                 value_type: ProgramType::Int32,
                 exact: false,
@@ -2543,7 +2543,7 @@ fn interface_logical_read_does_not_establish_validity() {
         point: SpecPoint::Current,
         pointer: Box::new(SpecExpression::value(ProgramValue::Pointer(Pointer::new(
             pointer,
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         )))),
         value_type: ProgramType::Int32,
         exact: false,
@@ -3155,7 +3155,7 @@ fn opening_a_pointer_cell_names_its_full_width_after_an_upper_word_store() {
 
     let _session = crate::kernel::VerificationSession::enter();
     let slot = Address::symbolic(Variable(92_399));
-    let ty = ProgramType::Int32Pointer;
+    let ty = ProgramType::Int32.ptr();
     let entry = ExecutionState::new().begin_function_entry_memory();
     let changed = entry
         .memory()
@@ -3190,7 +3190,7 @@ fn observation_names_the_declared_fields_at_the_input_point() {
     let _session = crate::kernel::VerificationSession::enter();
     let base = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
     let parameter = TypeParameterName::intern("T");
-    let pointer_type = ProgramType::Int32Pointer;
+    let pointer_type = ProgramType::Int32.ptr();
     let mut spec = ResourceSpec::owned_memory(crate::kernel::MemorySegment::new(
         ProgramExpression::value(ProgramValue::typed_pointer(base.clone(), pointer_type)),
         ProgramExpression::value(int32_value(0)),

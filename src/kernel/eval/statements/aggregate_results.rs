@@ -20,7 +20,7 @@ fn fixture(fields: u32) -> (ExecutionState, ProgramExpression, AggregateLayout) 
         state,
         ProgramExpression::value(ProgramValue::typed_pointer(
             source,
-            ProgramType::UInt8Pointer,
+            ProgramType::UInt8.ptr(),
         )),
         layout,
     )
@@ -67,7 +67,7 @@ fn aggregate_results_have_anonymous_storage_and_end_with_their_expression() {
     let store = crate::kernel::program_typed_store(
         ProgramExpression::value(ProgramValue::typed_pointer(
             pointer.clone(),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         )),
         ProgramExpression::value(int32(12)),
         ProgramType::Int32,
@@ -83,7 +83,7 @@ fn aggregate_results_have_anonymous_storage_and_end_with_their_expression() {
     assert!(ended.aggregate_step_objects.is_empty());
     let read =
         crate::kernel::program_return(ProgramExpression::Load(Box::new(ProgramExpression::value(
-            ProgramValue::typed_pointer(pointer.clone(), ProgramType::Int32Pointer),
+            ProgramValue::typed_pointer(pointer.clone(), ProgramType::Int32.ptr()),
         ))));
     assert!(matches!(
         execute_execution_statement(&ended, &read, &PureFactContext::default()),
@@ -100,11 +100,11 @@ fn aggregate_result_copies_pointer_fields_without_copying_or_retiring_the_pointe
     let _session = VerificationSession::enter();
     let backing = SymbolicMemory::local_pointer("backing");
     let source = SymbolicMemory::local_pointer("source");
-    let value = ProgramValue::typed_pointer(backing.clone(), ProgramType::Int32Pointer);
+    let value = ProgramValue::typed_pointer(backing.clone(), ProgramType::Int32.ptr());
     let layout = AggregateLayout::new(
         8,
         8,
-        vec![AggregateField::new("data", 0, ProgramType::Int32Pointer)],
+        vec![AggregateField::new("data", 0, ProgramType::Int32.ptr())],
     );
     let state = ExecutionState::new().with_memory(
         SymbolicMemory::new()
@@ -117,7 +117,7 @@ fn aggregate_result_copies_pointer_fields_without_copying_or_retiring_the_pointe
         &state,
         &ProgramExpression::value(ProgramValue::typed_pointer(
             source,
-            ProgramType::UInt8Pointer,
+            ProgramType::UInt8.ptr(),
         )),
         &layout,
         &mut ExecutionBudget::for_new_execution(),
@@ -162,16 +162,10 @@ fn aggregate_array_field_decay_keeps_the_element_pointer_type() {
     let source = SymbolicMemory::local_pointer("array");
     let state = ExecutionState::new()
         .with_memory(SymbolicMemory::new().with_uninitialized_block(source.base.clone(), 16));
-    let pointer = ProgramValue::typed_pointer(source, ProgramType::UInt8Pointer);
+    let pointer = ProgramValue::typed_pointer(source, ProgramType::UInt8.ptr());
     for (array_type, pointer_type) in [
-        (
-            ProgramType::Array(crate::kernel::ArrayCell::Int32, 2),
-            ProgramType::Int32Pointer,
-        ),
-        (
-            ProgramType::Array(crate::kernel::ArrayCell::Float64, 2),
-            ProgramType::Float64Pointer,
-        ),
+        (ProgramType::Int32.array(2), ProgramType::Int32.ptr()),
+        (ProgramType::Float64.array(2), ProgramType::Float64.ptr()),
     ] {
         let expression = crate::kernel::program_expression::typed_load(
             ProgramExpression::value(pointer.clone()),

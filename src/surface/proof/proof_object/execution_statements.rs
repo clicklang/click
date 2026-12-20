@@ -1212,7 +1212,7 @@ impl<'a> Proof<'a> {
             // As at resource and pure-function parameters, the literal `0`
             // denotes a typed null pointer here. Do not coerce arbitrary
             // integer expressions, even when their evaluated value is zero.
-            if parameter.program_type().is_pointer()
+            if parameter.program_type().is_thin_pointer()
                 && matches!(&argument, SyntaxTerm::IntegerLiteral(text) if text == "0")
             {
                 arguments.push(

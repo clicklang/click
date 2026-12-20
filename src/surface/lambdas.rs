@@ -45,12 +45,10 @@ pub(super) fn specialize_call(
         .body()
         .ok_or_else(|| format!("function `{}` has no body to specialize", definition.name()))?;
     apply_lambda(
-        definition.parameters().iter().map(|parameter| {
-            (
-                parameter.binding_name(),
-                parameter.click_type_with_object_class(),
-            )
-        }),
+        definition
+            .parameters()
+            .iter()
+            .map(|parameter| (parameter.binding_name(), parameter.click_type().clone())),
         definition.return_type(),
         body,
         arguments,
@@ -159,8 +157,6 @@ pub(super) fn abstract_theorem_callbacks(
                 .map(|(i, ty)| FunctionParameter {
                     name: format!("arg{i}"),
                     click_type: ty.clone(),
-                    struct_name: None,
-                    function_pointer_signature: None,
                     constant: false,
                     pointee_constant: false,
                     reference: false,

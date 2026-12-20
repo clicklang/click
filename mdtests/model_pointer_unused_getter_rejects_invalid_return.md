@@ -9,5 +9,5 @@ theorem unrelated() { ensures 1 == 1 by close(); }
 ```
 
 ```expect
-fail: function `wrong` return value requires original object class `struct node` or null
+fail: function `wrong` returns struct node*, but its body can produce `p` of type struct other*
 ```

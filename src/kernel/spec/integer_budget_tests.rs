@@ -261,7 +261,7 @@ fn fold_obligation_binds_an_integer_carried_only_by_a_slice_count() {
     .into();
     let data = Pointer::new(
         Address::symbolic(Variable(71_092)),
-        ProgramType::UInt8Pointer,
+        ProgramType::UInt8.ptr(),
     );
     let application = SharedPureApplication::intern(
         "bytes".into(),
@@ -516,7 +516,7 @@ fn defined_memory_load_retains_typed_validity_after_dropping_registry_metadata()
         point: SpecPoint::At(ProgramPoint::of_memory(&SymbolicMemory::new())),
         pointer: Box::new(SpecExpression::value(ProgramValue::Pointer(Pointer::new(
             pointer,
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         )))),
         value_type: ProgramType::Int32,
         exact: false,
@@ -555,7 +555,7 @@ fn defined_memory_load_retains_typed_validity_for_an_already_known_cell() {
         ))),
         pointer: Box::new(SpecExpression::value(ProgramValue::Pointer(Pointer::new(
             pointer,
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         )))),
         value_type: ProgramType::Int32,
         exact: false,
@@ -591,7 +591,7 @@ fn empty_integer_fold_preserves_shape_without_live_load_obligation() {
         point: SpecPoint::At(ProgramPoint::of_memory(&SymbolicMemory::new())),
         pointer: Box::new(SpecExpression::value(ProgramValue::Pointer(Pointer::new(
             missing_pointer.clone(),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         )))),
         value_type: ProgramType::Int32,
         exact: false,
@@ -652,7 +652,7 @@ fn nonempty_integer_fold_is_logical_but_checked_reads_remain_scoped() {
                 AddressBase::Symbolic(Variable(71_104)),
                 AddressOffset::constant(0),
             ),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         )))),
         elements: Box::new(SpecExpression::value(roots::int32_value(roots::int32_var(
             item,

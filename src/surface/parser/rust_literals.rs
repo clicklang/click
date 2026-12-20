@@ -265,7 +265,6 @@ impl IntegerLiteral {
             return Ok(CExpression::Cast {
                 interface_type,
                 expression: Box::new(CExpression::Int32Literal(word)),
-                struct_name: None,
                 struct_size: None,
                 pointee_volatile: false,
                 pointee_constant: false,

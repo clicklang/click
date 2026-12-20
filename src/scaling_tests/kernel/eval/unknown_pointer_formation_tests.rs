@@ -12,7 +12,7 @@ fn split_formation_selects_the_owned_piece_beside_unrelated_owners() {
                     AddressBase::ExternalArgument,
                     crate::kernel::test_terms::int32_var_offset(Variable(932_000 + i), 4),
                 ),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             );
             resources = resources.unchecked_with_fact(ResourceFact::own_memory(
                 MemoryRange::from_pointer_value(
@@ -92,7 +92,7 @@ fn symbolic_offset_zero_query_does_not_build_unrelated_stated_keys() {
         let before = crate::persistent::persistent_node_allocations();
         let result = pointer_offset_by_elements_paths(
             &ExecutionState::new(),
-            Pointer::new(Address::null(), ProgramType::Int32Pointer),
+            Pointer::new(Address::null(), ProgramType::Int32.ptr()),
             &crate::kernel::test_terms::int32_variable(934_001),
             4,
             false,
@@ -141,10 +141,7 @@ fn slice_entry_facts_grow_linearly_with_slice_parameters() {
             "many_slices",
             (0..size)
                 .map(|index| {
-                    program_parameter(
-                        format!("s{index}"),
-                        ProgramType::SlicePointer(crate::kernel::SliceElement::Int32),
-                    )
+                    program_parameter(format!("s{index}"), ProgramType::Int32.slice().ptr())
                 })
                 .collect(),
             program_skip(),

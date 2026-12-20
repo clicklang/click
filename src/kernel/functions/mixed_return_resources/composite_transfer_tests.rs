@@ -5,7 +5,7 @@ pub(super) fn definition() -> CompositeResourceDefinition {
     CompositeResourceDefinition::new(
         "packet",
         vec![
-            program_parameter("base", ProgramType::Int32Pointer),
+            program_parameter("base", ProgramType::Int32.ptr()),
             program_parameter("length", ProgramType::Int32),
         ],
         None,
@@ -26,7 +26,7 @@ pub(super) fn contract() -> ProgramFunction {
         ResourceAccessMode::Own,
         "packet".into(),
         vec![variable("p"), variable("n")],
-        vec![ProgramType::Int32Pointer, ProgramType::Int32],
+        vec![ProgramType::Int32.ptr(), ProgramType::Int32],
     )
     .with_role(ResourceTransferRole::Produce)
     .with_state_source(ResourceStateSource::Post);
@@ -212,7 +212,9 @@ fn borrowed_parameter_bounded_bodies_keep_entry_footprint_origin() {
     let head = ResourceFact::own_composite(
         "packet".into(),
         vec![
-            ProgramValue::pointer(owner.memory_own_range().unwrap().base().clone()),
+            crate::kernel::test_terms::int32_pointer(
+                owner.memory_own_range().unwrap().base().clone(),
+            ),
             crate::kernel::test_terms::int32_value(
                 owner
                     .memory_own_range()
@@ -316,7 +318,9 @@ fn held_body_construction_uses_the_parent_partition_and_fresh_child_occurrences(
     let head = ResourceFact::own_composite(
         "packet".into(),
         vec![
-            ProgramValue::pointer(child.memory_own_range().unwrap().base().clone()),
+            crate::kernel::test_terms::int32_pointer(
+                child.memory_own_range().unwrap().base().clone(),
+            ),
             crate::kernel::test_terms::int32_value(
                 child
                     .memory_own_range()

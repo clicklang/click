@@ -59,7 +59,7 @@ fn child_witness_aliases_use_the_published_point_index() {
                 "list".into(),
                 vec![ProgramValue::typed_pointer(
                     Address::symbolic(Variable(id)),
-                    ProgramType::Int32Pointer,
+                    ProgramType::Int32.ptr(),
                 )],
             )
         };
@@ -98,8 +98,8 @@ fn child_witness_aliases_use_the_published_point_index() {
         let state = state.with_resource_context(resources);
         let aliased = assumptions.assume_proposition(Proposition::condition_is(
             StoredConditionTerm::written_pointer_equal(
-                &Pointer::new(Address::symbolic(Variable(2)), ProgramType::Int32Pointer),
-                &Pointer::new(Address::symbolic(Variable(50)), ProgramType::Int32Pointer),
+                &Pointer::new(Address::symbolic(Variable(2)), ProgramType::Int32.ptr()),
+                &Pointer::new(Address::symbolic(Variable(50)), ProgramType::Int32.ptr()),
             ),
             true,
         ));

@@ -18,7 +18,7 @@ fn indexed_pointer_site() -> (ProgramValueBindings, ExecutionState) {
             AddressBase::ExternalArgument,
             crate::kernel::test_terms::int32_var_offset(Variable(100_000), 4),
         ),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     );
     let values = ProgramValueBindings::from([
         ("p".to_string(), pointer),
@@ -286,7 +286,7 @@ fn fold_defining_equation() -> SyntaxProposition {
         indexes: vec![SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
             ("k".to_string()).into(),
         ))],
-        dimensions: vec![1],
+        array_type: ProgramType::Int32.ptr(),
         lowered: ProgramExpression::TypedLoad {
             pointer: Box::new(ProgramExpression::Add(
                 Box::new(ProgramExpression::Variable(("p".to_string()).into())),

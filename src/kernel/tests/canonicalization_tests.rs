@@ -61,8 +61,11 @@ fn index_loaded_from_an_opaque_cell_takes_a_canonical_offset() {
         .with_block("len", 4)
         .with_block("data", 64);
     let state = ExecutionState::new()
-        .with_local("len_ptr", ProgramValue::pointer(len_cell.clone()))
-        .with_local("data", ProgramValue::pointer(data))
+        .with_local(
+            "len_ptr",
+            crate::kernel::test_terms::int32_pointer(len_cell.clone()),
+        )
+        .with_local("data", crate::kernel::test_terms::int32_pointer(data))
         .with_memory(memory)
         .with_resource_context(view_memory_context(len_cell.clone(), 0, 1));
     let statement = program_return(crate::kernel::program_expression::add(
@@ -113,14 +116,25 @@ fn index_loaded_from_an_opaque_cell_takes_a_canonical_offset() {
 #[test]
 fn pointer_loaded_from_an_opaque_cell_is_named_by_its_read() {
     let cell = Address::new("pp".into(), AddressOffset::constant(0));
-    let memory = SymbolicMemory::new().with_block("pp", 4);
+    let value_type = ProgramType::Int32.ptr();
+    let width = value_type.byte_width();
+    let memory = SymbolicMemory::new().with_block("pp", width);
+    let view = ResourceFact::view_memory(MemoryRange::new_with_element_width(
+        cell.clone(),
+        &crate::kernel::test_terms::int32_literal(0),
+        &crate::kernel::test_terms::int32_literal(1),
+        width,
+    ));
     let state = ExecutionState::new()
-        .with_local("pp", ProgramValue::pointer(cell.clone()))
+        .with_local(
+            "pp",
+            ProgramValue::typed_pointer(cell.clone(), value_type.ptr()),
+        )
         .with_memory(memory)
-        .with_resource_context(view_memory_context(cell.clone(), 0, 1));
+        .with_resource_context(ResourceContext::new().unchecked_with_fact(view));
     let statement = program_return(crate::kernel::program_expression::typed_load(
         crate::kernel::program_expression::variable("pp"),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     ));
     let execution =
         prove_symbolic_program_execution_paths(state, statement, PureFactContext::new());

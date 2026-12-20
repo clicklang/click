@@ -173,7 +173,7 @@ mod tests {
         let pointer = || {
             Pointer::new(
                 Address::symbolic(Variable(999450)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )
         };
         let roots = [pointer(), pointer()].map(|pointer| {

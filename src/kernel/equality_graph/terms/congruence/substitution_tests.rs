@@ -263,12 +263,12 @@ fn a_read_under_a_fold_captures_only_free_address_operands() {
 #[test]
 fn pointer_match_fields_bind_a_complete_pointer_including_its_slice_length() {
     use crate::kernel::{
-        AlgebraicValueType, CallbackSignature, KernelMatch, PureFunctionSignature, SliceElement,
+        AlgebraicValueType, CallbackSignature, KernelMatch, PureFunctionSignature,
     };
     for ty in [
-        ProgramType::Int32Pointer,
-        ProgramType::SlicePointer(SliceElement::UInt8),
-        ProgramType::FunctionPointer(CallbackSignature::UNSPECIFIED),
+        ProgramType::Int32.ptr(),
+        ProgramType::UInt8.slice().ptr(),
+        ProgramType::Function(CallbackSignature::UNSPECIFIED).ptr(),
     ] {
         let _session = crate::kernel::VerificationSession::enter();
         let scrutinee = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ty)]);
@@ -317,7 +317,7 @@ fn fold_over_pointer(item: u64, width: &KernelTerm, index: &KernelTerm) -> Kerne
     use crate::kernel::{PureFunctionSignature, SubobjectBounds};
     let start = Address::symbolic(Variable(987_790));
     let cell = start.with_offset(scaled_int32_node(index.clone(), 4));
-    let pointer = Pointer::new(cell, ProgramType::Int32Pointer)
+    let pointer = Pointer::new(cell, ProgramType::Int32.ptr())
         .with_bounds(Some(SubobjectBounds::new(start, width)));
     let arg = KernelTerm::shared_pointer_value(pointer.shared().clone());
     let signature = PureFunctionSignature::new(
@@ -376,7 +376,7 @@ fn native_application_counts_keep_pointer_widths_in_scope() {
     // expression children. Its pointer argument can still mention the item.
     let make = |item, width: &KernelTerm| {
         let addr = Address::symbolic(Variable(987_782));
-        let p = Pointer::new(addr.clone(), ProgramType::Int32Pointer)
+        let p = Pointer::new(addr.clone(), ProgramType::Int32.ptr())
             .with_bounds(Some(SubobjectBounds::new(addr, width)));
         let application =
             SharedPureApplication::intern("slice".into(), vec![A::from(ProgramValue::Pointer(p))]);
@@ -417,7 +417,7 @@ fn pointer_predicates_under_a_fold_keep_each_operand_and_its_domain() {
     let _session = crate::kernel::VerificationSession::enter();
     let [x, y] = [987_794, 987_795].map(int32_variable);
     let base = Address::symbolic(Variable(987_796));
-    let ty = ProgramType::Int32Pointer;
+    let ty = ProgramType::Int32.ptr();
     let root = |p: &Pointer| KernelTerm::shared_pointer_value(p.shared().clone());
     let choice = |p: &Pointer| {
         let guard = Condition::variable(Variable(987_797));
@@ -461,7 +461,7 @@ fn a_free_slice_count_does_not_capture_a_shadowed_one() {
     let fold = |item, count| {
         let p = Pointer::new(
             Address::symbolic(Variable(987_799)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         )
         .with_element_count(count);
         let arg = KernelTerm::shared_pointer_value(p.shared().clone());
@@ -501,7 +501,7 @@ fn reading_from_a_bound_pointer_keeps_the_offset_and_the_version() {
         AlgebraicValueType, KernelMatch, LoadKind, SymbolicMemory, test_terms::scaled_int32_node,
     };
     let _session = crate::kernel::VerificationSession::enter();
-    let ty = ProgramType::Int32Pointer;
+    let ty = ProgramType::Int32.ptr();
     let scrutinee = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ty)]);
     let first = KernelTermImport::default().algebraic(&scrutinee);
     let kind = LoadKind::Int32;
@@ -764,7 +764,7 @@ fn typed_pointer_call_arguments_substitute_without_selecting_a_path() {
         Proposition, PureFactContext, PureFunctionSignature, StoredConditionTerm, StoredMachineTerm,
     };
     let _session = crate::kernel::VerificationSession::enter();
-    let ty = ProgramType::Int32Pointer;
+    let ty = ProgramType::Int32.ptr();
     let variable = |id| KernelTerm::variable(KernelType::Program(ty), Variable(id));
     let [p, q, r] = [987_815, 987_816, 987_817].map(variable);
     let guard = StoredConditionTerm::variable(Variable(987_818));
@@ -815,7 +815,7 @@ fn typed_pointer_call_arguments_substitute_without_selecting_a_path() {
 #[test]
 fn fact_registration_accepts_typed_names_and_choices_in_a_call_slot() {
     use crate::kernel::{
-        CallbackSignature, Proposition, PureFactContext, PureFunctionSignature, SliceElement,
+        CallbackSignature, Proposition, PureFactContext, PureFunctionSignature,
         StoredConditionTerm, StoredMachineTerm, TypeParameterName,
     };
     let _session = crate::kernel::VerificationSession::enter();
@@ -831,9 +831,9 @@ fn fact_registration_accepts_typed_names_and_choices_in_a_call_slot() {
         KernelType::Program(ProgramType::Float64),
         KernelType::Program(ProgramType::UInt8),
         KernelType::Program(ProgramType::UInt128),
-        KernelType::Program(ProgramType::Int32Pointer),
-        KernelType::Program(ProgramType::SlicePointer(SliceElement::UInt8)),
-        KernelType::Program(ProgramType::FunctionPointer(CallbackSignature::UNSPECIFIED)),
+        KernelType::Program(ProgramType::Int32.ptr()),
+        KernelType::Program(ProgramType::UInt8.slice().ptr()),
+        KernelType::Program(ProgramType::Function(CallbackSignature::UNSPECIFIED).ptr()),
     ] {
         let [a, b] = [987_822, 987_823].map(|id| KernelTerm::variable(ty.clone(), Variable(id)));
         let choice = |guard: &StoredConditionTerm| {
@@ -891,7 +891,7 @@ fn a_guarded_pointer_remains_an_input_through_a_datatype_call() {
         StoredConditionTerm, reasoning::collect_proposition_connection_variables,
     };
     let _session = crate::kernel::VerificationSession::enter();
-    let pointer = KernelType::Program(ProgramType::Int32Pointer);
+    let pointer = KernelType::Program(ProgramType::Int32.ptr());
     let data = KernelType::Algebraic(mix_type());
     let pack =
         PureFunctionSignature::new("pack".into(), vec![pointer.clone()], data.clone()).unwrap();

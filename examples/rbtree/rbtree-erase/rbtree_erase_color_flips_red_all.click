@@ -2578,7 +2578,7 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                             have separate(u, memory(tmp1->rb_left)) by close();
                                             have separate(memory(parent->__rb_parent_color), memory(tmp1->rb_left)) by close();
                                             have separate(memory(sibling->__rb_parent_color), memory(tmp1->rb_left)) by close();
-                                            have separate(u, memory(tmp1->rb_right)) by close();
+                                            have separate(u, memory(tmp1->rb_right)) by { rewrite(parent, id); close(); }
                                             have separate(memory(parent->__rb_parent_color), memory(tmp1->rb_right)) by close();
                                             have separate(memory(sibling->__rb_parent_color), memory(tmp1->rb_right)) by close();
                                             let red_rotation = statement(1).statement(1).statement(12).statement(4).entry;

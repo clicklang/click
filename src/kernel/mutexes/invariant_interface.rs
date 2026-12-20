@@ -55,8 +55,7 @@ impl MutexInvariantInterface {
 mod tests {
     use super::*;
     use crate::kernel::{
-        ProgramType, ProgramValue, ResourceContext, ResourceFieldSchema, ResourceFieldType,
-        Variable, int32,
+        ProgramType, ResourceContext, ResourceFieldSchema, ResourceFieldType, Variable, int32,
     };
     use std::collections::BTreeMap;
 
@@ -64,7 +63,8 @@ mod tests {
         ResourceInstance::new(
             crate::kernel::InstanceId::from_variable(Variable(identity)),
             "counter_state".into(),
-            vec![ProgramValue::pointer(Address::symbolic(Variable(70))).into()].into(),
+            vec![crate::kernel::test_terms::int32_pointer(Address::symbolic(Variable(70))).into()]
+                .into(),
             ResourceFieldSchema::new(vec![(
                 "value".into(),
                 ResourceFieldType::Program(ProgramType::Int32),
@@ -84,7 +84,7 @@ mod tests {
             "counter_state",
             vec![crate::kernel::ProgramParameter::new(
                 "p",
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )],
             None,
             false,
@@ -343,7 +343,8 @@ mod tests {
         let (published, original) = published();
         let mut replacement = instance(2, 99);
         let other = Address::symbolic(Variable(71));
-        replacement.arguments = vec![ProgramValue::pointer(other.clone()).into()].into();
+        replacement.arguments =
+            vec![crate::kernel::test_terms::int32_pointer(other.clone()).into()].into();
         let replacement = ResourceFact::own(Resource::Instance(replacement));
         let (mut held, guard) = published.acquire(&address(), &assumptions).unwrap();
         held.state.resources = held
@@ -371,9 +372,9 @@ mod tests {
             crate::kernel::StoredConditionTerm::written_pointer_equal(
                 &crate::kernel::Pointer::new(
                     Address::symbolic(Variable(70)),
-                    ProgramType::Int32Pointer,
+                    ProgramType::Int32.ptr(),
                 ),
-                &crate::kernel::Pointer::new(other, ProgramType::Int32Pointer),
+                &crate::kernel::Pointer::new(other, ProgramType::Int32.ptr()),
             ),
             true,
         );
@@ -402,7 +403,8 @@ mod tests {
         wrong_family.name = "other_state".into();
         let mut wrong_arguments = instance(2, 99);
         wrong_arguments.arguments =
-            vec![ProgramValue::pointer(Address::symbolic(Variable(71))).into()].into();
+            vec![crate::kernel::test_terms::int32_pointer(Address::symbolic(Variable(71))).into()]
+                .into();
         let mut wrong_schema = instance(2, 99);
         wrong_schema.schema = ResourceFieldSchema::new(vec![(
             "other".into(),

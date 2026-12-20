@@ -1445,7 +1445,7 @@ fn collect_shared_integer_reads(
                     KernelType::Algebraic(_) => term.for_each_algebraic_operand_root(|root| {
                         collect_operand_reads(MachineOperandView::Shared(root), reads)
                     }),
-                    KernelType::Program(ty) if ty.is_pointer() || ty.is_slice_pointer() => {
+                    KernelType::Program(ty) if ty.is_pointer() => {
                         return Ok(Step::Descend);
                     }
                     KernelType::Program(_) => {

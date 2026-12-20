@@ -69,7 +69,7 @@ resource sized_insert_mirrored_context_three_at(node: struct rb_node*, root: str
 resource mirrored_context_rotation_parent_frame(p: struct rb_node*, node: struct rb_node*, up: struct rb_node*) {
     field color: Color;
     field word: uint64;
-    field left: int32*;
+    field left: struct rb_node*;
     owns p->__rb_parent_color;
     fact p->__rb_parent_color == word;
     fact p->__rb_parent_color == address(up) + (p->__rb_parent_color & 1);
@@ -94,7 +94,7 @@ resource mirrored_context_rotation_tag(p: struct rb_node*, up: struct rb_node*) 
 }
 
 resource mirrored_context_rotation_link(slot: struct rb_node**) {
-    field child: int32*;
+    field child: struct rb_node*;
     owns *slot;
     fact *slot == child;
 }
@@ -247,14 +247,14 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     let kept_p_left = fold(mirrored_context_rotation_link(&p->rb_left), { child: p->rb_left });
                     step(); step(); // The middle child is null.
                     unfold(rotating_tag);
-                    have g->__rb_parent_color == address(above) + 1 by close();
+                    have gparent->__rb_parent_color == address(above) + 1 by { rewrite(gparent, g); close(); }
                     unfold(g_size);
-                    have sized_context_parent_word(link.model, g->__rb_parent_color) == 1 by {
-                        apply(sized_context_parent_word_black(link.model, above, g->__rb_parent_color));
+                    have sized_context_parent_word(link.model, gparent->__rb_parent_color) == 1 by {
+                        apply(sized_context_parent_word_black(link.model, above, gparent->__rb_parent_color));
                     }
                     let before_parent_update = statement(1).statement(4).statement(16).entry;
-                    have ((g->__rb_parent_color & ~3) as (struct rb_node*)) == above by close();
-                    have ((g->__rb_parent_color & ~3) as (struct rb_node*)) == sized_context_parent(link.model, 0) by {
+                    have ((gparent->__rb_parent_color & ~3) as (struct rb_node*)) == above by { rewrite(gparent, g); close(); }
+                    have ((gparent->__rb_parent_color & ~3) as (struct rb_node*)) == sized_context_parent(link.model, 0) by {
                         rewrite(sized_context_parent(link.model, 0), above); close();
                     }
                     let { after: link } = step(insert::__rb_rotate_set_parents, { c: link });

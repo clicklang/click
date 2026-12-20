@@ -29,7 +29,7 @@ fn naming_a_load_after_a_call_is_flat_in_its_address_read_depth() {
                 &base,
                 ReadContext::at(&ProgramPoint::of_memory(&base)),
                 address,
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
                 &mut Vec::new().into(),
                 &empty,
                 None,
@@ -118,7 +118,7 @@ fn pointer_read_observations_check_frames_scope_and_scaling() {
             memory,
             ReadContext::at(&ProgramPoint::of_memory(memory)),
             address,
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
             &mut Vec::new().into(),
             &empty,
             None,
@@ -144,7 +144,7 @@ fn pointer_read_observations_check_frames_scope_and_scaling() {
     assert!(!equal(&left, &changed, &facts));
     let replaced = base.clone().store(
         address.clone(),
-        ProgramValue::typed_pointer(Address::null(), ProgramType::Int32Pointer),
+        ProgramValue::typed_pointer(Address::null(), ProgramType::Int32.ptr()),
     );
     let changed = read(&replaced, &address, LoadPurpose::Logical);
     assert!(!equal(&left, &changed, &facts));
@@ -692,7 +692,7 @@ fn pointer_read_premises_register_definitions_before_transitive_queries() {
     let address = base.offset_by_bytes(16);
     let load = canonical_read_of_load(retained_state, &address, LoadKind::Int32);
     let ProgramValue::Pointer(stored) =
-        crate::kernel::cell_run_value(ProgramType::Int64Pointer, load)
+        crate::kernel::cell_run_value(ProgramType::Int64.ptr(), load)
     else {
         panic!("pointer field");
     };
@@ -755,7 +755,7 @@ fn pointer_read_premises_register_definitions_before_transitive_queries() {
             address.clone(),
             ProgramValue::typed_pointer(
                 Address::symbolic(Variable(95_603)),
-                ProgramType::Int64Pointer,
+                ProgramType::Int64.ptr(),
             ),
         );
         let replacement = logical_pointer_read(&changed, &address, &context);
@@ -784,7 +784,7 @@ fn seeded_pointer_cells_retain_their_typed_load_definition() {
     let alias_address = alias.offset_by_bytes(16);
     let load = canonical_read_of_load(retained_state, &address, LoadKind::Int32);
     let ProgramValue::Pointer(seeded) =
-        crate::kernel::cell_run_value(ProgramType::Int64Pointer, load)
+        crate::kernel::cell_run_value(ProgramType::Int64.ptr(), load)
     else {
         panic!("seeded pointer");
     };
@@ -797,7 +797,7 @@ fn seeded_pointer_cells_retain_their_typed_load_definition() {
             let unrelated = Address::symbolic(Variable(96_400 + i)).offset_by_bytes(16);
             let load =
                 canonical_read_of_load(intern_memory_ref(&memory), &unrelated, LoadKind::Int32);
-            crate::kernel::cell_run_value(ProgramType::Int64Pointer, load);
+            crate::kernel::cell_run_value(ProgramType::Int64.ptr(), load);
         }
         let context = bare.clone().assume_condition_field(
             StoredConditionTerm::address_equal(&base.clone(), &alias.clone()),
@@ -822,7 +822,7 @@ fn seeded_pointer_cells_retain_their_typed_load_definition() {
             address.clone(),
             ProgramValue::typed_pointer(
                 Address::symbolic(Variable(95_402)),
-                ProgramType::Int64Pointer,
+                ProgramType::Int64.ptr(),
             ),
         );
         let replacement = logical_pointer_read(&changed, &address, &context);
@@ -873,7 +873,7 @@ fn cached_pointer_value_is_its_own_cells_read_and_scales() {
             canonicalized_pointer_value_from_int_cell(
                 at,
                 &cached,
-                ProgramType::Int64Pointer,
+                ProgramType::Int64.ptr(),
                 &mut ExecutionFacts::new(),
                 &context,
                 None,
@@ -894,7 +894,7 @@ fn cached_pointer_value_is_its_own_cells_read_and_scales() {
         let without_facts = canonicalized_pointer_value_from_int_cell(
             &cursor_address,
             &cached,
-            ProgramType::Int64Pointer,
+            ProgramType::Int64.ptr(),
             &mut ExecutionFacts::new(),
             &PureFactContext::new(),
             None,
@@ -915,7 +915,7 @@ fn cached_pointer_value_is_its_own_cells_read_and_scales() {
             canonicalized_pointer_value_from_int_cell(
                 &cursor_address,
                 &ProgramValue::uint64_literal(0),
-                ProgramType::Int64Pointer,
+                ProgramType::Int64.ptr(),
                 &mut ExecutionFacts::new(),
                 &context,
                 None,
@@ -967,7 +967,7 @@ fn cached_pointer_reads_retain_their_current_cell_identity() {
     for count in [8u64, 32, 128, 512] {
         let mut memory = SymbolicMemory::new().store(
             alias.clone(),
-            ProgramValue::typed_pointer(stored.clone(), ProgramType::Int64Pointer),
+            ProgramValue::typed_pointer(stored.clone(), ProgramType::Int64.ptr()),
         );
         let mut context = empty
             .clone()
@@ -993,7 +993,7 @@ fn cached_pointer_reads_retain_their_current_cell_identity() {
                 &before,
                 &memory,
                 &address,
-                ProgramType::Int64Pointer,
+                ProgramType::Int64.ptr(),
                 &context,
             )
             .expect("an explicit complete-pointer frame across this fresh heap store");
@@ -1024,7 +1024,7 @@ fn cached_pointer_reads_retain_their_current_cell_identity() {
         let paths = evaluate_memory_load_paths(
             &projected,
             address.clone(),
-            ProgramType::Int64Pointer,
+            ProgramType::Int64.ptr(),
             ExecutionFacts::new(),
             Vec::new(),
             &context,
@@ -1061,7 +1061,7 @@ fn cached_pointer_reads_retain_their_current_cell_identity() {
         assert!(!context.pointers_known_equal(&stored, &displaced));
         let later = memory.store(
             alias.clone(),
-            ProgramValue::typed_pointer(replacement.clone(), ProgramType::Int64Pointer),
+            ProgramValue::typed_pointer(replacement.clone(), ProgramType::Int64.ptr()),
         );
         let changed = logical_pointer_read(&later, &address, &context);
         let later_read = Address::symbolic(Variable(98_000 + count));
@@ -1156,7 +1156,7 @@ fn stored_pointer_read_preserves_blocks_and_ignores_unrelated_cells() {
         }
         memory = memory.store(
             address.clone(),
-            ProgramValue::typed_pointer(stored.clone(), ProgramType::Int64Pointer),
+            ProgramValue::typed_pointer(stored.clone(), ProgramType::Int64.ptr()),
         );
         let projected = memory;
         let read = Address::symbolic(Variable(98_000 + u64::from(count)));
@@ -1244,7 +1244,7 @@ fn recorded_pointer_normalization_has_bounded_history_work() {
         missing_work.get_or_insert(work);
         let memory = memory.store(
             address.clone(),
-            ProgramValue::typed_pointer(stored.clone(), ProgramType::Int32Pointer),
+            ProgramValue::typed_pointer(stored.clone(), ProgramType::Int32.ptr()),
         );
         let read = Address::symbolic(Variable(101_000 + u64::from(count)));
         let point = at(memory);
@@ -1279,7 +1279,7 @@ fn cached_raw_pointer_names_ignore_unrelated_read_definitions() {
         for i in 0..size {
             base.symbolic_pointer_load_here(
                 &Address::symbolic(Variable(990_000 + i)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             );
         }
         let a = Address::new(
@@ -1292,8 +1292,8 @@ fn cached_raw_pointer_names_ignore_unrelated_read_definitions() {
         );
         let field_a = a.clone().offset_by_bytes(8);
         let field_b = b.clone().offset_by_bytes(8);
-        let first = base.symbolic_pointer_load_here(&field_a, ProgramType::Int32Pointer);
-        let second = base.symbolic_pointer_load_here(&field_b, ProgramType::Int32Pointer);
+        let first = base.symbolic_pointer_load_here(&field_a, ProgramType::Int32.ptr());
+        let second = base.symbolic_pointer_load_here(&field_b, ProgramType::Int32.ptr());
         let slot_a = Address::new("local:raw-a".into(), AddressOffset::constant(0));
         let slot_b = Address::new("local:raw-b".into(), AddressOffset::constant(0));
         let memory = base
@@ -1301,8 +1301,8 @@ fn cached_raw_pointer_names_ignore_unrelated_read_definitions() {
             .store(slot_b.clone(), second);
         let context = PureFactContext::new().assume_condition_field(
             StoredConditionTerm::reduced_pointer_equal(
-                &Pointer::new(a, ProgramType::Int32Pointer),
-                &Pointer::new(b, ProgramType::Int32Pointer),
+                &Pointer::new(a, ProgramType::Int32.ptr()),
+                &Pointer::new(b, ProgramType::Int32.ptr()),
             ),
             true,
         );
@@ -1322,7 +1322,7 @@ fn cached_raw_pointer_names_ignore_unrelated_read_definitions() {
                     evaluate_logical_memory_load_paths(
                         &memory,
                         slot.clone(),
-                        ProgramType::Int32Pointer,
+                        ProgramType::Int32.ptr(),
                         ExecutionFacts::new(),
                         Vec::new(),
                         &context,
@@ -1365,7 +1365,7 @@ fn opaque_word_call_frame(size: u32) -> (SymbolicMemory, PureFactContext, Addres
         "numeric_word_slot",
         vec![crate::kernel::api::program_parameter(
             "p",
-            ProgramType::UInt64Pointer,
+            ProgramType::UInt64.ptr(),
         )],
         None,
         false,
@@ -1387,7 +1387,7 @@ fn opaque_word_call_frame(size: u32) -> (SymbolicMemory, PureFactContext, Addres
             arguments: vec![
                 ProgramValue::typed_pointer(
                     input(990_000 + u64::from(index)),
-                    ProgramType::UInt64Pointer,
+                    ProgramType::UInt64.ptr(),
                 )
                 .into(),
             ]
@@ -1435,7 +1435,7 @@ fn querying_an_opaque_word_pointer_does_not_search_unrelated_call_resources() {
         let ProgramValue::Pointer(pointer) =
             crate::kernel::eval::expression::cast_program_value_to_type(
                 value,
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
                 IntegerConversion::Modular,
                 &mut Vec::new(),
                 &context,
@@ -1455,7 +1455,7 @@ fn querying_an_opaque_word_pointer_does_not_search_unrelated_call_resources() {
         if size == 16 {
             // A full pointer premise still supplies the selected member bounds.
             let root = Address::symbolic(Variable(989_704));
-            let bounded = Pointer::new(root.clone(), ProgramType::Int32Pointer)
+            let bounded = Pointer::new(root.clone(), ProgramType::Int32.ptr())
                 .with_bounds(Some(SubobjectBounds::constant(root, 4)));
             let related = context.assume_condition_field(
                 StoredConditionTerm::reduced_pointer_equal(&pointer.clone(), &bounded.clone()),
@@ -1540,14 +1540,14 @@ fn complete_pointer_read_definitions_scale_with_selected_reads() {
         for i in 0..selected {
             let slot = Address::symbolic(Variable(983_000 + i));
             let target = Address::symbolic(Variable(984_000 + i));
-            let stored = Pointer::new(target.clone(), ProgramType::Int32Pointer)
+            let stored = Pointer::new(target.clone(), ProgramType::Int32.ptr())
                 .with_bounds(Some(SubobjectBounds::constant(target, 4)));
             let state = ExecutionState::new().with_memory(
                 SymbolicMemory::new().store(slot.clone(), ProgramValue::Pointer(stored.clone())),
             );
             let read = Pointer::new(
                 Address::loaded_value_at(&state.program_point(), &slot),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             );
             queries.push(StoredConditionTerm::written_pointer_equal(&read, &stored));
         }
@@ -1610,12 +1610,12 @@ fn typed_pointer_read_store_frames_use_the_selected_edge_and_owners() {
                     .expect("complete owned frame");
                 assert_eq!(source.id(), before.id());
                 let ProgramValue::Pointer(before_value) =
-                    source.symbolic_pointer_version_load(&slot, ProgramType::Int64Pointer)
+                    source.symbolic_pointer_version_load(&slot, ProgramType::Int64.ptr())
                 else {
                     unreachable!()
                 };
                 let ProgramValue::Pointer(after_value) =
-                    after.symbolic_pointer_version_load(&slot, ProgramType::Int64Pointer)
+                    after.symbolic_pointer_version_load(&slot, ProgramType::Int64.ptr())
                 else {
                     unreachable!()
                 };
@@ -1868,7 +1868,7 @@ fn immediate_pointer_store_readability_does_not_walk_history() {
         }
         let written = crate::kernel::intern_memory(memory.store(
             cell.clone(),
-            ProgramValue::typed_pointer(target.clone(), ProgramType::Int32Pointer),
+            ProgramValue::typed_pointer(target.clone(), ProgramType::Int32.ptr()),
         ));
         let read = Address::loaded_value(&written, &cell);
         let later = crate::kernel::intern_memory(written.memory().clone().store(
@@ -1991,15 +1991,15 @@ fn narrow_read_selection_ignores_unrelated_wide_observations() {
 /// next differently typed read costs the same whatever N is.
 #[test]
 fn differently_typed_reads_of_one_pointer_cell_intern_one_load() {
-    const TYPES: [ProgramType; 8] = [
-        ProgramType::Int32Pointer,
-        ProgramType::UInt8Pointer,
-        ProgramType::VoidPointer,
-        ProgramType::OpaquePointer,
-        ProgramType::Int64Pointer,
-        ProgramType::UInt16Pointer,
-        ProgramType::Float64Pointer,
-        ProgramType::Int32PointerPointer,
+    let types: [ProgramType; 8] = [
+        ProgramType::Int32.ptr(),
+        ProgramType::UInt8.ptr(),
+        ProgramType::Void.ptr(),
+        ProgramType::Opaque.ptr(),
+        ProgramType::Int64.ptr(),
+        ProgramType::UInt16.ptr(),
+        ProgramType::Float64.ptr(),
+        ProgramType::Int32.ptr().ptr(),
     ];
     let registry_len = crate::kernel::interned_load_count;
     let mut samples = Vec::new();
@@ -2015,9 +2015,9 @@ fn differently_typed_reads_of_one_pointer_cell_intern_one_load() {
             Pointer::from_point_read(version, ty, &cell)
         };
         let before = registry_len();
-        let first = read(TYPES[0]);
+        let first = read(types[0]);
         for n in 1..reads {
-            let ty = TYPES[n % TYPES.len()];
+            let ty = types[n % types.len()];
             let value = read(ty);
             assert_eq!(value.address(), first.address(), "read at {ty:?}");
             assert_eq!(value.provenance(), first.provenance(), "read at {ty:?}");
@@ -2029,7 +2029,7 @@ fn differently_typed_reads_of_one_pointer_cell_intern_one_load() {
             "one cell at one point is one load"
         );
         let (next, work) =
-            crate::instrumentation::measure_deterministic_work(|| read(ProgramType::Int16Pointer));
+            crate::instrumentation::measure_deterministic_work(|| read(ProgramType::Int16.ptr()));
         assert_eq!(next.address(), first.address());
         assert_eq!(registry_len() - before, 1);
         samples.push(work);
@@ -2054,10 +2054,10 @@ fn a_pointer_store_answers_loads_of_its_category_at_any_pointee_type() {
     let callback = slot_cell(8);
     let sibling = slot_cell(16);
     let target = Address::symbolic(Variable(983_001));
-    let pointer = Pointer::new(target.clone(), ProgramType::Int32Pointer);
+    let pointer = Pointer::new(target.clone(), ProgramType::Int32.ptr());
     let function = Pointer::new(
         Address::function("callback_target"),
-        ProgramType::FunctionPointer(CallbackSignature::UNSPECIFIED),
+        ProgramType::Function(CallbackSignature::UNSPECIFIED).ptr(),
     );
     let start = ExecutionState::new()
         .with_memory(SymbolicMemory::new().with_block(object.base.clone(), 20));
@@ -2080,10 +2080,10 @@ fn a_pointer_store_answers_loads_of_its_category_at_any_pointee_type() {
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
             let point = state.program_point();
             let byte_view = point
-                .indexed_typed_version(&object, ProgramType::UInt8Pointer)
+                .indexed_typed_version(&object, ProgramType::UInt8.ptr())
                 .expect("the int32 * store answers a uint8 * load");
             assert_eq!(byte_view.read_version_id(), written.program_point_id());
-            let read = Pointer::from_point_read(byte_view, ProgramType::UInt8Pointer, &object);
+            let read = Pointer::from_point_read(byte_view, ProgramType::UInt8.ptr(), &object);
             let stored = crate::kernel::eval::pointer_read_over_write_program_value(read.address())
                 .expect("the stored pointer");
             assert_eq!(stored.address(), &target);
@@ -2095,7 +2095,7 @@ fn a_pointer_store_answers_loads_of_its_category_at_any_pointee_type() {
             );
             assert!(
                 point
-                    .indexed_typed_version(&callback, ProgramType::VoidPointer)
+                    .indexed_typed_version(&callback, ProgramType::Void.ptr())
                     .is_none(),
                 "a function-pointer store answers no object-pointer load"
             );
@@ -2113,7 +2113,7 @@ fn a_pointer_store_answers_loads_of_its_category_at_any_pointee_type() {
     assert!(
         partial
             .program_point()
-            .indexed_typed_version(&object, ProgramType::UInt8Pointer)
+            .indexed_typed_version(&object, ProgramType::UInt8.ptr())
             .is_none()
     );
 }
@@ -2142,8 +2142,8 @@ fn symbolic_storage_reads_use_the_last_write_within_their_width() {
     let low = write(&start, 0, 1);
     let high_pointer_byte = write(&low, 7, 2);
     let high_slice_byte = write(&high_pointer_byte, 15, 3);
-    let pointer_type = ProgramType::Int32Pointer;
-    let slice_type = ProgramType::SlicePointer(crate::kernel::SliceElement::UInt8);
+    let pointer_type = ProgramType::Int32.ptr();
+    let slice_type = ProgramType::UInt8.slice().ptr();
     let abstract_type = crate::kernel::TypeParameterName::intern("SymbolicWidthT");
     let boolean =
         ProgramValue::of_stored_bool(crate::kernel::StoredConditionTerm::boolean_cell_read(

@@ -336,13 +336,13 @@ fn retained_pointer_step_receipts_do_not_walk_dags_or_sibling_results() {
             }
             let root = KernelTerm::shared_pointer_call(
                 KernelTerm::fixture_call(
-                    KernelType::Program(ProgramType::Int32Pointer),
+                    KernelType::Program(ProgramType::Int32.ptr()),
                     "step".into(),
                     vec![argument],
                 ),
                 Pointer::new(
                     Address::symbolic(Variable(1027951)),
-                    ProgramType::Int32Pointer,
+                    ProgramType::Int32.ptr(),
                 )
                 .into_shared(),
             );

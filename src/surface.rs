@@ -883,7 +883,7 @@ impl std::borrow::Borrow<str> for OverrideImplementation {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ClickFile {
     /// Physical struct strides retained for generic theorem instantiation.
-    struct_sizes: std::sync::Arc<BTreeMap<String, u32>>,
+    record_sizes: std::sync::Arc<BTreeMap<ProgramType, u32>>,
     /// Unique source spelling to C execution identity, shared by specification lowering.
     program_function_names: std::sync::Arc<BTreeMap<String, String>>,
     imports: Vec<ImportDeclaration>,
@@ -931,7 +931,6 @@ pub struct ClickFile {
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct CLibraryValue {
     interface_type: InterfaceType,
-    struct_name: Option<String>,
     pointee_constant: bool,
     linked_value: Option<ProgramValue>,
 }
@@ -939,7 +938,6 @@ struct CLibraryValue {
 impl CLibraryValue {
     fn matches_global(&self, global: &crate::languages::c::syntax::CGlobal) -> bool {
         global.interface_type() == self.interface_type
-            && global.struct_name() == self.struct_name.as_deref()
             && global.pointee_is_constant() == self.pointee_constant
             && global.is_constant()
             && !global.is_volatile()
@@ -1150,16 +1148,8 @@ pub struct AlgebraicVariantDefinition {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AlgebraicFieldType {
     Parameter(String),
-    /// A pointer to the type parameter's values, `T*`: at an instance, the
-    /// pointer type of `T`'s C representation, as a generic function's `T*`
-    /// parameter is. A slice's data is one.
-    ParameterPointer(String),
     Integer,
-    /// A C value type. `struct_name` is the pointee's struct tag when the
-    /// field is declared `struct tag*`; every C pointer shares one kernel
-    /// type, so the tag is the only record of which layout a matched
-    /// constructor binding of this field denotes.
-    ///
+    /// A C value type, including a declarator over a type parameter.
     /// `object_class` is the class of the object a pointer field designates
     /// (`design/effective-types.md`), from the declared pointee exactly as a
     /// pointer parameter's declaration gives it. A symbolic value of the
@@ -1167,7 +1157,6 @@ pub enum AlgebraicFieldType {
     /// strict-aliasing and loop object-class checks.
     C {
         interface_type: InterfaceType,
-        struct_name: Option<String>,
         object_class: Option<crate::kernel::effective_type::CAccessClass>,
     },
     Algebraic {
@@ -1177,29 +1166,11 @@ pub enum AlgebraicFieldType {
 }
 
 impl AlgebraicFieldType {
-    /// The struct tag a matched-arm binding of this field is a base for, or
-    /// `None` when the field is not a C struct pointer.
-    pub fn struct_pointer_name(&self) -> Option<&str> {
-        match self {
-            Self::C {
-                interface_type,
-                struct_name,
-                ..
-            } if interface_type.is_pointer() => struct_name.as_deref(),
-            _ => None,
-        }
-    }
-
     /// How this field's type reads in a diagnostic about a match-arm binding.
     pub fn describe(&self) -> String {
         match self {
             Self::Parameter(name) => name.clone(),
-            Self::ParameterPointer(name) => format!("{name}*"),
             Self::Integer => "Integer".to_string(),
-            Self::C {
-                struct_name: Some(name),
-                ..
-            } => format!("struct {name}*"),
             Self::C { interface_type, .. } => describe_interface_type(*interface_type),
             Self::Algebraic { name, .. } => name.clone(),
         }
@@ -1217,11 +1188,6 @@ pub enum ClickType {
     /// types when checking theorem declarations, before crossing into Kernel Click.
     Parameter(String),
     Program(InterfaceType),
-    /// A C pointer type whose generic payload retains its declared struct.
-    CObjectPointer {
-        interface_type: InterfaceType,
-        struct_name: String,
-    },
     /// An exact, specification-only signed integer with no C representation.
     Integer,
     /// A specification proposition, distinct from a C Bool value.
@@ -1239,9 +1205,7 @@ impl ClickType {
         match self {
             Self::Resource => None,
             Self::Parameter(_) => None,
-            Self::Program(interface_type) | Self::CObjectPointer { interface_type, .. } => {
-                Some(*interface_type)
-            }
+            Self::Program(interface_type) => Some(*interface_type),
             Self::Integer | Self::Proposition => None,
             Self::Algebraic(_) | Self::Function { .. } => None,
         }
@@ -1824,20 +1788,11 @@ struct ClickFunctionType {
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ClickFunctionParameterType {
     click_type: ClickType,
-    /// Nominal C object information used in generic argument inference.
-    object_pointer_type: Option<ClickType>,
 }
 
 impl ClickFunctionParameterType {
     fn click_type(&self) -> &ClickType {
         &self.click_type
-    }
-
-    fn click_type_with_object_class(&self) -> ClickType {
-        self.object_pointer_type
-            .as_ref()
-            .unwrap_or(&self.click_type)
-            .clone()
     }
 }
 
@@ -1957,7 +1912,6 @@ pub enum FunctionDecrease {
 pub struct FunctionSignature {
     return_type: InterfaceType,
     /// Declared nominal type of a pointer result, independent of its C carrier.
-    return_struct_name: Option<String>,
     return_pointee_constant: bool,
     return_reference: bool,
     name: String,
@@ -1980,48 +1934,25 @@ pub struct FunctionSignature {
     rust_spelling: RustSignatureSpelling,
 }
 
-/// A Rust sidecar's `fn` signature: its slice parameters, each passed as a
-/// pointer and a `name_len` length, which a diagnostic and `click expand`
-/// print as `name.len()`. `None` for a signature in the C-shaped spelling.
-/// Presentation only: the Rust and C-shaped spellings of one declaration are
-/// equal.
-/// It also carries the iterator each of the function's loops advances,
-/// which a proof names `iter` and `loop(i).iter`.
+/// Presentation details for a Rust sidecar. The declared types themselves
+/// distinguish slices from thin pointers, independently of the spelling.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct RustSignatureSpelling(
-    Option<Vec<String>>,
-    std::sync::Arc<[Option<crate::languages::interface::RustLoopIterator>]>,
-    /// The Rust type the signature declares for each parameter and
-    /// `result`, which tells whether `==` on it compares what it owns.
-    std::sync::Arc<BTreeMap<String, parser::DeclaredRustType>>,
-);
+pub(crate) struct RustSignatureSpelling {
+    rust: bool,
+    loop_iterators: std::sync::Arc<[Option<crate::languages::interface::RustLoopIterator>]>,
+    /// Rust ownership information used when printing an equality.
+    declared_values: std::sync::Arc<BTreeMap<String, parser::DeclaredRustType>>,
+}
 
 impl RustSignatureSpelling {
     pub(in crate::surface) fn rust(
-        slice_parameters: Vec<String>,
         declared_values: BTreeMap<String, parser::DeclaredRustType>,
     ) -> Self {
-        Self(
-            Some(slice_parameters),
-            std::sync::Arc::from([]),
-            std::sync::Arc::new(declared_values),
-        )
-    }
-
-    pub(in crate::surface) fn declared_values(
-        &self,
-    ) -> &std::sync::Arc<BTreeMap<String, parser::DeclaredRustType>> {
-        &self.2
-    }
-
-    pub(crate) fn slice_parameters(&self) -> Option<&[String]> {
-        self.0.as_deref()
-    }
-
-    pub(crate) fn loop_iterators(
-        &self,
-    ) -> &std::sync::Arc<[Option<crate::languages::interface::RustLoopIterator>]> {
-        &self.1
+        Self {
+            rust: true,
+            declared_values: declared_values.into(),
+            ..Self::default()
+        }
     }
 }
 
@@ -2037,8 +1968,6 @@ impl Eq for RustSignatureSpelling {}
 pub struct FunctionParameter {
     click_type: ClickType,
     name: String,
-    struct_name: Option<String>,
-    function_pointer_signature: Option<crate::languages::interface::CallbackInterface>,
     constant: bool,
     pointee_constant: bool,
     /// Whether the source declares the parameter as a reference. Its name
@@ -2046,20 +1975,14 @@ pub struct FunctionParameter {
     reference: bool,
 }
 
-/// A scalar field of a struct as a typed read finds it: the read of
-/// `value_type` at `offset_bytes` is the field `name`.
+/// A scalar field or a complete array of scalars. Its declared type also
+/// determines the width and bound at each subscript of an element read.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::surface) struct FieldPlace {
     name: String,
     offset_bytes: u32,
     value_type: ProgramType,
     pointee_constant: bool,
-    /// For a pointer to a struct, that struct: a read through the loaded
-    /// pointer names the struct's fields, `p->next->second`.
-    pointee_struct: Option<String>,
-    /// For an array of scalars, its element width and length: a read of
-    /// element `k` names `field[k]`, and `value_type` is the element's.
-    array: Option<(u32, u32)>,
 }
 
 /// The fields of `layout` a typed read can name: its scalar fields, and
@@ -2083,7 +2006,7 @@ pub(in crate::surface) fn scalar_field_places(
         places: &mut Vec<FieldPlace>,
     ) {
         for (name, field) in layout.fields() {
-            if field.union_name().is_some() || field.is_long_double() {
+            if field.interface_type().union_name().is_some() || field.is_long_double() {
                 continue;
             }
             // A symbolic layout's fields are at `offsetof` terms, which
@@ -2093,31 +2016,20 @@ pub(in crate::surface) fn scalar_field_places(
             };
             let name = format!("{prefix}{name}");
             let offset_bytes = base + field_offset;
-            if field.array_element_width().is_some() {
-                let element = match field.interface_type() {
-                    InterfaceType::Int32Array(length) => Some((ProgramType::Int32, 4, length)),
-                    InterfaceType::UInt32Array(length) => Some((ProgramType::UInt32, 4, length)),
-                    InterfaceType::UInt8Array(length) => Some((ProgramType::UInt8, 1, length)),
-                    _ => None,
-                };
-                if let Some((value_type, width, length)) = element
-                    && field.struct_name().is_none()
-                {
+            let value_type = field.interface_type().to_kernel_type();
+            if let Some(leaf) = value_type.array_leaf_type() {
+                if leaf.byte_width() != 0 && !leaf.is_aggregate() {
                     places.push(FieldPlace {
                         name,
                         offset_bytes,
                         value_type,
-                        pointee_constant: false,
-                        pointee_struct: None,
-                        array: Some((width, length)),
+                        pointee_constant: field.pointee_is_constant(),
                     });
                 }
                 continue;
             }
-            // A struct held by value is entered; a pointer to one is a
-            // scalar place like any other pointer field.
             match field.struct_name() {
-                Some(nested) if !field.interface_type().is_pointer() => {
+                Some(nested) if !field.interface_type().is_thin_pointer() => {
                     if let Some(nested) = layouts.struct_layout(nested)
                         && depth < 8
                     {
@@ -2134,13 +2046,8 @@ pub(in crate::surface) fn scalar_field_places(
                 _ => places.push(FieldPlace {
                     name,
                     offset_bytes,
-                    value_type: field.interface_type().to_kernel_type(),
+                    value_type,
                     pointee_constant: field.pointee_is_constant(),
-                    pointee_struct: field
-                        .struct_name()
-                        .filter(|_| field.interface_type().is_pointer())
-                        .map(str::to_string),
-                    array: None,
                 }),
             }
         }
@@ -2161,7 +2068,7 @@ pub(in crate::surface) fn pointee_field_places<'a>(
     let mut pending = places
         .into_iter()
         .flatten()
-        .filter_map(|place| place.pointee_struct.clone())
+        .filter_map(|place| place.value_type.pointee()?.struct_name().map(str::to_owned))
         .collect::<Vec<_>>();
     while let Some(name) = pending.pop() {
         if reached.contains_key(&name) {
@@ -2174,7 +2081,7 @@ pub(in crate::surface) fn pointee_field_places<'a>(
         pending.extend(
             fields
                 .iter()
-                .filter_map(|place| place.pointee_struct.clone()),
+                .filter_map(|place| place.value_type.pointee()?.struct_name().map(str::to_owned)),
         );
         reached.insert(name, fields);
     }
@@ -3475,9 +3382,6 @@ pub enum SyntaxTerm {
     /// The source place is retained for certificates and diagnostics; only
     /// `lowered` crosses into semantic checking.
     Field {
-        /// Declared struct identity of a pointer-valued field, retained for
-        /// nominal type validation independently of its scalar C carrier.
-        pointee_struct: Option<String>,
         base: Box<SyntaxTerm>,
         field: String,
         /// The field's declared C type, as the front end resolved it. A
@@ -3555,12 +3459,12 @@ pub enum SyntaxTerm {
     Index(Box<SyntaxTerm>, Box<SyntaxTerm>),
     /// A multidimensional C array access. `lowered` carries the flattened
     /// pointer access used by the kernel while `indexes` retain their binding
-    /// syntax and source rank. Dimensions recover the row-major strides when
-    /// the source operands need separate namespace lowering.
+    /// syntax. The declaration supplies row-major strides when the source
+    /// operands need separate namespace lowering.
     ArrayIndex {
         base: Box<SyntaxTerm>,
         indexes: Vec<SyntaxTerm>,
-        dimensions: Vec<u32>,
+        array_type: ProgramType,
         lowered: ProgramExpression,
     },
     If {
@@ -6606,7 +6510,7 @@ impl RecordedStates {
             let base = Self::displaced_result_address(&pointer.with_offset(start), name_base)?;
             let byte_base = crate::surface::lowering::click_cast_term(
                 base,
-                ProgramType::UInt8Pointer,
+                ProgramType::UInt8.ptr(),
                 false,
                 false,
             );
@@ -6770,7 +6674,7 @@ impl RecordedStates {
                             let address = state.locals().aggregate_object_pointer(local)?;
                             Some(RetainedProgramValue::from(ProgramValue::typed_pointer(
                                 address.clone(),
-                                crate::kernel::ProgramType::UInt8Pointer,
+                                crate::kernel::ProgramType::UInt8.ptr(),
                             )))
                         }
                     });
@@ -7294,13 +7198,24 @@ struct SpecArrayRef {
     element_type: ProgramType,
 }
 
+/// A lexical name is read at its declared or inferred type. It denotes a
+/// variable in the enclosing `let` or match, so the key already names it.
+/// A captured expression carries its own type.
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum SpecBinding {
+    Variable(Option<InterfaceType>),
+    Expression(SpecExpression),
+}
+
+impl From<SpecExpression> for SpecBinding {
+    fn from(value: SpecExpression) -> Self {
+        Self::Expression(value)
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct SpecElaborationContext {
-    values: PersistentBinderMap<SpecExpression>,
-    /// The slice type of each value binding that names a slice whose value
-    /// states none, a `let` or match binder: its methods resolve by it
-    /// (`design/rust-slice-values.md`).
-    slice_bindings: PersistentBinderMap<crate::kernel::SliceElement>,
+    values: PersistentBinderMap<SpecBinding>,
     integer_values: PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     algebraic_values: PersistentBinderMap<SpecAlgebraicExpression>,
     array_refs: PersistentBinderMap<SpecArrayRef>,
@@ -7353,7 +7268,6 @@ impl Default for SpecElaborationContext {
     fn default() -> Self {
         Self {
             values: PersistentBinderMap::default(),
-            slice_bindings: PersistentBinderMap::default(),
             integer_values: PersistentBinderMap::default(),
             algebraic_values: PersistentBinderMap::default(),
             array_refs: PersistentBinderMap::default(),
@@ -7434,7 +7348,6 @@ impl SpecElaborationContext {
         if self.function_contract {
             return Ok(Self {
                 values: self.values.clone(),
-                slice_bindings: self.slice_bindings.clone(),
                 integer_values: self.integer_values.clone(),
                 algebraic_values: self.algebraic_values.clone(),
                 array_refs: PersistentBinderMap::default(),
@@ -7458,7 +7371,12 @@ impl SpecElaborationContext {
         let entry = entry.ok_or_else(|| "`old(..)` has no entry state here".to_string())?;
         let mut values = entry_values
             .iter_retained()
-            .map(|(name, value)| (name.clone(), SpecExpression::value(value.clone())))
+            .map(|(name, value)| {
+                (
+                    name.clone(),
+                    SpecBinding::from(SpecExpression::value(value.clone())),
+                )
+            })
             .collect::<BinderMap<_>>();
 
         // A `let` name the proof holds as an expression reads the same at
@@ -7473,7 +7391,7 @@ impl SpecElaborationContext {
         }
         // A proof local's captured value is the same in every state.
         for (name, value) in self.proof_local_values.iter() {
-            values.insert(name.clone(), value.clone());
+            values.insert(name.clone(), value.clone().into());
         }
 
         Ok(Self {
@@ -7481,7 +7399,6 @@ impl SpecElaborationContext {
                 .iter()
                 .map(|(name, value)| (name, value.clone()))
                 .collect(),
-            slice_bindings: self.slice_bindings.clone(),
             integer_values: self.integer_values.clone(),
             algebraic_values: self.algebraic_values.clone(),
             array_refs: PersistentBinderMap::default(),
@@ -7557,48 +7474,51 @@ enum ContractSegmentSurface {
         start: SyntaxTerm,
         end: SyntaxTerm,
     },
-    StructRange {
+    RecordRange {
         base: SyntaxTerm,
         start: SyntaxTerm,
         end: SyntaxTerm,
-        layout: std::sync::Arc<StructRangeLayout>,
+        layout: std::sync::Arc<RecordRangeLayout>,
     },
     Field {
         /// How the contract spelled the struct the field belongs to, when the
         /// parse had it. A base reached through a link reads as `old->left`
         /// there, which is what the user wrote; the lowered `ProgramExpression` for
-        /// the same place reads as `load<int32*>(old)`, which is not.
+        /// the same place names a typed load at a byte offset.
         base: Option<Box<SyntaxTerm>>,
         name: String,
-        element_width: Option<u32>,
-        element_type: Option<ProgramType>,
-        /// A scalar field's slot runs to the next field, so its trailing
-        /// bytes are padding: the value is this many bytes at its start.
-        value_bytes: Option<u32>,
+        /// A field's declared type, before projecting an inline array's
+        /// elements. An unresolved field retains its name for elaboration.
+        ty: Option<ProgramType>,
+    },
+    /// A contiguous run of equal-width scalar slots, used only as a
+    /// spatial operand. The slots need not have the same value type.
+    FieldSpan {
+        base: Option<Box<SyntaxTerm>>,
+        fields: Vec<(String, ProgramType)>,
     },
     /// One whole struct object, with the layout its struct declares: a
     /// pointer's object is laid out by its pointee's declaration, however
     /// the pointer was reached (a parameter, a field load, a cast).
-    Object(std::sync::Arc<StructRangeLayout>),
+    Object(std::sync::Arc<RecordRangeLayout>),
     ObjectPlace {
         name: crate::kernel::BindingName,
-        layout: std::sync::Arc<StructRangeLayout>,
+        layout: std::sync::Arc<RecordRangeLayout>,
     },
 }
 
-/// The imported ABI retained by one range of whole struct objects. Hash the
+/// The imported ABI retained by one range of whole records. Hash the
 /// nominal name and size without walking every field; equality still checks
 /// the complete ABI, so different layouts cannot be conflated.
 #[derive(Clone, Debug, Eq, PartialEq)]
-struct StructRangeLayout {
-    name: String,
+struct RecordRangeLayout {
     layout: crate::languages::interface::RecordLayout,
 }
 
-impl std::hash::Hash for StructRangeLayout {
+impl std::hash::Hash for RecordRangeLayout {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        std::hash::Hash::hash(&self.name, state);
-        std::hash::Hash::hash(&self.layout.size_bytes(), state);
+        std::hash::Hash::hash(&self.layout.record_type(), state);
+        std::hash::Hash::hash(&self.layout.size(), state);
     }
 }
 
@@ -7611,7 +7531,11 @@ impl ContractSegment {
     /// are padding; the value is the field type's width at its start.
     pub(crate) fn scalar_field_value_bytes(&self) -> Option<u32> {
         match &self.surface {
-            ContractSegmentSurface::Field { value_bytes, .. } => *value_bytes,
+            ContractSegmentSurface::Field { ty: Some(ty), .. }
+                if !ty.is_aggregate() && !self.spans_symbolic_object() =>
+            {
+                Some(ty.byte_width())
+            }
             _ => None,
         }
     }
@@ -7629,10 +7553,11 @@ impl ContractSegment {
     pub(crate) fn surface_range(&self) -> Option<(&SyntaxTerm, &SyntaxTerm, &SyntaxTerm)> {
         match &self.surface {
             ContractSegmentSurface::Range { base, start, end }
-            | ContractSegmentSurface::StructRange {
+            | ContractSegmentSurface::RecordRange {
                 base, start, end, ..
             } => Some((base, start, end)),
             ContractSegmentSurface::Field { .. }
+            | ContractSegmentSurface::FieldSpan { .. }
             | ContractSegmentSurface::Object(_)
             | ContractSegmentSurface::ObjectPlace { .. } => None,
         }
@@ -7660,10 +7585,18 @@ impl ContractSegment {
             return Some(1);
         }
         match &self.surface {
-            ContractSegmentSurface::Field { element_width, .. } => *element_width,
-            ContractSegmentSurface::StructRange { layout, .. } => Some(layout.layout.size_bytes()),
+            ContractSegmentSurface::Field { .. } => {
+                self.field_element_type().map(ProgramType::byte_width)
+            }
+            ContractSegmentSurface::FieldSpan { fields, .. } => {
+                fields.first().map(|(_, ty)| ty.byte_width())
+            }
+            ContractSegmentSurface::RecordRange { layout, .. } => Some(layout.layout.size_bytes()),
             ContractSegmentSurface::Range { .. } => self.element_type.map(ProgramType::byte_width),
-            ContractSegmentSurface::Object(_) | ContractSegmentSurface::ObjectPlace { .. } => None,
+            ContractSegmentSurface::Object(layout)
+            | ContractSegmentSurface::ObjectPlace { layout, .. } => {
+                Some(layout.layout.size_bytes())
+            }
         }
     }
 
@@ -7673,43 +7606,47 @@ impl ContractSegment {
     }
 
     /// The type of the cells this segment covers: a field's declared type,
-    /// or the type a plain range's elaborated base points to. A whole object
-    /// or struct range is carried as `int32` words, its record layout
-    /// placing its fields. A whole object of a symbolic layout is its bytes.
+    /// or the type a plain range's elaborated base points to. The record
+    /// layout places the fields of whole objects and struct ranges. A
+    /// symbolic layout names its extent in bytes.
     /// `None` for a range elaboration did not type.
     pub(crate) fn cell_type(&self) -> Option<ProgramType> {
         if self.spans_symbolic_object() {
             return Some(ProgramType::UInt8);
         }
         match &self.surface {
-            ContractSegmentSurface::Field { element_type, .. } => *element_type,
+            ContractSegmentSurface::Field { .. } => self.field_element_type(),
+            ContractSegmentSurface::FieldSpan { .. } => None,
             ContractSegmentSurface::Range { .. } => self.element_type,
-            ContractSegmentSurface::StructRange { .. }
-            | ContractSegmentSurface::Object(_)
-            | ContractSegmentSurface::ObjectPlace { .. } => Some(ProgramType::Int32),
+            ContractSegmentSurface::RecordRange { layout, .. }
+            | ContractSegmentSurface::Object(layout)
+            | ContractSegmentSurface::ObjectPlace { layout, .. } => layout
+                .layout
+                .record_type()
+                .map(InterfaceType::to_kernel_type),
         }
     }
 
     /// The width of the cells this segment steps by
-    /// ([`Self::stored_element_width`]); a whole object's `int32` words.
+    /// ([`Self::stored_element_width`]). A whole object uses its layout's size.
     pub(crate) fn cell_width(&self) -> Option<u32> {
-        self.stored_element_width().or(match &self.surface {
-            ContractSegmentSurface::Object(_) | ContractSegmentSurface::ObjectPlace { .. } => {
-                Some(ProgramType::Int32.byte_width())
-            }
-            ContractSegmentSurface::Field { .. }
-            | ContractSegmentSurface::Range { .. }
-            | ContractSegmentSurface::StructRange { .. } => None,
-        })
+        self.stored_element_width()
+    }
+
+    /// Project the declared field to the cells a memory range covers.
+    /// A union is opaque byte storage. Naming its storage permits no
+    /// particular member read.
+    fn field_storage_type(ty: ProgramType) -> ProgramType {
+        match ty {
+            ProgramType::Union(_) => ProgramType::UInt8,
+            _ => ty.without_array_bounds(),
+        }
     }
 
     pub(crate) fn field_element_type(&self) -> Option<ProgramType> {
         match &self.surface {
-            ContractSegmentSurface::Field { element_type, .. } => *element_type,
-            ContractSegmentSurface::Range { .. }
-            | ContractSegmentSurface::StructRange { .. }
-            | ContractSegmentSurface::Object(_)
-            | ContractSegmentSurface::ObjectPlace { .. } => None,
+            ContractSegmentSurface::Field { ty, .. } => ty.map(Self::field_storage_type),
+            _ => None,
         }
     }
 }
@@ -9916,7 +9853,12 @@ impl ParameterNaming {
                     }
                     if pointer.is_wide()
                         && parameters.get(index).is_some_and(|parameter| {
-                            matches!(parameter.interface_type(), InterfaceType::Slice(_))
+                            matches!(
+                                parameter.interface_type(),
+                                InterfaceType::Pointer(interned!(
+                                    InterfaceType::Slice(_) | InterfaceType::Str
+                                ))
+                            )
                         })
                     {
                         slice_data_sources
@@ -10103,52 +10045,21 @@ impl ParameterIndex {
     }
 }
 
-/// What a pointer steps by: a struct of the tag its object class names, or
-/// its pointee type, which a pointer without one does not have. A type, read
-/// off a pointer value's class and type, so elaboration can ask for it
-/// without holding the value.
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum PointerElement {
-    Struct(String),
-    Pointee(Option<ProgramType>),
-}
-
-impl PointerElement {
-    fn of(pointer: &crate::kernel::Pointer) -> Self {
-        match pointer.object_class() {
-            Some(crate::kernel::effective_type::CAccessClass::Struct(class)) => {
-                Self::Struct(class.tag().to_string())
-            }
-            _ => Self::Pointee(pointer.program_type().pointee_type()),
-        }
+/// A C local, parameter or static steps by its declared pointee, even
+/// when its current value came from an integer cast. A Click binder or
+/// instantiated value instead carries its own type. Keep the whole pointer
+/// here so a bound `void *` remains distinct from an unbound name.
+fn binding_pointer_type(
+    name: &crate::kernel::BindingName,
+    declared_type: impl FnOnce() -> Option<ProgramType>,
+    value_type: impl FnOnce() -> Option<ProgramType>,
+) -> Option<ProgramType> {
+    if name.local_id().is_none() && name.static_id().is_none() {
+        return value_type();
     }
-
-    /// What a pointer read through `name` steps by, decided by the kind of
-    /// name it is. C pointer arithmetic uses the static type, so a C
-    /// declaration (a local, parameter or static) steps by its declared
-    /// type, its struct included, whatever its value was made from, such as
-    /// an integer cast to the pointer type. `declared_type` gives that type
-    /// where the name does not carry it. A Click binder or an instantiated
-    /// value has no C declaration and steps by what its value, which
-    /// `value` reads, steps by.
-    /// `None` for a declaration that is not a pointer, such as an array.
-    fn of_name(
-        name: &crate::kernel::BindingName,
-        declared_type: impl FnOnce() -> Option<ProgramType>,
-        value: impl FnOnce() -> Option<Self>,
-    ) -> Option<Self> {
-        if name.local_id().is_none() && name.static_id().is_none() {
-            return value();
-        }
-        let ty = name
-            .program_type()
-            .or_else(declared_type)
-            .filter(|ty| ty.is_pointer())?;
-        Some(match name.struct_name() {
-            Some(tag) => Self::Struct(tag.to_owned()),
-            None => Self::Pointee(ty.pointee_type()),
-        })
-    }
+    name.program_type()
+        .or_else(declared_type)
+        .filter(|ty| ty.is_thin_pointer())
 }
 
 /// The pure definitions a specification is lowered against: its predicates,
@@ -10156,7 +10067,7 @@ impl PointerElement {
 #[derive(Clone, Copy)]
 struct SpecDefinitions<'a> {
     resources: Option<&'a ResourceEnvironment>,
-    struct_sizes: &'a BTreeMap<String, u32>,
+    record_sizes: &'a BTreeMap<ProgramType, u32>,
     termination_scope: Option<&'a std::sync::Arc<crate::kernel::OrdinaryTerminationScope>>,
     termination_tactics: Option<&'a BTreeSet<String>>,
     termination_source_names: Option<&'a proof::program_termination::TerminationSourceNames>,
@@ -10165,22 +10076,22 @@ struct SpecDefinitions<'a> {
 }
 
 /// The struct sizes of a context that declares no C structs.
-static NO_STRUCT_SIZES: BTreeMap<String, u32> = BTreeMap::new();
+static NO_RECORD_SIZES: BTreeMap<ProgramType, u32> = BTreeMap::new();
 
 impl<'a> SpecDefinitions<'a> {
-    /// Definitions for a file whose C structs have `struct_sizes`. Every
+    /// Definitions for a file whose C structs have `record_sizes`. Every
     /// construction names its layouts, so a pointer to a struct always steps
     /// by its struct's size; derive narrower definitions from these ones
     /// ([`Self::without_termination`]) rather than rebuilding them.
     fn of_file(
         predicates: &'a PredicateEnvironment,
         functions: &'a ClickFunctionEnvironment,
-        struct_sizes: &'a BTreeMap<String, u32>,
+        record_sizes: &'a BTreeMap<ProgramType, u32>,
     ) -> Self {
         Self {
             predicates,
             functions,
-            struct_sizes,
+            record_sizes,
             resources: None,
             termination_scope: None,
             termination_tactics: None,
@@ -10194,7 +10105,7 @@ impl<'a> SpecDefinitions<'a> {
         predicates: &'a PredicateEnvironment,
         functions: &'a ClickFunctionEnvironment,
     ) -> Self {
-        Self::of_file(predicates, functions, &NO_STRUCT_SIZES)
+        Self::of_file(predicates, functions, &NO_RECORD_SIZES)
     }
 
     #[cfg(test)]
@@ -10202,7 +10113,7 @@ impl<'a> SpecDefinitions<'a> {
         Self {
             predicates,
             functions,
-            struct_sizes: &NO_STRUCT_SIZES,
+            record_sizes: &NO_RECORD_SIZES,
             resources: None,
             termination_scope: None,
             termination_tactics: None,
@@ -10245,21 +10156,47 @@ impl<'a> SpecDefinitions<'a> {
     }
 
     fn pointer_element_width(&self, pointer: &crate::kernel::Pointer) -> Result<u32, String> {
-        self.element_width(&PointerElement::of(pointer))
+        let ty = pointer
+            .program_type()
+            .pointee_type()
+            .ok_or("expected a sized pointer element")?;
+        self.element_width(ty)
     }
 
     /// The width of the element a pointer steps by.
-    fn element_width(&self, element: &PointerElement) -> Result<u32, String> {
-        match element {
-            PointerElement::Struct(tag) => self
-                .struct_sizes
-                .get(tag)
-                .copied()
-                .ok_or_else(|| format!("struct `{tag}` has no known layout")),
-            PointerElement::Pointee(pointee) => pointee
-                .map(ProgramType::byte_width)
-                .ok_or_else(|| "expected a sized pointer element".to_string()),
+    fn element_width(&self, mut ty: ProgramType) -> Result<u32, String> {
+        let mut count = 1u32;
+        while let ProgramType::Array(inner, n) = ty {
+            count = count.checked_mul(n).ok_or("array size overflows")?;
+            ty = inner.get();
         }
+        let width = match ty {
+            ProgramType::Struct(tag) | ProgramType::Union(tag) => {
+                self.record_sizes.get(&ty).copied().ok_or_else(|| {
+                    format!(
+                        "{} `{}` has no known layout",
+                        if ty.struct_name().is_some() {
+                            "struct"
+                        } else {
+                            "union"
+                        },
+                        tag.name()
+                    )
+                })?
+            }
+            _ => ty.byte_width(),
+        };
+        width
+            .checked_mul(count)
+            .filter(|width| *width != 0)
+            .ok_or_else(|| "expected a sized pointer element".to_string())
+    }
+
+    fn element_width_if_pointer(
+        &self,
+        element: Option<ProgramType>,
+    ) -> Result<Option<u32>, String> {
+        element.map(|ty| self.element_width(ty)).transpose()
     }
 }
 
@@ -11571,6 +11508,16 @@ impl ClickFile {
 }
 
 impl AlgebraicTypeDefinition {
+    /// Only a Click datatype binds a parameter in a field declarator.
+    /// An imported record's field already has its instantiated program
+    /// type, including any rigid parameter of the enclosing template.
+    pub(in crate::surface) fn field_parameter(&self, ty: InterfaceType) -> Option<&'static str> {
+        if self.struct_value.is_some() {
+            return None;
+        }
+        Some(ty.element_parameter()?.name())
+    }
+
     pub fn name(&self) -> &str {
         &self.name
     }
@@ -11864,6 +11811,42 @@ impl TheoremExecution {
 }
 
 impl ContractDefinition {
+    fn from_block(function_block: FunctionBlock, value_parameters: Vec<String>) -> Self {
+        // A named `owns` or `consumes` clause declares one of the contract's
+        // resource handles. In declaration order they are the contract's
+        // proof parameters, which an application binds by name. Named produced
+        // slots also need typed identities in an execution-certificate proof;
+        // call output patterns introduce their actual returned instances.
+        let proof_parameters = function_block
+            .requires()
+            .iter()
+            .filter_map(|requirement| match requirement {
+                Requirement::Resource(parameter @ ResourceClause::Named { .. }) => {
+                    Some(parameter.clone())
+                }
+                _ => None,
+            })
+            .chain(
+                function_block
+                    .ensures()
+                    .iter()
+                    .filter_map(|clause| match clause.ensure() {
+                        Ensure::Resource(parameter @ ResourceClause::Named { .. })
+                            if !clause.borrowed() =>
+                        {
+                            Some(parameter.clone())
+                        }
+                        _ => None,
+                    }),
+            )
+            .collect::<Vec<_>>();
+        Self {
+            proof_parameters: (!proof_parameters.is_empty()).then_some(proof_parameters),
+            value_parameters,
+            function_block,
+        }
+    }
+
     pub fn proof_parameters(&self) -> Option<&[ResourceClause]> {
         self.proof_parameters.as_deref()
     }
@@ -11892,26 +11875,17 @@ impl ContractDefinition {
     }
 
     pub fn function_pointer_type(&self) -> InterfaceType {
-        let parameter_types = self
-            .call_parameters()
-            .iter()
-            .map(|parameter| {
-                (
-                    parameter.interface_type().to_kernel_type(),
-                    parameter.pointee_is_constant(),
-                )
-            })
-            .collect::<Vec<_>>();
-        InterfaceType::FunctionPointer(
-            crate::kernel::ProgramType::qualified_function_pointer_signature(
-                self.function_block
-                    .signature()
-                    .return_type()
-                    .to_kernel_type(),
-                self.function_block.signature().return_pointee_is_constant(),
-                &parameter_types,
-            ),
+        use crate::languages::interface::{CallbackInterface, CallbackParameter};
+        let signature = self.function_block.signature();
+        CallbackInterface::new(
+            signature.return_type(),
+            self.call_parameters()
+                .iter()
+                .map(|p| CallbackParameter::new(p.interface_type(), p.pointee_is_constant()))
+                .collect(),
+            signature.return_pointee_is_constant(),
         )
+        .pointer_type()
     }
 }
 
@@ -12017,6 +11991,27 @@ impl FunctionBlock {
             self.ensures.push(inherited);
         }
         Ok(())
+    }
+
+    fn on_override_receiver(
+        &self,
+        implementation: &Self,
+        receiver: &str,
+    ) -> Option<ContractDefinition> {
+        let base = self.signature.parameters.first()?;
+        let derived = implementation.signature.parameters.first()?;
+        if base.name() != receiver
+            || derived.name() != receiver
+            || base.click_type == derived.click_type
+        {
+            return None;
+        }
+        let target = derived.click_type.interface_type()?;
+        base.click_type.interface_type()?.pointee()?.struct_name()?;
+        target.pointee()?.struct_name()?;
+        let mut contract = self.external_contract_as(implementation.signature.name());
+        contract.signature.parameters[0].click_type = ClickType::Program(target);
+        Some(ContractDefinition::from_block(contract, Vec::new()))
     }
 
     /// This interface, without its proof, as an external contract of `name`.
@@ -12402,17 +12397,15 @@ impl FunctionSignature {
         name == function.source_name()
     }
 
-    /// The slice parameters of a signature written in Rust syntax; `None`
-    /// for the C-shaped spelling.
-    pub(crate) fn rust_slice_parameters(&self) -> Option<&[String]> {
-        self.rust_spelling.slice_parameters()
+    pub(crate) fn uses_rust_syntax(&self) -> bool {
+        self.rust_spelling.rust
     }
 
     /// The iterator each loop of this Rust function advances, by loop index.
     pub(crate) fn rust_loop_iterators(
         &self,
     ) -> &std::sync::Arc<[Option<crate::languages::interface::RustLoopIterator>]> {
-        self.rust_spelling.loop_iterators()
+        &self.rust_spelling.loop_iterators
     }
 
     /// The Rust type a signature written in Rust syntax declares for each
@@ -12420,14 +12413,14 @@ impl FunctionSignature {
     pub(in crate::surface) fn rust_declared_values(
         &self,
     ) -> &std::sync::Arc<BTreeMap<String, parser::DeclaredRustType>> {
-        self.rust_spelling.declared_values()
+        &self.rust_spelling.declared_values
     }
 
     pub(crate) fn with_rust_loop_iterators(
         mut self,
         iterators: &[Option<crate::languages::interface::RustLoopIterator>],
     ) -> Self {
-        self.rust_spelling.1 = std::sync::Arc::from(iterators);
+        self.rust_spelling.loop_iterators = std::sync::Arc::from(iterators);
         self
     }
 
@@ -12444,13 +12437,7 @@ impl FunctionSignature {
     }
 
     pub(crate) fn return_click_type(&self) -> ClickType {
-        match &self.return_struct_name {
-            Some(struct_name) if self.return_type.is_pointer() => ClickType::CObjectPointer {
-                interface_type: self.return_type,
-                struct_name: struct_name.clone(),
-            },
-            _ => ClickType::Program(self.return_type),
-        }
+        ClickType::Program(self.return_type)
     }
 
     pub fn name(&self) -> &str {
@@ -12504,8 +12491,6 @@ impl FunctionParameter {
         Self {
             click_type: ClickType::Program(slice_type),
             name,
-            struct_name: None,
-            function_pointer_signature: None,
             constant: false,
             pointee_constant,
             reference: false,
@@ -12526,8 +12511,7 @@ impl FunctionParameter {
             ClickType::Parameter(_) => {
                 panic!("a generic Click parameter has no concrete C type")
             }
-            ClickType::Program(interface_type)
-            | ClickType::CObjectPointer { interface_type, .. } => *interface_type,
+            ClickType::Program(interface_type) => *interface_type,
             ClickType::Integer => panic!("a mathematical Integer parameter has no C type"),
             ClickType::Proposition | ClickType::Function { .. } => {
                 panic!("a specification function has no C type")
@@ -12547,16 +12531,15 @@ impl FunctionParameter {
     }
 
     pub fn struct_name(&self) -> Option<&str> {
-        self.struct_name.as_deref().or(match &self.click_type {
-            ClickType::CObjectPointer { struct_name, .. } => Some(struct_name.as_str()),
-            _ => None,
-        })
+        self.click_type
+            .interface_type()
+            .and_then(|ty| ty.base_type().struct_name())
     }
 
     pub fn function_pointer_signature(
         &self,
     ) -> Option<&crate::languages::interface::CallbackInterface> {
-        self.function_pointer_signature.as_ref()
+        self.click_type.interface_type()?.callback()
     }
 
     pub fn is_constant(&self) -> bool {
@@ -12637,21 +12620,15 @@ fn parameter_is_click_array_ref(parameter: &FunctionParameter) -> bool {
     parameter
         .click_type()
         .interface_type()
-        .is_some_and(|interface_type| click_array_element_type(interface_type).is_some())
+        .is_some_and(|interface_type| interface_type.subscript_type().is_some())
 }
 
 fn parameter_carries_click_memory_state(parameter: &FunctionParameter) -> bool {
     parameter_is_click_array_ref(parameter)
-        || matches!(
-            parameter.click_type().interface_type(),
-            Some(InterfaceType::Slice(_))
-        )
-}
-
-fn click_array_element_type(interface_type: InterfaceType) -> Option<ProgramType> {
-    interface_type
-        .pointee_type()
-        .map(InterfaceType::to_kernel_type)
+        || parameter
+            .click_type()
+            .interface_type()
+            .is_some_and(InterfaceType::is_slice_pointer)
 }
 
 impl EnsureClause {

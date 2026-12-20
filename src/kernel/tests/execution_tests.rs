@@ -1,5 +1,4 @@
 use super::*;
-use crate::kernel::ArrayCell;
 use crate::kernel::borrows::BorrowLedger;
 use crate::kernel::constant_u32;
 use crate::kernel::test_terms::*;
@@ -53,7 +52,7 @@ fn scalar_initialization_freezes_storage_and_preserves_lifetime() {
             &program_typed_store(
                 crate::kernel::program_expression::typed_pointer_value(
                     pointer.clone(),
-                    ProgramType::Int32Pointer
+                    ProgramType::Int32.ptr()
                 ),
                 crate::kernel::program_expression::int32_literal(9),
                 ProgramType::Int32
@@ -70,7 +69,7 @@ fn scalar_initialization_freezes_storage_and_preserves_lifetime() {
             &program_return(crate::kernel::program_expression::typed_load(
                 crate::kernel::program_expression::typed_pointer_value(
                     pointer,
-                    ProgramType::Int32Pointer
+                    ProgramType::Int32.ptr()
                 ),
                 ProgramType::Int32
             ))
@@ -246,7 +245,7 @@ fn active_stable_borrow_requires_separation_for_local_assignment_and_alias_store
     assert_eq!(
         written,
         &Resource::Memory(MemoryRange::from_pointer_value(
-            &Pointer::new(pointer, ProgramType::Int32Pointer),
+            &Pointer::new(pointer, ProgramType::Int32.ptr()),
             &crate::kernel::test_terms::int32_literal(0),
             &crate::kernel::test_terms::int32_literal(1),
             4
@@ -293,11 +292,11 @@ fn private_pointer_copy_retains_qualifier_ownership_and_borrow_refusals() {
     };
     let state = normal_state(&execute(
         &ExecutionState::new(),
-        &program_declare("p", ProgramType::UInt8Pointer),
+        &program_declare("p", ProgramType::UInt8.ptr()),
     ));
     let value = ProgramValue::typed_pointer(
         Address::symbolic(Variable(93_700)),
-        ProgramType::UInt8Pointer,
+        ProgramType::UInt8.ptr(),
     );
     let copy = program_assign("p", ProgramExpression::value(value.clone()));
     assert_eq!(
@@ -328,7 +327,7 @@ fn active_stable_borrow_allows_a_disjoint_local_store() {
         &ExecutionState::new(),
         &ProgramStatement::Declare {
             name: ("a".to_string()).into(),
-            program_type: ProgramType::Array(ArrayCell::Int32, 2),
+            program_type: ProgramType::Int32.array(2),
             volatile: false,
             pointee_volatile: false,
             constant: false,
@@ -351,7 +350,7 @@ fn active_stable_borrow_allows_a_disjoint_local_store() {
     ));
     let state = state.with_borrow_ledger(Some(borrow)).with_local(
         "p",
-        ProgramValue::typed_pointer(base.offset_by_bytes(4), ProgramType::Int32Pointer),
+        ProgramValue::typed_pointer(base.offset_by_bytes(4), ProgramType::Int32.ptr()),
     );
     let paths = execute_execution_statement_paths(
         &state,
@@ -925,7 +924,7 @@ fn function_call_threads_memory_but_discards_callee_locals() {
     let function = program_function(
         ProgramType::Int32,
         "store_and_load",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
         program_seq(
             program_store(
                 crate::kernel::program_expression::variable("p"),
@@ -1916,7 +1915,7 @@ fn unreadable_guard_operand_leaves_the_condition_undecided() {
         .with_local("a", crate::kernel::test_terms::int32_variable_value(1))
         .with_local(
             "p",
-            ProgramValue::typed_pointer(pointer, ProgramType::Int32Pointer),
+            ProgramValue::typed_pointer(pointer, ProgramType::Int32.ptr()),
         );
     let condition = crate::kernel::program_expression::and(
         crate::kernel::program_expression::not_equal(
@@ -3212,13 +3211,13 @@ fn zero_filled_node_array(
         vec![
             ZeroCell::new(0, ProgramType::Int32, false, int32_value(0)),
             ZeroCell::new(4, ProgramType::UInt8, false, int32_value(0)),
-            ZeroCell::new(8, ProgramType::Int32Pointer, false, int32_value(0)),
+            ZeroCell::new(8, ProgramType::Int32.ptr(), false, int32_value(0)),
         ],
     );
     written.iter().fold(
         program_declare_with_zero_fill(
             "items",
-            ProgramType::Array(ArrayCell::UInt8, length * 16),
+            ProgramType::UInt8.array(length * 16),
             false,
             false,
             false,
@@ -3318,7 +3317,7 @@ fn a_zero_filled_automatic_array_holds_exactly_the_per_element_stores() {
                 [
                     (16 * element, int32_value(0), ProgramType::Int32),
                     (16 * element + 4, int32_value(0), ProgramType::UInt8),
-                    (16 * element + 8, int32_value(0), ProgramType::Int32Pointer),
+                    (16 * element + 8, int32_value(0), ProgramType::Int32.ptr()),
                 ]
             })
             .chain(written.iter().cloned())
@@ -3334,7 +3333,7 @@ fn a_zero_filled_automatic_array_holds_exactly_the_per_element_stores() {
             })
             .collect::<Vec<_>>();
         let per_element = program_seq(
-            program_declare("items", ProgramType::Array(ArrayCell::UInt8, length * 16)),
+            program_declare("items", ProgramType::UInt8.array(length * 16)),
             balanced_c_seq(&stores),
         );
         let stored = execute_declaration(&ExecutionState::new(), &per_element);
@@ -3349,7 +3348,7 @@ fn a_zero_filled_automatic_array_holds_exactly_the_per_element_stores() {
         );
         let declared = execute_declaration(
             &ExecutionState::new(),
-            &program_declare("items", ProgramType::Array(ArrayCell::UInt8, length * 16)),
+            &program_declare("items", ProgramType::UInt8.array(length * 16)),
         );
         // A read the facts do not show initialized owes its definedness to
         // checking, which no fact discharges for unwritten storage.
@@ -3486,7 +3485,7 @@ fn loop_join_reports_the_local_and_both_object_classes() {
         ProgramValue::Pointer(
             Pointer::new(
                 Address::symbolic(Variable(987_001)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             )
             .with_object_class(class),
         )
@@ -3515,15 +3514,15 @@ fn loop_join_accepts_null_without_restoring_an_object_class() {
     let node = CAccessClass::Struct(CStructClass::opaque("node"));
     let head_pointer = Pointer::new(
         Address::symbolic(Variable(987_010)),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     )
     .with_object_class(Some(node));
     let head = ExecutionState::new().with_local("parent", ProgramValue::Pointer(head_pointer));
     let unknown = Pointer::new(
         Address::symbolic(Variable(987_011)),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     );
-    let null = Pointer::new(Address::null(), ProgramType::Int32Pointer);
+    let null = Pointer::new(Address::null(), ProgramType::Int32.ptr());
     let empty = PureFactContext::new();
     let known_null = empty.clone().assume_condition_field(
         StoredConditionTerm::address_equal(&unknown.address().clone(), &Address::null()),

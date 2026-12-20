@@ -64,7 +64,7 @@ fn full_and_concise_reports_keep_named_pointer_prerequisites() {
         node: Address::symbolic(Variable(990_101)),
         identity: Address::symbolic(Variable(990_102)),
     };
-    let pointer = |p: &Address| Pointer::new(p.clone(), ProgramType::Int32Pointer);
+    let pointer = |p: &Address| Pointer::new(p.clone(), ProgramType::Int32.ptr());
     let requirement = Proposition::condition_is(
         StoredConditionTerm::written_pointer_equal(
             &pointer(&names.node),
@@ -935,24 +935,22 @@ fn an_unnamed_store_index_is_spelled_through_its_own_base() {
     };
     let parameters = vec![
         crate::languages::interface::ImportedParameter::new(
-            InterfaceType::Int32Pointer,
+            InterfaceType::Int32.ptr(),
             "next".to_string(),
-            None,
         ),
         crate::languages::interface::ImportedParameter::new(
-            InterfaceType::Int32Pointer,
+            InterfaceType::Int32.ptr(),
             "visited".to_string(),
-            None,
         ),
     ];
     let arguments = vec![
         ProgramExpression::value(ProgramValue::typed_pointer(
             base(100_000),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         )),
         ProgramExpression::value(ProgramValue::typed_pointer(
             base(100_001),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         )),
     ];
     // `visited + old_cur * 4`, with `old_cur` a variable no local names.
@@ -1041,16 +1039,8 @@ fn a_condition_search_miss_spells_its_goal_and_premises() {
         true,
     );
     let parameters = vec![
-        crate::languages::interface::ImportedParameter::new(
-            InterfaceType::Int32,
-            "x".to_string(),
-            None,
-        ),
-        crate::languages::interface::ImportedParameter::new(
-            InterfaceType::Int32,
-            "y".to_string(),
-            None,
-        ),
+        crate::languages::interface::ImportedParameter::new(InterfaceType::Int32, "x".to_string()),
+        crate::languages::interface::ImportedParameter::new(InterfaceType::Int32, "y".to_string()),
     ];
     let arguments = vec![
         ProgramExpression::value(t::int32_value(x.clone())),
@@ -2220,7 +2210,7 @@ fn source_unknown_local_pointer_diagnostics_identify_byte_units() {
     );
     let state = ExecutionState::new().with_local(
         "cursor",
-        ProgramValue::Pointer(Pointer::new(base.clone(), ProgramType::Int32Pointer)),
+        ProgramValue::Pointer(Pointer::new(base.clone(), ProgramType::Int32.ptr())),
     );
     let (parameters, arguments) = super::diagnostics::local_naming_tables_with_source(&state, None);
     let range = crate::kernel::test_terms::int32_literal_range(base, 1, 2);
@@ -2245,7 +2235,7 @@ fn address_mismatch_diagnostic_compares_selected_read_points() {
         .begin_function_entry_memory()
         .with_local(
             "data",
-            ProgramValue::typed_pointer(address.clone(), ProgramType::Int32Pointer),
+            ProgramValue::typed_pointer(address.clone(), ProgramType::Int32.ptr()),
         )
         .with_resource_context(ResourceContext::new().unchecked_with_fact(
             ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
@@ -2262,7 +2252,7 @@ fn address_mismatch_diagnostic_compares_selected_read_points() {
             point: SpecPoint::Current,
             pointer: Box::new(SpecExpression::value(ProgramValue::typed_pointer(
                 address.offset_by_bytes(bytes),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             ))),
             value_type: ProgramType::Int32,
             exact: true,
@@ -3818,7 +3808,7 @@ fn call_resource_diagnostic_distinguishes_exact_pointer_arguments_and_states() {
                     4,
                 ),
             ),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         )))
     };
     let resource = |argument| {
@@ -4344,7 +4334,7 @@ fn struct_pointer_pointer_ranges_print_pointer_units() {
             AddressBase::Concrete("array".into()),
             AddressOffset::constant(0),
         ),
-        ProgramType::Int32PointerPointer,
+        ProgramType::Int32.ptr().ptr(),
     );
     let arguments = [ProgramExpression::value(ProgramValue::Pointer(
         pointer.clone(),
@@ -4837,7 +4827,7 @@ fn a_return_place_is_not_a_naming_entry() {
             AddressBase::Concrete("box".into()),
             AddressOffset::constant(0),
         ),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     ));
     let owner = LocalFunctionId::new(None, "unboxed".into());
     let state = ExecutionState::new()
@@ -5194,24 +5184,22 @@ fn a_wide_range_bound_read_raises_the_same_rootless_or_rooted() {
     };
     let parameters = vec![
         crate::languages::interface::ImportedParameter::new(
-            InterfaceType::Int32Pointer,
+            InterfaceType::Int32.ptr(),
             "data".to_string(),
-            None,
         ),
         crate::languages::interface::ImportedParameter::new(
-            InterfaceType::UInt64Pointer(crate::languages::c::target::LongRank::Long),
+            InterfaceType::UInt64(crate::languages::c::target::LongRank::Long).ptr(),
             "len".to_string(),
-            None,
         ),
     ];
     let arguments = vec![
         ProgramExpression::value(ProgramValue::typed_pointer(
             parameter(100_000),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         )),
         ProgramExpression::value(ProgramValue::typed_pointer(
             parameter(100_001),
-            ProgramType::UInt64Pointer,
+            ProgramType::UInt64.ptr(),
         )),
     ];
     let (written, rooted) =

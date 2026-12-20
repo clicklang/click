@@ -32,7 +32,7 @@ void skip(buf * const b) {
     views content[0..length];
     ensures b->offset <= length;
 } by {
-    have separate(memory(b->offset), memory(b->content) * memory(b->length) * memory(b->content[0..b->length])) by { close(); }
+    have separate(memory(b->offset), memory(b->content[0..b->length]) * memory({b->content, b->length})) by { close(); }
     loop {
         decreases b->length - b->offset;
         invariant b->offset <= b->length;

@@ -99,7 +99,7 @@ fn changing_a_guard_never_selects_an_arm_or_changes_the_result_type() {
         KernelType::Bool,
         KernelType::Program(ProgramType::Int32),
         KernelType::Program(ProgramType::Float32),
-        KernelType::Program(ProgramType::Int32Pointer),
+        KernelType::Program(ProgramType::Int32.ptr()),
         KernelType::Algebraic(AlgebraicType::parameter("T".into())),
     ] {
         let yes = variable(ty.clone(), 41);
@@ -163,7 +163,7 @@ fn shared_diamonds_use_a_worklist_and_preserve_unchanged_handles() {
 fn an_unhandled_address_is_never_treated_as_a_closed_constant() {
     let _session = VerificationSession::enter();
     let pointer =
-        crate::kernel::Pointer::new(Address::symbolic(Variable(41)), ProgramType::Int32Pointer);
+        crate::kernel::Pointer::new(Address::symbolic(Variable(41)), ProgramType::Int32.ptr());
     let term = KernelTerm::shared_pointer_value(pointer.shared().clone());
     assert_eq!(term.transform(|_, _| Ok(None)), Err(WalkError::Opaque));
     let result = term.transform(|t, _| Ok(t.pointer_payload().map(|_| t.clone())));
@@ -343,7 +343,7 @@ fn constructor_match_and_fold_slots_keep_their_declarations() {
             .unwrap()
             .into_term()
     });
-    let ptr = KernelType::Program(ProgramType::Int32Pointer);
+    let ptr = KernelType::Program(ProgramType::Int32.ptr());
     check_slots([ptr], |[p]| {
         KernelTerm::shared_array_reference(None, p, ProgramType::Int32).unwrap()
     });
@@ -448,7 +448,7 @@ fn an_exhausted_wide_call_never_requests_the_next_adapter() {
 fn pointer_evidence_and_written_operands_change_together() {
     use crate::kernel::{Pointer, test_terms::scale_int32_root};
     let _session = VerificationSession::enter();
-    let base = Pointer::new(Address::symbolic(Variable(440)), ProgramType::Int32Pointer);
+    let base = Pointer::new(Address::symbolic(Variable(440)), ProgramType::Int32.ptr());
     let index = variable(KernelType::Program(ProgramType::Int32), 441);
     let operands = [
         KernelTerm::shared_pointer_value(base.shared().clone()),

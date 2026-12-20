@@ -5002,7 +5002,7 @@ mod comparison_operand_order_tests {
                 .map(|index| {
                     PureFunctionArgument::from(ProgramValue::typed_pointer(
                         Address::symbolic(Variable(9_992_000 + size * 1000 + index)),
-                        ProgramType::Int32Pointer,
+                        ProgramType::Int32.ptr(),
                     ))
                 })
                 .collect(),

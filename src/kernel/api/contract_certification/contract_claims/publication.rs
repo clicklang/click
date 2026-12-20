@@ -278,7 +278,7 @@ mod tests {
         let seed = execution.published_outcome(0);
         let pointer = Pointer::new(
             Address::symbolic(Variable(996901)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let roots = [
             KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(996906)),

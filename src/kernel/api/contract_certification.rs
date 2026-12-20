@@ -1504,7 +1504,6 @@ pub(crate) fn program_function_contract_entry_with_refusal(
 /// before these facts are filed in the caller’s assumption indexes.
 pub(in crate::kernel) fn slice_parameter_entry_facts(
     slice: &crate::kernel::SharedPointer,
-    element: crate::kernel::SliceElement,
 ) -> Result<(Proposition, Option<Proposition>), ContractEntryRefusal> {
     let Some(length) = slice.len().cloned().and_then(StoredMachineTerm::from_root) else {
         return Err(ContractEntryRefusal::Internal(
@@ -1515,11 +1514,16 @@ pub(in crate::kernel) fn slice_parameter_entry_facts(
         .as_ptr()
         .export()
         .expect("retained thin slice pointer");
-    let width = element
-        .thin_pointer_type()
+    let width = pointer
+        .program_type()
         .pointee_type()
         .expect("a slice's thin part has a pointee")
         .byte_width();
+    if width == 0 {
+        return Err(ContractEntryRefusal::Unsupported(
+            "slice elements require a known nonzero layout".into(),
+        ));
+    }
     let span = Proposition::condition_is(
         StoredConditionTerm::unsigned_word64_order_views(
             CompareRelation::LessEqual,
@@ -1637,16 +1641,16 @@ fn program_function_contract_entry_facts(
             }
             // A slice parameter is one wide pointer: its facts are stated
             // over its components (`design/rust-slice-values.md`, step 3b).
-            let ProgramType::SlicePointer(element) = parameter.program_type() else {
+            if !parameter.program_type().is_slice_pointer() {
                 continue;
-            };
+            }
             let slice_value = entry_state.locals.get(parameter.binding_name().clone());
             let Some(slice) = slice_value.and_then(|value| value.shared_pointer()) else {
                 return Err(ContractEntryRefusal::Internal(
                     "slice entry argument is not a pointer value".into(),
                 ));
             };
-            let (span, coverage) = slice_parameter_entry_facts(slice, element)?;
+            let (span, coverage) = slice_parameter_entry_facts(slice)?;
             assumptions = entry_facts.assume(assumptions, ContractEntryFactOrigin::Span, span);
             if let Some(coverage) = coverage {
                 assumptions =

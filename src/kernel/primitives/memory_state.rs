@@ -1,7 +1,6 @@
 use super::cell_store::CellValueRef;
 use super::kernel_term::StoredFloatArithmetic;
 use super::*;
-use crate::kernel::ArrayCell;
 use crate::kernel::CheckedPopulationMemberExchange;
 use crate::kernel::MachineCastSpelling;
 use crate::kernel::ResourceDescription;
@@ -2071,27 +2070,23 @@ impl LocalEnvironment {
         slot: Address,
     ) {
         let name = self.resolve_binding(&name.into());
-        self.set_array_object_at_with_constant(name, element_type, length, slot, false, false);
+        self.set_array_object_at_with_constant(name, element_type.array(length), slot, false);
     }
 
     pub(in crate::kernel) fn set_array_object_at_with_constant(
         &mut self,
         name: impl Into<BindingName>,
-        element_type: ProgramType,
-        length: u32,
+        program_type: ProgramType,
         slot: Address,
         constant: bool,
-        struct_elements: bool,
     ) {
         let name = self.resolve_binding(&name.into());
         self.insert_binding(
             name,
             LocalBinding::ArrayObject {
-                element_type,
-                length,
+                program_type,
                 slot,
                 constant,
-                struct_elements,
             },
         );
     }
@@ -2177,7 +2172,7 @@ impl LocalEnvironment {
             );
             return;
         }
-        let value = if value.program_type().is_pointer() {
+        let value = if value.program_type().is_thin_pointer() {
             value.into_value().with_pointer_binding(program_type).into()
         } else {
             value
@@ -2227,7 +2222,7 @@ impl LocalEnvironment {
             return;
         }
         let value_type = value.program_type();
-        let value = if value_type.is_pointer() {
+        let value = if value_type.is_thin_pointer() {
             value.into_value().with_pointer_binding(value_type).into()
         } else {
             value
@@ -2300,7 +2295,9 @@ impl LocalEnvironment {
     pub fn array_object_element_type(&self, name: impl Into<BindingName>) -> Option<ProgramType> {
         let name = self.resolve_binding(&name.into());
         match self.bindings.get(&name) {
-            Some(LocalBinding::ArrayObject { element_type, .. }) => Some(*element_type),
+            Some(LocalBinding::ArrayObject { program_type, .. }) => {
+                program_type.array_element_type()
+            }
             Some(_) => name
                 .program_type()
                 .and_then(ProgramType::array_element_type),
@@ -2392,29 +2389,26 @@ impl LocalEnvironment {
     }
 
     /// Read one local array's pointer and element type without scanning the frame.
-    /// `None` for an array whose elements have no pointer type of their own,
-    /// as [`Self::array_object_values`] leaves it out.
     pub fn array_object_value(
         &self,
         name: impl Into<BindingName>,
     ) -> Option<(ProgramValue, ProgramType)> {
         let name = self.resolve_binding(&name.into());
         let LocalBinding::ArrayObject {
-            element_type, slot, ..
+            program_type, slot, ..
         } = self.bindings.get(&name)?
         else {
             return None;
         };
+        let element = program_type.array_element_type()?;
         Some((
-            ProgramValue::typed_pointer(slot.clone(), element_type.pointer_to()?),
-            *element_type,
+            ProgramValue::typed_pointer(slot.clone(), element.ptr()),
+            element,
         ))
     }
 
     /// Each local array as a pointer to its first element, with the element
-    /// type. An array whose elements have no pointer type of their own, such
-    /// as `const char *const *t[]`, has no such pointer value and is left
-    /// out: a proof cannot name it, though execution reads it.
+    /// type. Decay adds one pointer even when an element is itself a pointer.
     pub fn array_object_values(
         &self,
     ) -> impl Iterator<Item = (&BindingName, ProgramValue, ProgramType)> + '_ {
@@ -2422,12 +2416,15 @@ impl LocalEnvironment {
             .iter()
             .filter_map(|(name, binding)| match binding {
                 LocalBinding::ArrayObject {
-                    element_type, slot, ..
-                } => Some((
-                    name,
-                    ProgramValue::typed_pointer(slot.clone(), element_type.pointer_to()?),
-                    *element_type,
-                )),
+                    program_type, slot, ..
+                } => {
+                    let element = program_type.array_element_type()?;
+                    Some((
+                        name,
+                        ProgramValue::typed_pointer(slot.clone(), element.ptr()),
+                        element,
+                    ))
+                }
                 LocalBinding::Object { .. }
                 | LocalBinding::UninitializedObject { .. }
                 | LocalBinding::GlobalObject { .. }
@@ -2444,7 +2441,7 @@ impl LocalEnvironment {
             Some(LocalBinding::Object { program_type, .. }) => Some(*program_type),
             Some(LocalBinding::UninitializedObject { program_type, .. }) => Some(*program_type),
             Some(LocalBinding::GlobalObject { program_type, .. }) => Some(*program_type),
-            Some(LocalBinding::ArrayObject { element_type, .. }) => Some(*element_type),
+            Some(LocalBinding::ArrayObject { program_type, .. }) => Some(*program_type),
             None => None,
             Some(LocalBinding::AggregateObject { .. }) => None,
         }
@@ -2518,9 +2515,8 @@ impl LocalEnvironment {
         matches!(
             self.binding(name),
             Some(LocalBinding::ArrayObject {
-                struct_elements: false,
-                ..
-            })
+                program_type, ..
+            }) if program_type.array_leaf_type().is_some_and(|ty| ty.record_name().is_none())
         )
     }
 
@@ -2535,8 +2531,8 @@ impl LocalEnvironment {
             .into_iter()
             .filter_map(|name| match self.binding(name)? {
                 LocalBinding::ArrayObject {
-                    element_type, slot, ..
-                } => Some((name, *element_type, slot)),
+                    program_type, slot, ..
+                } => Some((name, program_type.array_leaf_type()?, slot)),
                 _ => None,
             })
             .collect()
@@ -3423,13 +3419,11 @@ impl LocalEnvironment {
         // locals or the memory.
         layout.fields().iter().find_map(|field| {
             crate::instrumentation::record_deterministic_work(1);
-            let (element_type, count) = match field.program_type() {
-                ProgramType::Int32 => (ProgramType::Int32, 1),
-                ProgramType::UInt8 => (ProgramType::UInt8, 1),
-                ProgramType::Array(ArrayCell::Int32, length) => (ProgramType::Int32, length),
-                ProgramType::Array(ArrayCell::UInt8, length) => (ProgramType::UInt8, length),
-                _ => return None,
-            };
+            let ty = field.program_type();
+            let (element_type, count) = ty.flat_array_parts().unwrap_or((ty, 1));
+            if !matches!(element_type, ProgramType::Int32 | ProgramType::UInt8) {
+                return None;
+            }
             let within = offset.checked_sub(field.offset_bytes())?;
             let width = element_type.byte_width();
             (within % width == 0 && within / width < count).then_some((name, field, within / width))
@@ -5372,7 +5366,10 @@ impl SymbolicMemory {
                     };
                     // Function pointers do not yet use logical version reads.
                     if value_type.pointee_type().is_some()
-                        && !matches!(value_type, ProgramType::FunctionPointer(_))
+                        && !matches!(
+                            value_type,
+                            ProgramType::Pointer(interned!(ProgramType::Function(_)))
+                        )
                         && !crate::instrumentation::in_uncharged_debug_check()
                     {
                         pointer_frames.push((cell.clone(), value_type));
@@ -8574,7 +8571,7 @@ impl SymbolicMemory {
             .map(|(_, stored)| stored)
             .filter(|stored| {
                 let ty = stored.program_type();
-                ty.is_pointer() || ty.is_slice_pointer()
+                ty.is_pointer()
             })
     }
 
@@ -12789,7 +12786,7 @@ impl ExecutionState {
         let name = name.into();
         self.locals
             .is_array_object(&name)
-            .then(|| self.locals.object_type(&name))
+            .then(|| self.locals.array_object_element_type(&name))
             .flatten()
     }
 
@@ -13771,7 +13768,7 @@ mod initialization_record_tests {
                     SymbolicMemory::new().with_seeded_cells(
                         field.clone(),
                         8,
-                        ProgramType::UInt8Pointer,
+                        ProgramType::UInt8.ptr(),
                         0,
                         1,
                         intern_memory(SymbolicMemory::new()),
@@ -15122,7 +15119,7 @@ mod aggregate_element_tests {
             // Listed by name, as a layout lists a nested struct's fields,
             // not by offset.
             vec![
-                AggregateField::new("inner.leaf", 4, ProgramType::Array(ArrayCell::Int32, 3)),
+                AggregateField::new("inner.leaf", 4, ProgramType::Int32.array(3)),
                 AggregateField::new("tag", 0, ProgramType::Int32),
             ],
         );

@@ -1665,7 +1665,7 @@ mod tests {
                 .program_point();
             let pointer = ProgramValue::Pointer(Pointer::new(
                 Address::symbolic(Variable(997553)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             ));
             let roots = [exact_first, !exact_first].map(|exact| {
                 let point = if exact {
@@ -2366,7 +2366,7 @@ mod tests {
                 .program_point();
             let pointer = ProgramValue::typed_pointer(
                 Address::symbolic(Variable(997_529)),
-                ProgramType::Int32Pointer,
+                ProgramType::Int32.ptr(),
             );
             let make_call = |exact: bool| {
                 let at = if exact {

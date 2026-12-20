@@ -10,7 +10,7 @@ fn exact_pointer_read_reuses_the_indexed_store_across_local_history() {
             AddressOffset::constant(0),
         );
         let unrelated = Address::new("local:unrelated-scalar".into(), AddressOffset::constant(0));
-        let value_type = ProgramType::Int32Pointer;
+        let value_type = ProgramType::Int32.ptr();
         let target = Pointer::new(Address::symbolic(Variable(989_013)), value_type);
         let mut state = ExecutionState::new().with_memory(
             SymbolicMemory::new()
@@ -186,7 +186,7 @@ fn slice_data_resolution_does_not_read_the_selected_counts_application_slots() {
         let cell = Address::new("slice_data_read_cell".into(), AddressOffset::constant(0));
         let data = Pointer::new(
             Address::symbolic(Variable(1_006_496)),
-            ProgramType::UInt8Pointer,
+            ProgramType::UInt8.ptr(),
         );
         let stored = data
             .clone()
@@ -241,7 +241,7 @@ fn slice_count_read_over_write_keeps_the_producer_after_written_output() {
         let cell = Address::new("stored_slice_count".into(), AddressOffset::constant(0));
         let data = Pointer::new(
             Address::symbolic(Variable(1_006_498)),
-            ProgramType::UInt8Pointer,
+            ProgramType::UInt8.ptr(),
         );
         let slice = data.shared().with_element_count(count.clone());
         let value = ExecutionValue::Shared(KernelTerm::shared_pointer_value(slice.clone()));

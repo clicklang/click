@@ -188,13 +188,13 @@ pub(super) mod tests {
             ResourceInstance::new(
                 instance.identity,
                 instance.name().to_owned(),
-                vec![ProgramValue::pointer(p).into()].into(),
+                vec![crate::kernel::test_terms::int32_pointer(p).into()].into(),
                 instance.schema().clone(),
                 instance.fields().to_vec().into(),
             )
             .unwrap(),
         ));
-        root.parameters = vec![program_parameter("p", ProgramType::Int32Pointer)];
+        root.parameters = vec![program_parameter("p", ProgramType::Int32.ptr())];
         for (index, arm) in root.matched.as_mut().unwrap().arms.iter_mut().enumerate() {
             arm.contains.clear();
             arm.children = vec![ResourceChildSpec {
@@ -207,7 +207,7 @@ pub(super) mod tests {
         }
         let child = CompositeResourceDefinition::new(
             "bound_cell",
-            vec![program_parameter("p", ProgramType::Int32Pointer)],
+            vec![program_parameter("p", ProgramType::Int32.ptr())],
             None,
             false,
             (0..leaves)

@@ -36,13 +36,10 @@ pub(in crate::surface::proof) fn binder_name(
 
 /// The element type of the slice the program binder `variable` names, when
 /// it names one.
-pub(in crate::surface::proof) fn slice_binder_element(
+pub(in crate::surface::proof) fn slice_binder_type(
     variable: Variable,
-) -> Option<crate::kernel::SliceElement> {
-    match pointer_binder_type(variable)? {
-        ProgramType::SlicePointer(element) => Some(element),
-        _ => None,
-    }
+) -> Option<crate::kernel::ProgramType> {
+    pointer_binder_type(variable).filter(|ty| ty.is_slice_pointer())
 }
 
 pub(super) fn pointer_binder_type(variable: Variable) -> Option<ProgramType> {

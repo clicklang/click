@@ -11,7 +11,7 @@ fn parameter_pointer(variable: u64) -> Pointer {
             AddressBase::ExternalArgument,
             scaled_int32_root(int32_var(Variable(variable)), 4),
         ),
-        ProgramType::Int32Pointer,
+        ProgramType::Int32.ptr(),
     )
 }
 

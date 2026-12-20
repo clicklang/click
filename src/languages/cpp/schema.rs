@@ -697,12 +697,10 @@ pub enum CppType {
         element: Box<CppType>,
         length: u32,
     },
-    /// A pointer to a noexcept function of scalar and native-pointer
-    /// parameters and result, `int (*)(int) noexcept`.
-    FunctionPointer {
+    /// A noexcept function signature. Callable values are pointers to one.
+    Function {
         return_type: Box<CppType>,
         parameters: Vec<CppType>,
-        is_const: bool,
     },
     /// A generic class template's abstract type argument, named for the
     /// parameter it stands for, `T`: a value of it is only copied.
@@ -710,6 +708,31 @@ pub enum CppType {
         name: String,
         is_const: bool,
     },
+}
+impl CppType {
+    pub(super) fn ptr(self) -> Self {
+        Self::Pointer {
+            pointee: Box::new(self),
+        }
+    }
+
+    pub(super) fn callback(&self) -> Option<(&Self, &[Self])> {
+        let Self::Pointer { pointee } = self else {
+            return None;
+        };
+        let Self::Function {
+            return_type,
+            parameters,
+        } = pointee.as_ref()
+        else {
+            return None;
+        };
+        Some((return_type, parameters))
+    }
+
+    pub(super) fn is_function_pointer(&self) -> bool {
+        self.callback().is_some()
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -3084,11 +3107,11 @@ impl CppFunction {
                 {
                     validate_record_reference(records, declaration_id, name)?;
                 }
+                pointer if pointer.is_function_pointer() => {
+                    require_function_pointer(&parameter.value_type, "function-pointer parameter")?;
+                }
                 CppType::Pointer { .. } => {
                     require_native_object_pointer(&parameter.value_type, "pointer parameter")?;
-                }
-                CppType::FunctionPointer { .. } => {
-                    require_function_pointer(&parameter.value_type, "function-pointer parameter")?;
                 }
                 // A value of a generic template's abstract type argument.
                 CppType::Parameter {
@@ -3475,6 +3498,9 @@ impl CppFunction {
                             "automatic local",
                         )?;
                     }
+                    pointer if pointer.is_function_pointer() => {
+                        require_function_pointer(&local.value_type, "function-pointer local")?;
+                    }
                     CppType::Pointer { .. } => {
                         require_object_pointer_value(&local.value_type, "automatic pointer local")?;
                     }
@@ -3493,9 +3519,6 @@ impl CppFunction {
                                 "automatic reference local",
                             )?;
                         }
-                    }
-                    CppType::FunctionPointer { .. } => {
-                        require_function_pointer(&local.value_type, "function-pointer local")?;
                     }
                     // A value of a generic template's abstract type argument.
                     CppType::Parameter { .. } => {}
@@ -4028,7 +4051,7 @@ impl CppStatement {
                     CppType::Integer { .. } | CppType::Enumeration { .. } => {
                         require_scalar_integer(target_type, "assignment target")?;
                     }
-                    CppType::Pointer { .. } => {
+                    CppType::Pointer { .. } if !target_type.is_function_pointer() => {
                         require_object_pointer_value(target_type, "assignment target")?;
                     }
                     _ => {
@@ -4422,7 +4445,7 @@ impl CppInitializer {
                 validate_call(callee, arguments, span, places, records, logical_source)
             }
             // A function-pointer local holds `&f` or another pointer's value.
-            (Self::Value { value }, CppType::FunctionPointer { .. }) => {
+            (Self::Value { value }, pointer) if pointer.is_function_pointer() => {
                 if !matches!(
                     value,
                     CppExpression::FunctionAddress { .. } | CppExpression::Load { .. }
@@ -5198,7 +5221,7 @@ impl CppExpression {
                 match place_type {
                     // A pointer's value is read only to pass it on, as a call
                     // argument of the same function-pointer type.
-                    CppType::FunctionPointer { .. } => {
+                    pointer if pointer.is_function_pointer() => {
                         if same_function_pointer_type(place_type, value_type) {
                             Ok(())
                         } else {
@@ -5258,6 +5281,9 @@ impl CppExpression {
                     CppType::Array { .. } => Err("C++ arrays cannot be loaded or copied".into()),
                     CppType::Record { .. } => {
                         Err("C++ record values cannot be loaded or copied".into())
+                    }
+                    CppType::Function { .. } => {
+                        Err("C++ functions have no direct object load".into())
                     }
                     CppType::Void | CppType::ConstVoid => {
                         Err("C++ void values cannot be loaded".into())
@@ -6881,20 +6907,16 @@ fn validate_argument_types(
                     false
                 }
             }
-            (CppCallArgument::Value { value }, CppType::Pointer { .. }) => {
-                require_object_pointer_value(parameter_type, "call pointer parameter").is_ok()
-                    && require_object_pointer_value(value.value_type(), "call pointer argument")
-                        .is_ok()
-                    && same_scalar_type(parameter_type, value.value_type())
-            }
             (
                 CppCallArgument::Value {
                     value:
                         value @ (CppExpression::FunctionAddress { .. }
                         | CppExpression::ClosureInstance { .. }),
                 },
-                CppType::FunctionPointer { .. },
-            ) => same_function_pointer_type(value.value_type(), parameter_type),
+                pointer,
+            ) if pointer.is_function_pointer() => {
+                same_function_pointer_type(value.value_type(), parameter_type)
+            }
             // A function-pointer parameter or local passed on as it is.
             (
                 CppCallArgument::Value {
@@ -6903,13 +6925,19 @@ fn validate_argument_types(
                             place, value_type, ..
                         },
                 },
-                CppType::FunctionPointer { .. },
-            ) => {
+                pointer,
+            ) if pointer.is_function_pointer() => {
                 place.projections.is_empty()
                     && caller
                         .place_type(&place.declaration_id)
                         .is_some_and(|root| same_function_pointer_type(root, parameter_type))
                     && same_function_pointer_type(value_type, parameter_type)
+            }
+            (CppCallArgument::Value { value }, CppType::Pointer { .. }) => {
+                require_object_pointer_value(parameter_type, "call pointer parameter").is_ok()
+                    && require_object_pointer_value(value.value_type(), "call pointer argument")
+                        .is_ok()
+                    && same_scalar_type(parameter_type, value.value_type())
             }
             _ => false,
         };
@@ -7801,12 +7829,7 @@ fn require_bool(value: &CppType, allow_const: bool, label: &str) -> Result<(), S
 /// A pointer to a function whose parameters and result are scalars or
 /// native element pointers, the only function pointers the profile calls.
 pub(super) fn require_function_pointer(value_type: &CppType, context: &str) -> Result<(), String> {
-    let CppType::FunctionPointer {
-        return_type,
-        parameters,
-        is_const: false,
-    } = value_type
-    else {
+    let Some((return_type, parameters)) = value_type.callback() else {
         return Err(format!(
             "C++ {context} requires a mutable function-pointer type"
         ));
@@ -7816,7 +7839,7 @@ pub(super) fn require_function_pointer(value_type: &CppType, context: &str) -> R
             || matches!(value_type, CppType::Pointer { pointee }
                 if require_native_pointer_element(pointee, true, context).is_ok())
     };
-    if !(matches!(return_type.as_ref(), CppType::Void) || callback_value(return_type))
+    if !(matches!(return_type, CppType::Void) || callback_value(return_type))
         || !parameters.iter().all(callback_value)
     {
         return Err(format!(
@@ -7828,18 +7851,8 @@ pub(super) fn require_function_pointer(value_type: &CppType, context: &str) -> R
 
 /// Two function-pointer types with the same parameter and result types.
 fn same_function_pointer_type(left: &CppType, right: &CppType) -> bool {
-    let (
-        CppType::FunctionPointer {
-            return_type: left_return,
-            parameters: left_parameters,
-            ..
-        },
-        CppType::FunctionPointer {
-            return_type: right_return,
-            parameters: right_parameters,
-            ..
-        },
-    ) = (left, right)
+    let (Some((left_return, left_parameters)), Some((right_return, right_parameters))) =
+        (left.callback(), right.callback())
     else {
         return false;
     };
@@ -8120,14 +8133,14 @@ fn validate_function_address(
             target.name
         ));
     }
-    let signature = CppType::FunctionPointer {
+    let signature = CppType::Function {
         return_type: Box::new(target.return_type.clone()),
         parameters: target.parameters[captures.len()..]
             .iter()
             .map(|parameter| parameter.value_type.clone())
             .collect(),
-        is_const: false,
-    };
+    }
+    .ptr();
     if !same_function_pointer_type(&signature, value_type) {
         return Err(format!(
             "C++ function address `&{}` does not have its function's type",
@@ -8172,13 +8185,9 @@ fn validate_pointer_call(
             function.name
         ));
     };
-    let Some(
-        pointer @ CppType::FunctionPointer {
-            return_type,
-            parameters,
-            ..
-        },
-    ) = places.place_type(&callee.declaration_id)
+    let Some(pointer) = places
+        .place_type(&callee.declaration_id)
+        .filter(|p| p.is_function_pointer())
     else {
         return Err(format!(
             "C++ call through `{}` requires a function-pointer parameter or local",
@@ -8186,6 +8195,7 @@ fn validate_pointer_call(
         ));
     };
     require_function_pointer(pointer, "called function pointer")?;
+    let (return_type, parameters) = pointer.callback().expect("checked callback signature");
     if destination.is_some_and(|value| {
         !same_scalar_type(&super::scalar::scalar_value_type(value), return_type)
     }) {

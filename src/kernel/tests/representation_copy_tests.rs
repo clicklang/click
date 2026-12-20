@@ -10,8 +10,8 @@ fn heap_pointer(block: &str) -> Address {
 
 fn copy_arguments(destination: &Address, source: &Address, bytes: u32) -> Vec<ProgramValue> {
     vec![
-        ProgramValue::typed_pointer(destination.clone(), ProgramType::UInt8Pointer),
-        ProgramValue::typed_pointer(source.clone(), ProgramType::UInt8Pointer),
+        ProgramValue::typed_pointer(destination.clone(), ProgramType::UInt8.ptr()),
+        ProgramValue::typed_pointer(source.clone(), ProgramType::UInt8.ptr()),
         crate::kernel::test_terms::int32_literal_value(bytes),
     ]
 }
@@ -41,6 +41,28 @@ fn representation_copy_transfers_a_fully_covered_cell() {
         result.known_value(&destination),
         Some(uint32_value(int32_literal(7)))
     );
+}
+
+#[test]
+fn a_copy_requires_the_whole_pointer_slot_and_preserves_its_declared_target() {
+    let source = heap_pointer("source-slot");
+    let destination = heap_pointer("destination-slot");
+    let node = ProgramType::struct_type("node").ptr();
+    let value = ProgramValue::typed_pointer(heap_pointer("node-object"), node);
+    let entry = SymbolicMemory::new().store(source.clone(), value.clone());
+    let copy = |bytes| {
+        transfer_representation_copy_cells(
+            &entry,
+            &copy_arguments(&destination, &source, bytes),
+            SymbolicMemory::new(),
+            effect(),
+        )
+        .known_value(&destination)
+    };
+    for bytes in 0..node.byte_width() {
+        assert_eq!(copy(bytes), None, "copy of {bytes} bytes");
+    }
+    assert_eq!(copy(node.byte_width()), Some(value));
 }
 
 #[test]

@@ -9,12 +9,12 @@ fn nested_typed_uses_share_pointer_origin_analysis() {
             expression = SpecExpression::PureFunctionApplication {
                 call: crate::kernel::SpecPureCall::fixture_with_local(
                     "pointer_identity".to_string(),
-                    crate::kernel::KernelType::Program(ProgramType::Int32Pointer),
+                    crate::kernel::KernelType::Program(ProgramType::Int32.ptr()),
                     vec![SpecPureFunctionArgument::ObjectPointer {
                         argument: Box::new(SpecPureFunctionArgument::Value(expression)),
                         object_class: class(),
                     }],
-                    crate::kernel::ProgramType::Int32Pointer,
+                    crate::kernel::ProgramType::Int32.ptr(),
                 ),
                 pointer_result: Some(Arc::new(PurePointerResult {
                     classes: Default::default(),
@@ -58,7 +58,7 @@ fn conditional_origins_form_a_shared_graph_instead_of_expanded_prefix_sets() {
         let mut interface = FunctionContractInterface::new(
             ProgramType::Void,
             (0..count)
-                .map(|i| ProgramParameter::new(format!("p{i}"), ProgramType::Int32Pointer))
+                .map(|i| ProgramParameter::new(format!("p{i}"), ProgramType::Int32.ptr()))
                 .collect(),
         );
         interface.set_contract_ensures(vec![SpecProposition::Defined(typed(expression))]);

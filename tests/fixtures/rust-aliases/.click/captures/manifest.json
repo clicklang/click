@@ -6,7 +6,7 @@
       "lock": {
         "envelope": 1,
         "frontend": {
-          "identity": "df7480f0d0ff533c4239edccb00ca77727d5743387aaa485ac5aff933eabca9c",
+          "identity": "f05741721185af4fd7c0a3de38c4d1c6c289652eff909c4b7a2d8a99d0e050a8",
           "name": "charon"
         },
         "rust": {
@@ -15,7 +15,7 @@
             "compiler_commit": "923c95cdf5ba65cea505aa2ea829f578e1506ed8",
             "extractor_revision": "5d6b812e5f77dbf3d7f66c21b9b57091f0e084cb",
             "extractor_version": "0.1.279",
-            "profile": "cd1ca7859f005e20d5211850322a37059b3c50e734584f64d53d513b0210fe76"
+            "profile": "cb500cb9b084542e0d034cde8112f921611fad8feaac4d84490631925567d737"
           },
           "schema": 9,
           "source": "f0f39a9ea734d4012dc8ce4ea4933ff70fa9b4052bde71db1a57dc3a7fbab8fb"
@@ -27,7 +27,7 @@
               "path": ".click/captures/app/src/lib.rs.ullbc",
               "sha256": "4fec2c57ef79aa6717bacf8d33b045cf5d011866c9b289e84df828f634615f9a"
             },
-            "identity": "c7f78e3a8a6d78a1388fdeba3ad2998e45046a50afa113e981a5bd361f03bd6f",
+            "identity": "13c96d05536dca90e2a1b8f2291c56cc569d0ab5f6c86a05e4c33a921c673d60",
             "inputs": {
               "Cargo.lock": "20dc86e5ff295eaf2453e52a0eec35ba487aa506c237969579dd13ffb82d3236",
               "Cargo.toml": "7985a79b9ac7717d99ee5cce24517ec8a2ac4efc00c84142c990d1dab1a5ad3d",

@@ -2579,14 +2579,14 @@ pub(super) fn execute_program_function_call_paths(
             &arguments_path.facts,
             &argument_obligations,
         );
-        // An inline body is call-site code: it runs on the caller's own
-        // resources and leaves the caller whatever it did not consume.
+        // Argument binding starts from the caller's resources and adds
+        // owners for private parameter slots. Keep these until the inline
+        // frame retires them, alongside its other automatic objects.
         // There is no contract boundary to transfer across. Under stable
         // views that includes the caller's borrow ledger: the body's stores
         // are checked against the caller's active borrows, its own view
         // clauses lend nothing, and any call it makes plans from and
         // recovers to the caller's ledger, whose evidence the path keeps.
-        let callee_state = callee_state.with_resource_context(caller_state.resources().clone());
         let previous_inline_call = budget.inline_call_name.replace(function.name().to_string());
         let body_paths = execute_program_function_body_paths(
             &callee_state,
@@ -3410,13 +3410,20 @@ fn representation_copy_initialization(
     effect: RepresentationCopyEffect,
     inputs: &[CheckedResourceFact],
     assumptions: &PureFactContext,
-) -> Result<Option<RepresentationCopyRange>, &'static str> {
-    let refusal = "memcpy with a possibly uninitialized source requires exact offsets and length and an automatic or heap destination";
+) -> Result<Option<RepresentationCopyRange>, RuntimeError> {
+    let refusal = || {
+        RuntimeError::FunctionContract("memcpy with a possibly uninitialized source requires exact offsets and length and an automatic or heap destination".into())
+    };
     let (destination, source, count) =
-        representation_copy_arguments(values, effect).ok_or(refusal)?;
+        representation_copy_arguments(values, effect).ok_or_else(refusal)?;
     let bytes = constant_representation_copy_count(count);
     if bytes == Some(0) {
         return Ok(None);
+    }
+    // A representation copy cannot establish that arbitrary source
+    // bytes represent a valid Boolean. A zero-byte copy above writes none.
+    if memory.has_boolean_cell_type(destination) {
+        return Err(RuntimeError::TypeMismatch);
     }
     // The recognized library declaration has exactly one source view. Use
     // its checked range (including the index kind selected when lending it).
@@ -3424,7 +3431,7 @@ fn representation_copy_initialization(
         .iter()
         .filter(|input| input.fact.is_view())
         .find_map(|input| input.fact.memory_range())
-        .ok_or(refusal)?;
+        .ok_or_else(refusal)?;
     if call_initialization::representation_copy_source_is_initialized(
         memory,
         point,
@@ -3434,17 +3441,17 @@ fn representation_copy_initialization(
         return Ok(None);
     }
     if !destination.base.is_local_block() && !matches!(destination.base, AddressBase::Heap(_)) {
-        return Err(refusal);
+        return Err(refusal());
     }
     let bytes = bytes
         .and_then(|bytes| u32::try_from(bytes).ok())
-        .ok_or(refusal)?;
+        .ok_or_else(refusal)?;
     for address in [source, destination] {
         address
             .offset
             .as_const()
             .and_then(|start| start.checked_add(i64::from(bytes)))
-            .ok_or(refusal)?;
+            .ok_or_else(refusal)?;
     }
     Ok(Some(RepresentationCopyRange {
         destination: destination.clone(),
@@ -3533,6 +3540,17 @@ pub(in crate::kernel) fn representation_copy_cell_moves(
             continue;
         }
         let destination_cell_offset = destination_offset + relative;
+        // A byte copy may write any declared object, but it cannot make a
+        // source cell readable through an incompatible declared scalar type.
+        // The byte equality postcondition alone does not change that type.
+        if let Some(declared) = entry_memory
+            .blocks
+            .get(&destination.base)
+            .and_then(|block| block.declared_scalar_type)
+            && !declared.accepts(value)
+        {
+            continue;
+        }
         // The copied bytes preserve the source value, but a typed observation
         // at a misaligned destination is not a defined load.
         if destination_cell_offset % width != 0 {
@@ -4095,11 +4113,9 @@ fn execute_verified_function_applications_with_suspension(
                 &effective_assumptions,
             ) {
                 Ok(copy) => copy,
-                Err(message) => {
+                Err(error) => {
                     paths.push(FunctionPath::new(
-                        FunctionOutcome::RuntimeError(RuntimeError::FunctionContract(
-                            message.into(),
-                        )),
+                        FunctionOutcome::RuntimeError(error),
                         facts,
                         obligations,
                     ));
@@ -8750,7 +8766,10 @@ fn function_contract_requirement_is_proven(
                     offset,
                     ..
                 } if matches!(offset.view(), OffsetView::Constant(0))
-                    && matches!(pointer.program_type(), ProgramType::FunctionPointer(_)) =>
+                    && matches!(
+                        pointer.program_type(),
+                        ProgramType::Pointer(interned!(ProgramType::Function(_)))
+                    ) =>
                 {
                     None
                 }
@@ -12760,7 +12779,7 @@ fn private_aggregate_storage_owner(slot: Address, layout: &AggregateLayout) -> R
     ResourceFact::own_memory(MemoryRange::object(slot, layout.size()))
 }
 
-fn with_private_aggregate_parameter_owners(
+fn with_private_parameter_owners(
     mut resources: ResourceContext,
     callee: &ExecutionState,
     interface: &FunctionContractInterface,
@@ -12771,7 +12790,18 @@ fn with_private_aggregate_parameter_owners(
     // explicitly selected by the resource interface.
     for parameter in interface.parameters() {
         crate::instrumentation::record_deterministic_work(1);
-        if let Some(layout) = parameter.aggregate_layout()
+        if let Some(LocalBinding::Object {
+            storage_declared: true,
+            program_type,
+            slot,
+            ..
+        }) = callee.locals.binding(parameter.binding_name())
+        {
+            let owner = ResourceFact::own_automatic_scalar(slot.clone(), *program_type);
+            if resources.exact_count(&owner) == 0 {
+                resources = resources.unchecked_with_fact(owner);
+            }
+        } else if let Some(layout) = parameter.aggregate_layout()
             && let Some(LocalBinding::AggregateObject {
                 slot,
                 proof_input_for,
@@ -12943,7 +12973,7 @@ fn prepare_contract_resource_transfer_unexplained(
             canonical_borrowed_owners: Vec::new(),
             consumed_cell_returns: ConsumedCellReturns::default(),
             allocation_creator: checked_allocation_creator(caller_state, callee_state),
-            callee_resources: with_private_aggregate_parameter_owners(
+            callee_resources: with_private_parameter_owners(
                 ResourceContext::new_with_equalities(assumptions),
                 callee_state,
                 interface,
@@ -14126,11 +14156,7 @@ fn prepare_contract_resource_transfer_unexplained(
         canonical_borrowed_owners,
         consumed_cell_returns,
         allocation_creator: checked_allocation_creator(caller_state, callee_state),
-        callee_resources: with_private_aggregate_parameter_owners(
-            callee_resources,
-            callee_state,
-            interface,
-        ),
+        callee_resources: with_private_parameter_owners(callee_resources, callee_state, interface),
         caller_resources_after_requirements: return_resources,
         memory_effects: Vec::new(),
         written_write_bounds: None,
@@ -18989,10 +19015,7 @@ fn view_range_concretely_loadable(memory: &SymbolicMemory, range: &MemoryRange) 
     if end <= start || end - start > 64 {
         return false;
     }
-    let width = match range.base().offset.view() {
-        OffsetView::Int32Scaled { byte_width, .. } => u32::try_from(byte_width).unwrap_or(4),
-        _ => 4,
-    };
+    let width = range.element_width();
     (start..end).all(|index| {
         let pointer = range.base().with_offset(AddressOffset::add(
             range.base().offset.clone(),
@@ -21190,7 +21213,7 @@ fn resolve_retained_aggregate_fields(
         && let Some((parameter, pointer)) = projection(pointer)
         && let Some(LocalBinding::AggregateObject { slot, .. }) = entry.locals.binding(parameter)
         && !state.memory().has_block(&slot.base)
-        && !value_type.is_non_pointer_array()
+        && value_type.is_value()
     {
         let field = SpecExpression::AggregateFieldValue {
             parameter: parameter.clone(),
@@ -21215,7 +21238,7 @@ fn resolve_retained_aggregate_fields(
         resolve_retained_aggregate_fields(entry, state, child, value, assumptions, budget)
     };
     match expression {
-        ProgramExpression::AddressOf(place) | ProgramExpression::CheckedObjectAddress(place) => {
+        ProgramExpression::AddressOf(place) | ProgramExpression::CheckedObjectAddress(_, place) => {
             resolve(place, false)
         }
         ProgramExpression::Ternary {

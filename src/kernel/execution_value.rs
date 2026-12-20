@@ -467,7 +467,10 @@ impl ExecutionValue {
 
     pub fn resource_argument_at_type(self, expected: ProgramType) -> Self {
         let actual = self.program_type();
-        if actual != expected && actual.is_pointer() && actual.pointer_types_compatible(expected) {
+        if actual != expected
+            && actual.is_thin_pointer()
+            && actual.pointer_types_compatible(expected)
+        {
             self.with_pointer_binding(expected)
         } else {
             self
@@ -475,7 +478,7 @@ impl ExecutionValue {
     }
 
     pub(in crate::kernel) fn with_pointer_binding(self, program_type: ProgramType) -> Self {
-        if !self.program_type().is_pointer() {
+        if !self.program_type().is_thin_pointer() {
             return self;
         }
         if let Self::Shared(root) = &self
@@ -494,7 +497,7 @@ impl ExecutionValue {
         if let (Some(root), ProgramValue::Pointer(pointer)) = (self.shared(), &value) {
             return root.refined_pointer_argument(pointer).into();
         }
-        if value.program_type().is_pointer() {
+        if value.program_type().is_thin_pointer() {
             Self::retain_formed_pointer(value)
         } else {
             Self::Native(value).retain_float_result()
@@ -1492,7 +1495,7 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let address = Address::symbolic(Variable(997_568));
         let provenance = Address::symbolic(Variable(997_569));
-        let pointer = Pointer::new(address.clone(), ProgramType::Int32Pointer)
+        let pointer = Pointer::new(address.clone(), ProgramType::Int32.ptr())
             .with_provenance(provenance.clone());
         let kind = PointerIntegerKind::Word {
             changed_bits: 4,
@@ -1523,7 +1526,7 @@ mod tests {
         let ProgramValue::PointerInteger(record) = value.into_native() else {
             panic!("complete pointer word");
         };
-        assert_eq!(record.pointer.program_type(), ProgramType::Int32Pointer);
+        assert_eq!(record.pointer.program_type(), ProgramType::Int32.ptr());
         assert_eq!(record.pointer.address(), &address);
         assert_eq!(record.pointer.provenance(), &provenance);
         assert_eq!(record.kind, kind);
@@ -1858,11 +1861,11 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = Pointer::new(
             Address::symbolic(Variable(1027000)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let root = KernelTerm::shared_pointer_call(
             KernelTerm::fixture_call(
-                KernelType::Program(ProgramType::Int32Pointer),
+                KernelType::Program(ProgramType::Int32.ptr()),
                 "local_source".into(),
                 vec![],
             ),
@@ -1884,7 +1887,7 @@ mod tests {
         state.locals.set_retained_typed_with_all_qualifiers(
             "p",
             stored,
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
             false,
             false,
             false,
@@ -1892,8 +1895,8 @@ mod tests {
         );
         assert_eq!(state.locals.get("p").unwrap().shared(), Some(&root));
         {
-            let value = ExecutionValue::Shared(root.clone())
-                .with_pointer_binding(ProgramType::Int32Pointer);
+            let value =
+                ExecutionValue::Shared(root.clone()).with_pointer_binding(ProgramType::Int32.ptr());
             assert!(matches!(
                 value.shared().unwrap().node(),
                 KernelTermNode::PointerCall { .. }
@@ -1908,8 +1911,8 @@ mod tests {
                     .same_source_payload(expected.shared())
             );
         }
-        let retagged = ExecutionValue::Shared(root).with_pointer_binding(ProgramType::VoidPointer);
-        assert_eq!(retagged.program_type(), ProgramType::VoidPointer);
+        let retagged = ExecutionValue::Shared(root).with_pointer_binding(ProgramType::Void.ptr());
+        assert_eq!(retagged.program_type(), ProgramType::Void.ptr());
         assert!(matches!(
             retagged.shared().unwrap().node(),
             KernelTermNode::Pointer { .. }
@@ -1921,7 +1924,7 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = Pointer::new(
             Address::symbolic(Variable(1027500)),
-            ProgramType::Int32Pointer,
+            ProgramType::Int32.ptr(),
         );
         let native = ProgramValue::Pointer(pointer.clone());
         let root = KernelTerm::shared_pointer_value(pointer.shared().clone());

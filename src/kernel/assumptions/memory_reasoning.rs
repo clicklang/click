@@ -28,22 +28,6 @@ thread_local! {
     > = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// How many of a range's logical elements an access of `byte_width` bytes
-/// occupies for the *permission* question, where a range authorizes a read.
-///
-/// A range counts logical elements and an access is measured in bytes, so an
-/// `int64` read spans two elements of a four-byte range. The exception is the
-/// historical struct field unit: a loaded C pointer occupies one four-byte
-/// *field* even though its ABI footprint is two physical words, and
-/// [`PureFactContext::pointer_access_in_range`] has counted it that way since
-/// struct ranges existed. Keeping that rule here is what makes this a pure
-/// extraction of the code it replaces.
-///
-/// `None` for a width that names no elements at all, which declines the
-/// element question rather than rounding an answer onto a boundary.
-/// Minimum footprint a read candidate may need under the kernel's existing
-/// logical pointer-cell convention. This only selects candidates: the range's
-/// actual element width and the complete permission check remain authoritative.
 /// The struct count `m` and struct width `k` a wide range at element 0
 /// holds: `m` of a byte range `base[0..m * k]` (a `uint64` product with a
 /// constant `k >= 2`, the block of `malloc(m * sizeof(struct T))`), or the end
@@ -75,24 +59,6 @@ fn wide_struct_array_count(range: &MemoryRange) -> Option<(MachineOperandView<'_
     };
     let stride = i64::try_from(stride).ok().filter(|stride| *stride >= 2)?;
     Some((count, stride))
-}
-
-pub(in crate::kernel) fn read_candidate_byte_width(byte_width: u32) -> u32 {
-    if byte_width == crate::kernel::C_POINTER_BYTE_WIDTH {
-        4
-    } else {
-        byte_width
-    }
-}
-
-fn authorized_access_element_length(byte_width: u32, element_width: u32) -> Option<u32> {
-    if element_width == 0 || byte_width == 0 {
-        return None;
-    }
-    if element_width == 4 {
-        return Some(read_candidate_byte_width(byte_width).div_ceil(element_width));
-    }
-    Some(byte_width.div_ceil(element_width))
 }
 
 /// How many bytes the access at this address reads, for a separation question
@@ -2187,7 +2153,7 @@ impl PureFactContext {
         for resources in compositions {
             crate::instrumentation::record_deterministic_work(1);
             for (base, access) in spellings {
-                if let Some((entry, range)) = resources.unique_owned_memory_member_with_base(base) {
+                if let Some((entry, range)) = resources.store_member_at_base(base, access) {
                     let contains = *decided
                         .entry(range)
                         .or_insert_with(|| self.access_held_by_range(access, bytes, range));
@@ -2329,10 +2295,10 @@ impl PureFactContext {
     /// same composition can protect the read through ownership or a checked
     /// borrow. Both members must cover the complete accesses. The addresses
     /// must not be proven equal, and ranges whose distinct base spellings
-    /// were later proven equal must not overlap. Lookup is by base, so the
-    /// question checks only singleton member buckets under the written bases.
-    /// Without explicit owners it also checks the root and singleton historical
-    /// composition buckets. Crowded buckets need explicit frame reasoning.
+    /// were later proven equal must not overlap. A written base nominates
+    /// at most one member, using the access offset when several constant
+    /// ranges share the same base. Without explicit owners the search also
+    /// checks the root and singleton historical composition buckets.
     pub(in crate::kernel) fn access_owned_apart_from_store<'a>(
         &'a self,
         footprint: &OwnedStoreFootprint<'a>,
@@ -2388,7 +2354,7 @@ impl PureFactContext {
             .find(|(resources, write_entry, write_range)| {
                 spellings.iter().any(|(base, access)| {
                     resources
-                        .unique_store_read_member_with_base(base)
+                        .store_read_member_at_base(base, access)
                         .is_some_and(|(entry, range)| {
                             entry != *write_entry
                                 && self.access_held_by_range(access, bytes, range)
@@ -2689,6 +2655,9 @@ impl PureFactContext {
         let width = range.element_width();
         if width == 0 {
             return false;
+        }
+        if let Some(covered) = range.constant_interior_access(pointer, bytes) {
+            return covered;
         }
         let contains = |pointer: &Address| {
             structural_element_index(pointer, range.base(), width, self).is_some_and(|index| {
@@ -4225,12 +4194,7 @@ impl PureFactContext {
                                 if range.has_wide_bounds() {
                                     return None;
                                 }
-                                self.fact_range_interval_on_target(
-                                    target,
-                                    range.base(),
-                                    RangeBound::start_of(&range),
-                                    RangeBound::end_of(&range),
-                                )
+                                self.fact_range_interval_on_target(target, &range)
                             })
                             .collect();
                         range_intervals_cover_target(target, intervals)
@@ -4579,12 +4543,7 @@ impl PureFactContext {
             if self.proves_resource_contains(right, &Resource::Memory(other.clone()))
                 && let Resource::Memory(left) = &**left
                 && !left.has_wide_bounds()
-                && let Some(interval) = self.fact_range_interval_on_target(
-                    target,
-                    left.base(),
-                    RangeBound::start_of(left),
-                    RangeBound::end_of(left),
-                )
+                && let Some(interval) = self.fact_range_interval_on_target(target, left)
             {
                 intervals.push(interval);
             }
@@ -4592,12 +4551,7 @@ impl PureFactContext {
             if self.proves_resource_contains(left, &Resource::Memory(other.clone()))
                 && let Resource::Memory(right) = &**right
                 && !right.has_wide_bounds()
-                && let Some(interval) = self.fact_range_interval_on_target(
-                    target,
-                    right.base(),
-                    RangeBound::start_of(right),
-                    RangeBound::end_of(right),
-                )
+                && let Some(interval) = self.fact_range_interval_on_target(target, right)
             {
                 intervals.push(interval);
             }
@@ -4608,26 +4562,15 @@ impl PureFactContext {
     fn fact_range_interval_on_target(
         &self,
         target: &MemoryRange,
-        base: &Address,
-        start: RangeBound<'_>,
-        end: RangeBound<'_>,
-    ) -> Option<(i64, i64)> {
-        let base = &self.pointer_in_block(base, &target.base.base)?;
-        let base_delta = self.pointer_element_index_from_base_with_width(
-            base,
-            &target.base,
-            target.element_width(),
-        )?;
-        let start = index_binary(
-            MachineBinaryOp::Add,
-            base_delta.operand_view(),
-            start.view(),
-        );
-        let end = index_binary(MachineBinaryOp::Add, base_delta.operand_view(), end.view());
-        Some((
-            signed_index_constant(start.operand_view())?,
-            signed_index_constant(end.operand_view())?,
-        ))
+        range: &MemoryRange,
+    ) -> Option<(i128, i128)> {
+        let (start, end) = range.constant_byte_bounds()?;
+        let base = self.pointer_in_block(range.base(), &target.base().base)?;
+        let delta = base.exact_element_delta_from_base(target.base(), 1, Some(self))?;
+        let offset = i128::from(delta.constant);
+        delta
+            .is_constant()
+            .then_some((offset + start, offset + end))
     }
 
     /// Whether an access of `byte_width` bytes at element `index` of a range
@@ -4641,14 +4584,6 @@ impl PureFactContext {
     /// element just below a range be called separate from it, while its upper
     /// half sits on the range's first element; every framing route that asks
     /// this question then carried the read across a write there.
-    ///
-    /// `access_element_span` is the exclusion side's count and deliberately
-    /// not [`authorized_access_element_length`]: eight bytes at an address
-    /// could be a pointer or an `int64`, and the permission side's struct
-    /// field rule reads that width as one four-byte field. The two may
-    /// disagree only in this direction — a range may authorize an access it is
-    /// not proven separate from, which costs a framing conclusion, while the
-    /// reverse is the false theorem.
     ///
     /// Returns `None` when the access has no element span in this range's
     /// coordinates, which is the same declining that
@@ -5320,18 +5255,14 @@ impl PureFactContext {
                 || !strict && self.nonnegative_successor_by_exact_facts(condition.producer_view())
         };
         // Ranges count logical elements, while accesses are measured in
-        // bytes. A pointer-sized field is therefore two int32-width
-        // elements, but a byte access is one byte element.
+        // bytes. A pointer occupies one pointer element or multiple
+        // smaller elements when the range uses another stride.
         if element_width > 0
             && byte_width.is_multiple_of(element_width)
             && let Some(index) =
                 pointer.shared_element_index_from_base_with_width(base, element_width)
-            && let Some(logical_access_length) = if byte_width == 0 {
-                Some(0)
-            } else {
-                authorized_access_element_length(byte_width, element_width)
-            }
         {
+            let logical_access_length = byte_width / element_width;
             let exact_within_range = match (
                 super::exact_signed_constant_view(index.operand_view(), self),
                 super::exact_signed_constant_view(start.view(), self),
@@ -6705,7 +6636,7 @@ mod shallow_composition_separation_tests {
             arguments: vec![crate::kernel::AlgebraicValue::Program(
                 crate::kernel::ProgramValue::Pointer(crate::kernel::Pointer::new(
                     symbolic(variable),
-                    crate::kernel::ProgramType::Int32Pointer,
+                    crate::kernel::ProgramType::Int32.ptr(),
                 )),
             )]
             .into(),
@@ -7256,6 +7187,34 @@ mod separation_pointer_copy_tests {
         assert!(branch.proves_resource_separate(&bytes(p.clone(), 1), &bytes(early.clone(), 4)));
         assert!(branch.proves_resource_separate(&bytes(early, 4), &bytes(p, 1)));
     }
+    #[test]
+    fn separation_across_mixed_strides_needs_the_entire_target() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let p = Address::symbolic(Variable(9_926_001));
+        let q = bytes(Address::symbolic(Variable(9_926_002)), 4);
+        let cell = |base, width| {
+            Resource::Memory(MemoryRange::new_with_element_width(
+                base,
+                &crate::kernel::test_terms::int32_literal(0u32),
+                &crate::kernel::test_terms::int32_literal(1u32),
+                width,
+            ))
+        };
+        let apart = |left| Proposition::ResourceSeparate {
+            left: Box::new(left),
+            right: Box::new(q.clone()),
+        };
+        let target = cell(p.clone(), 8);
+        let first = PureFactContext::new().assume_proposition(apart(cell(p.clone(), 4)));
+        assert!(!first.proves_resource_separate(&target, &q));
+        let gap = first
+            .clone()
+            .assume_proposition(apart(cell(p.offset_by_bytes(5), 4)));
+        assert!(!gap.proves_resource_separate(&target, &q));
+        let both = first.assume_proposition(apart(cell(p.offset_by_bytes(4), 4)));
+        assert!(both.proves_resource_separate(&target, &q));
+    }
+
     #[test]
     fn exact_separation_compares_bytes_and_never_overrides_an_overlap() {
         let _session = crate::kernel::VerificationSession::enter();

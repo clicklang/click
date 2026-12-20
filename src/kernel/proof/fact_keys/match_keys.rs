@@ -251,7 +251,7 @@ mod tests {
         };
         use crate::kernel::{Address, Pointer};
         let _session = crate::kernel::VerificationSession::enter();
-        let ty = ProgramType::Int32Pointer;
+        let ty = ProgramType::Int32.ptr();
         let class = CAccessClass::Struct(CStructClass::opaque("Node"));
         let pointer =
             |name| Pointer::new(Address::symbolic(name), ty).with_object_class(Some(class.clone()));
