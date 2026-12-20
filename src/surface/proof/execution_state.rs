@@ -1331,19 +1331,18 @@ pub(super) fn append_surface_steps_at_step_branch_path(
 /// a scope synthesized from checked outcome steps already has its exact end.
 pub(super) fn append_surface_steps_in_order(steps: &mut Vec<ProofStep>, suffix: Vec<ProofStep>) {
     let mut frontier_prefix_len = steps.len();
+    // Only a split on the execution frontier can own the suffix. Closing
+    // a deferred `with` can put a joined outcome match at the end of the
+    // body. That match has already consumed its own arm certificates.
+    let route_to_leaves = ends_in_terminal_match(steps)
+        || matches!(
+            steps.last(),
+            Some(ProofStep::If { ensuring: None, .. } | ProofStep::Cases { ensuring: None, .. })
+        );
     for step in suffix {
         if attach_deferred_open_tail(steps, &step, Some(frontier_prefix_len)) {
             frontier_prefix_len = steps.len();
-        } else if steps.len() == frontier_prefix_len
-            && (ends_in_terminal_match(steps)
-                || matches!(
-                    steps.last(),
-                    Some(
-                        ProofStep::If { ensuring: None, .. }
-                            | ProofStep::Cases { ensuring: None, .. }
-                    )
-                ))
-        {
+        } else if steps.len() == frontier_prefix_len && route_to_leaves {
             append_surface_step_to_leaves_ref(steps, &step);
         } else {
             steps.push(step);
@@ -1850,14 +1849,12 @@ fn synthesize_surface_cursors(paths: Vec<SurfacePathCursor<'_>>) -> Result<Vec<P
         return Ok(steps);
     }
 
-    // A preceding checked execution split may already isolate an arm
-    // that leaves its join. Its enclosing certificate will close this path
-    // separately, including resource restoration before the contract close.
+    // A preceding execution split can already isolate a private arm.
+    // Keep a written interface even for a single selected arm, since
+    // an inner `finish` can target it before this arm leaves for the contract.
     if matches!(
         &first_choice.selector,
-        SurfacePathSelector::Proposition(_)
-            | SurfacePathSelector::IfEnsuring(..)
-            | SurfacePathSelector::Disjunction(..)
+        SurfacePathSelector::Proposition(_) | SurfacePathSelector::Disjunction(_, None)
     ) && (then_paths.is_empty() || else_paths.is_empty())
     {
         let chosen = if then_paths.is_empty() {

@@ -932,6 +932,13 @@ impl<'a> Proof<'a> {
         self.split_published_function_outcomes(Some(execution), None)
     }
 
+    pub(in crate::surface::proof) fn last_return_tactic(&self) -> Option<&str> {
+        let Obligation::FunctionOutcome(goal) = self.focused_obligation()? else {
+            return None;
+        };
+        self.execution()?.core.last_return_tactic(goal.path_index)
+    }
+
     /// Open only the common successor. Private departures have their own
     /// contract proofs and cannot contribute assumptions to this sequence.
     pub(in crate::surface::proof) fn open_continuing_outcome(
@@ -1035,9 +1042,8 @@ impl<'a> Proof<'a> {
             {
                 continue;
             }
-            let (result, state, is_exceptional) = match path.outcome() {
-                FunctionOutcome::Return { value, state } => (value.clone(), state.clone(), false),
-                FunctionOutcome::Throw { value, state } => (value.clone(), state.clone(), true),
+            match path.outcome() {
+                FunctionOutcome::Return { .. } | FunctionOutcome::Throw { .. } => {}
                 // A path proved non-returning owes no outcome judgment.
                 FunctionOutcome::VerificationDiverges => continue,
                 FunctionOutcome::UndefinedBehavior(_) | FunctionOutcome::RuntimeError(_) => {
@@ -1061,18 +1067,8 @@ impl<'a> Proof<'a> {
                 Some(publication) => publication
                     .open_outcome(path_index)
                     .expect("a returning checked candidate owns its outcome publication"),
-                None => OutcomeProofCore {
-                    publication: None,
-                    identity: crate::kernel::proof::OutcomeIdentity::fresh(),
-                    store_consequences_available: false,
-                    result,
-                    state: (*state).into(),
-                    is_exceptional,
-                    effect_facts: crate::kernel::proof::OutcomeExecutionFacts::merging(
-                        path.facts().clone(),
-                        path.effect_facts().clone(),
-                    ),
-                },
+                None => OutcomeProofCore::continuing(path_index, path)
+                    .expect("a returning or throwing candidate owns a pending outcome"),
             };
             let execution_facts = outcome_core.effect_facts.clone();
             // A leaf that holds its path's effects imports nothing more.

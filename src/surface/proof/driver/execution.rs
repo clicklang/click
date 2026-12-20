@@ -826,7 +826,7 @@ fn close_refuted_execution_path<'a>(
     ) {
         return Ok(None);
     }
-    let Some(closed) = proof.try_close_refuted_frontier(indexed.source_index)? else {
+    let Some(closed) = proof.try_close_refuted_frontier(Some(indexed.source_index))? else {
         return Ok(None);
     };
     if indexed.source_index != owning_source_index
@@ -1023,14 +1023,26 @@ fn complete_case_join<'a>(
                 ExecutionContinuation::PrivateArms(_)
             )
         });
-    if let Some(first) = survivor {
+    if let Some(resume_first) = survivor {
+        // Rejoining on an impossible survivor would hide the departure
+        // from an enclosing split and run the suffix with contradictory facts.
+        let remaining = if resume_first { first } else { &advanced };
+        if remaining.facts().holds_false()
+            && let Some(closed) = advanced
+                .focus_execution_if_arm(record, resume_first)?
+                .try_close_refuted_frontier(None)?
+        {
+            return closed
+                .join_focused_execution_if_terminal(record)?
+                .with_execution_continuation(ExecutionContinuation::Eliminated);
+        }
         if let Some(scopes) = scope_exit {
-            let leaving = advanced.focus_execution_if_arm(record, !first)?;
+            let leaving = advanced.focus_execution_if_arm(record, !resume_first)?;
             advanced = restore_departing_arm(scopes, leaving)?;
         }
         return Ok(advanced
             .restore_execution_tactic_attribution(split)?
-            .resume_after_departure(record, first, ensuring)?
+            .resume_after_departure(record, resume_first, ensuring)?
             .restore_branch_local_scope_from(split));
     }
     advanced
@@ -1595,6 +1607,7 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                             | ProofTactic::Step
                     );
                     if handled_by_linear_driver {
+                        check_live_arm_goal(&proof, indexed)?;
                         let advanced = apply_frontier_source_tactic(
                             proof.start_source_tactic(indexed.source_index)?,
                             indexed,
@@ -1873,6 +1886,11 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                         }
                     },
                 )?;
+                let result = if feasible.contains(&false) {
+                    result.excluding_sibling()
+                } else {
+                    result
+                };
                 if result.continuation.is_none() {
                     return Ok(result);
                 };
@@ -2565,6 +2583,9 @@ fn advance_execution_run<'a>(
             };
             return Ok(ArmResult::continuing((), closed).refute());
         }
+        if function.is_none() && !body.proof().is_at_function_exit() {
+            check_live_arm_goal(body.proof(), indexed)?;
+        }
         if let LiveBody::Open(scope) = body {
             let checked = advance_open_step(
                 scope,
@@ -3044,6 +3065,10 @@ fn interpret_live_region<'a, 'n>(
         let inherited = scopes.as_ref();
         let nested = function.is_none();
         let proof = state.proof().clone();
+        if proof.execution_continuation() == ExecutionContinuation::Eliminated {
+            note_dropped_execution_region(expansion_capture.as_deref_mut(), proof_site, region);
+            return Ok(Ok(ExecutionStep::Stopped(state)));
+        }
         proof.execution_continuation().check_node(&proof, region)?;
         let enclosing_arm = cursor.owner();
         let scoped = state.scope().is_some();
@@ -4353,6 +4378,26 @@ pub(in crate::surface::proof) fn post_exit_execution_tactic_error(
     Some(format!(
         "`{name}` cannot run after execution already reached function exit"
     ))
+}
+
+/// Before a join the program can still move. Its `ensuring` facts
+/// describe the state at the join, so they are not focused goals here.
+/// A local `have` focuses the intended proposition at the current point.
+fn check_live_arm_goal(proof: &Proof<'_>, step: &IndexedTactic) -> Result<(), ClickError> {
+    let tactic = &step.tactic;
+    if !SourceContext::ExecutionFrontier.admits(tactic)
+        && !matches!(tactic, ProofTactic::Close | ProofTactic::Solve)
+        && SourceContext::admits_return_arm_step(tactic, true)
+    {
+        let name = tactic_name(tactic);
+        return Err(proof
+            .at_source_tactic(step.source_index)
+            .step_error(format!(
+                "`{name}` needs a focused proposition. An `ensuring` fact is checked at the join. To prove a fact here, write `have P by {{ ... }}` and put `{name}` in its body."
+            ))
+            .with_failed_tactic(name));
+    }
+    Ok(())
 }
 
 /// The diagnostic for a function-exit tactic written before execution

@@ -157,7 +157,10 @@ application.
   suffix is added there, and expansion preserves the refutation. The IR is the one all
   three frontends lower to, so nothing about this is specific to C.
 - **Termination.** Each `TacticApplication` event names the tactic it
-  applied. The kernel collects those names from the checked traces into the
+  applied. A logical join at a fixed outcome keeps the names from each
+  arm on the execution trace even when the arm restored its resources.
+  Enclosing splits such as `outcomes` carry that trace forward.
+  The kernel collects those names from the checked traces into the
   certified claims and the verified rule (`applied_tactics`), and the
   termination call graph reads them as the rule's call edges, since its body
   has none. A recursion carried by such an edge owes its numeric or modeled

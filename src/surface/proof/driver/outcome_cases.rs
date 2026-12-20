@@ -319,6 +319,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 joining: false,
                 base: base_len,
                 leaves: Vec::new(),
+                pending_interfaces: Default::default(),
                 coverage: Default::default(),
                 prepare: &|step, facts, ev, bindings, opening| {
                     let mut entry = match &sequence_end {
@@ -465,7 +466,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         original = Some((path.clone(), path_evidence));
                         return;
                     }
-                    if visit == OutcomeVisit::Continuing {
+                    if matches!(visit, OutcomeVisit::Continuing | OutcomeVisit::Interface(_)) {
                         live.push(paths.len() - first_output);
                     }
                     let additional = facts[base_len..]
@@ -520,7 +521,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             departures |= fork.departures;
             // Never combine different C outcomes. Every alternative here
             // was checked against the very same incoming candidate.
-            if (split_path || !coverage.nested.is_empty())
+            if (split_path || !coverage.nested.is_empty() || coverage.finishes_interface)
                 && let Some((common, mut joined)) = original
             {
                 let mut survivors = live.iter().copied().peekable();
@@ -578,9 +579,12 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     &mut checks,
                 )
                 .map_err(OutcomeSplitFailure::Obligation)?;
+                execution
+                    .core
+                    .retain_joined_return_tactics(path_index, checks.applied_tactics);
                 for i in first_output..write {
                     let evidence = &mut outcome_evidence[i];
-                    evidence.branch_decisions.rejoined = checks.rejoined.clone();
+                    evidence.branch_decisions.resolved = checks.resolved.clone();
                     let Some(prefix) = evidence
                         .branch_decisions
                         .return_sites

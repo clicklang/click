@@ -501,6 +501,46 @@ fn bare_return_ifs_expand_and_replay_in_sequence() {
     }
 }
 
+/// Each completion contributes to the outer interface once. Its sibling
+/// is the sole input of the next split and retains the negative guard.
+#[test]
+fn successive_inner_finishes_keep_one_certificate_per_split() {
+    use crate::surface::{
+        ContractProofClaim, expand_c_claim_source, verify_c_sources, without_implicit_solve,
+    };
+    let sources = [("p.c", "int f(int x, int y) { return x; }")];
+    let mut previous = None;
+    for size in [2, 4, 8] {
+        let body = (0..size)
+            .map(|i| format!("if y == {i} {{ finish(); close(); }} else {{}} have y != {i};\n"))
+            .collect::<String>();
+        let source = format!(
+            r#"verifying "p.c";
+            int f(int x, int y) {{
+                ensures result == x;
+            }} by {{
+                step();
+                if x == 0 ensuring {{ fact result == x; }} then {{
+                    {body}
+                }} else {{}}
+                close();
+            }}"#
+        );
+        let expanded =
+            expand_c_claim_source(&source, &sources, "f", ContractProofClaim::Grouped).unwrap();
+        assert_eq!(expanded.matches("finish();").count(), size, "{expanded}");
+        assert_eq!(expanded.matches("have y !=").count(), size, "{expanded}");
+        let (checked, work) = crate::instrumentation::measure_deterministic_work(|| {
+            without_implicit_solve(|| verify_c_sources(&expanded, &sources))
+        });
+        checked.unwrap();
+        if let Some(before) = previous {
+            assert!(work <= 3 * before, "size {size}: {before} -> {work}");
+        }
+        previous = Some(work);
+    }
+}
+
 /// A private sibling makes the outer split a deferred outcome partition.
 /// Inner splits must join before the next written split is interpreted.
 #[test]

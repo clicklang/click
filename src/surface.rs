@@ -2546,6 +2546,10 @@ pub struct ResourceInstanceBinding {
 }
 
 impl ResourceInstanceBinding {
+    fn path_key(&self) -> Result<(crate::kernel::InstanceId, &[String]), ClickError> {
+        Ok((self.instance()?, &self.children))
+    }
+
     /// The instance this binding names. A binding of a named mutex live,
     /// use or guard authority names no instance, so a use that needs one
     /// (a field, a fold or unfold, a child, an instance argument) is refused.

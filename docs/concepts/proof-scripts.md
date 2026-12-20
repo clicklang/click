@@ -256,6 +256,27 @@ The same rules apply inside a `have` before and after a function returns
 (`mdtests/proposition_joins_before_return.md`).
 
 In an execution proof, continuing arms must reach the same program point.
+A live arm can still change the program state. Its `ensuring` facts are
+obligations at the join. To prove one at the current point, focus it with
+`have P by { ... }`. For example,
+`have exists (i: int32) { i == n } by { witness(n); }` makes the existential
+available immediately. After a return or throw the program state is
+fixed, so an arm with an existential `ensuring` goal can use
+`witness(n);` directly.
+
+`finish()` switches the arm to the nearest enclosing active goal. Suppose
+the contract asks for a witness equal to 0 and an outer `ensuring` asks
+for one equal to 1. After return, `finish(); witness(1);` in an inner arm
+establishes the outer fact for that path. The contract still needs its own witness
+after the outer join. A `with` between the two splits introduces no goal
+(`mdtests/finish_establishes_the_enclosing_interface.md`).
+
+If an arm finishes privately, the steps after the split run only on arms
+that rejoin. Learning a fact that rules out the only continuing arm makes
+those steps unnecessary. The finishing arm still owes its proof. If all
+arms explicitly finish and none is ruled out, a written continuation is
+an error.
+
 See
 [Opening a binder's model inside the body](loops-and-invariants.md#opening-a-binders-model-inside-the-body).
 
