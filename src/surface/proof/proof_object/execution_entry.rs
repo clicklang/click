@@ -157,15 +157,16 @@ impl<'a> Proof<'a> {
         ))
     }
 
-    /// Tests the indexed contradiction before dispatching a written closer.
+    /// Discharge a contradicted frontier on the same kernel evidence
+    /// for a written closer and an eliminated continuation.
     pub(in crate::surface::proof) fn try_close_refuted_frontier(
         &self,
-        source_index: usize,
+        source_index: Option<usize>,
     ) -> Result<Option<Self>, ClickError> {
         if self.is_at_function_exit() || !self.facts().holds_false() {
             return Ok(None);
         }
-        let proof = self.clone().at_source_tactic(source_index);
+        let proof = source_index.map_or_else(|| self.clone(), |index| self.at_source_tactic(index));
         let view = proof.execution_view()?;
         let state = proof
             .state

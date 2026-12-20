@@ -5856,12 +5856,13 @@ fn execute_verified_function_applications_with_suspension(
                 .creation
                 .as_ref()
                 .expect("checked population call has a ledger")
-                .finish_call(
+                .finish_rule_application(
                     caller_state
                         .population_effects
                         .creation
                         .as_ref()
                         .expect("checked population caller has a ledger"),
+                    application.statement_free,
                 );
             match finished {
                 Ok(events) => {

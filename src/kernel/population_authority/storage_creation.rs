@@ -3439,6 +3439,14 @@ impl CreationEvents {
     /// ownership it received. In particular it cannot strand a member while
     /// returning the authority, or retain a creator anchor from local storage.
     pub(in crate::kernel) fn finish_call(&self, caller: &Self) -> Result<Self, CreationRefusal> {
+        self.finish_rule_application(caller, false)
+    }
+
+    pub(in crate::kernel) fn finish_rule_application(
+        &self,
+        caller: &Self,
+        statement_free: bool,
+    ) -> Result<Self, CreationRefusal> {
         if self.0.opaque_holders.contains_key(&self.0.opaque_actor)
             || self.0.symbolic_holders.contains_key(&self.0.invocation)
         {
@@ -3448,6 +3456,12 @@ impl CreationEvents {
             .authority
             .finish_holder(self.0.invocation)
             .map_err(CreationRefusal::from)?;
+        // A proof tactic reaches no new call point. If the exact ledger
+        // installed at entry is unchanged, restore the caller's identity
+        // after the usual ownership checks. Real calls always advance it.
+        if statement_free && caller.0.entry_call.get() == Some(self) {
+            return Ok(caller.clone());
+        }
         Ok(self.return_to(caller))
     }
 

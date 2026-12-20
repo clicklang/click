@@ -325,18 +325,17 @@ impl ExecutionProofCore {
                 .take()
                 .expect("a prepared return tactic"),
         );
-        let (path, semantic_facts) = prepared.return_path.expect("a checked return path");
-        let mut producer = proved
-            .return_producers
-            .get(&path)
-            .or_else(|| self.return_producers.get(&path))
-            .ok_or("return tactic lost its outcome")?
-            .clone();
-        producer.accept_facts(proved_facts)?;
-        let mut trace = proved
+        let PreparedTacticReturn {
+            path,
+            published,
+            semantic_facts,
+        } = prepared.return_path.expect("a checked return path");
+        self.inherit_return_proofs(proved, path);
+        self.flush_return_propositions(path)?;
+        let mut trace = self
             .return_resource_rewrites
             .get(&path)
-            .unwrap_or(&proved.execution_evidence[path])
+            .unwrap_or(&self.execution_evidence[path])
             .clone();
         let before = trace.retained_state()?;
         let resources = before.resources().clone().with_constructed_exchange(
@@ -351,28 +350,39 @@ impl ExecutionProofCore {
         retained.locals = before.locals().clone();
         retained.enclosing_frame_holds_locals = before.enclosing_frame_holds_locals;
 
-        let (StatementOutcome::Return { state, .. } | StatementOutcome::Throw { state, .. }) =
-            &mut producer.completion
-        else {
-            return Err("an outcome tactic application requires a completed statement".into());
-        };
-        **state = retained.clone();
-        let (FunctionOutcome::Return { state, .. } | FunctionOutcome::Throw { state, .. }) =
-            &mut producer.visible
-        else {
-            return Err("an outcome tactic application requires a visible outcome".into());
-        };
-        **state = prepared.after_state.clone();
         let facts = semantic_facts
             .iter()
             .fold(proved_facts.clone(), |facts, fact| {
-                producer.retain_fact(fact.clone());
                 facts.with_kernel_checked_fact(fact.clone())
             });
-        producer.base = facts.clone();
-        producer.applied_tactics.insert(prepared.name.clone(), ());
-        self.return_producers.insert(path, producer);
-
+        // The checked event below is common to both cursors. Only an
+        // already published path also has a contract producer to advance.
+        if published {
+            let mut producer = self
+                .return_producers
+                .get(&path)
+                .ok_or("return tactic lost its outcome")?
+                .clone();
+            producer.accept_facts(proved_facts)?;
+            let (StatementOutcome::Return { state, .. } | StatementOutcome::Throw { state, .. }) =
+                &mut producer.completion
+            else {
+                return Err("an outcome tactic application requires a completed statement".into());
+            };
+            **state = retained.clone();
+            let (FunctionOutcome::Return { state, .. } | FunctionOutcome::Throw { state, .. }) =
+                &mut producer.visible
+            else {
+                return Err("an outcome tactic application requires a visible outcome".into());
+            };
+            **state = prepared.after_state.clone();
+            for fact in &semantic_facts {
+                producer.retain_fact(fact.clone());
+            }
+            producer.base = facts.clone();
+            producer.applied_tactics.insert(prepared.name.clone(), ());
+            self.return_producers.insert(path, producer);
+        }
         let application = CheckedTacticApplication {
             name: prepared.name,
             before_state: before.clone(),

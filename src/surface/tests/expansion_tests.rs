@@ -31177,6 +31177,338 @@ fn checked_branch_expansion(source: &str, program: &[(&str, &str)], claim: &str)
     expanded
 }
 
+#[test]
+fn stronger_facts_can_eliminate_the_last_continuation() {
+    let program = [("id.c", "int id(int x) { return x; }")];
+    for split in [
+        "if x == 0 { finish(); close(); } else {}",
+        "cases { x == 0 => { finish(); close(); } x != 0 => {} }",
+    ] {
+        for prefix in ["", "have x == 0 by { reveal(value(x)); }"] {
+            // The second split is part of the returned contract. The
+            // first checks the same behavior inside a proposition.
+            let source = format!(
+                r#"verifying "id.c";
+function value(x: int32) -> int32 {{ x }}
+int32 id(int32 x) {{
+    requires value(x) == 0;
+    ensures result == x;
+}} by {{
+    step();
+    have x <= x by {{
+        {prefix}
+        {split}
+        have x != 0;
+    }}
+    {prefix}
+    {split}
+    have x != 0;
+}}"#
+            );
+            checked_branch_expansion(&source, &program, "ensures result == x;");
+            let invalid = source.replace("ensures result == x;", "ensures result != x;");
+            assert!(verify_c_sources(&invalid, &program).is_err());
+        }
+    }
+}
+
+#[test]
+fn a_selected_finishing_arm_in_maintenance_replays_without_its_suffix() {
+    let program = [(
+        "loop.c",
+        "int f(int x, int flag) { while (flag) { break; } return x; }",
+    )];
+    let source = r#"verifying "loop.c";
+int32 f(int32 x, int32 flag) {
+    requires x == 0;
+    ensures result == x;
+} by {
+    loop {
+        decreases 0;
+        invariant x == 0;
+        maintain by {
+            if x == 0 { finish(); step(); } else {}
+            have x != 0;
+            step();
+        }
+    }
+    step();
+}"#;
+    checked_branch_expansion(source, &program, "ensures result == x;");
+}
+
+#[test]
+fn a_returning_scope_restores_the_named_child_before_the_parent() {
+    let program = [("id.c", "int id(int *p, int x) { return x; }")];
+    for body in [
+        "unfold(r.child); fold(r.child);",
+        "if x == 0 { unfold(r.child); fold(r.child); } else {}",
+        "have x == 0 by { reveal(value(x)); } if x == 0 { unfold(r.child); fold(r.child); } else {}",
+    ] {
+        let source = format!(
+            r#"verifying "id.c";
+function value(x: int32) -> int32 {{ x }}
+resource leaf(p: int32*) {{ field v: int32; owns p[0..1]; fact *p == v; }}
+resource parent(p: int32*) {{ owns child: leaf(p); }}
+int32 id(int32* p, int32 x) {{
+    requires value(x) == 0;
+    owns r: parent(p);
+    ensures result == x;
+}} by {{
+    with(r) {{
+        step();
+        {body}
+    }}
+}}"#
+        );
+        checked_branch_expansion(&source, &program, "ensures result == x;");
+        let missing = source.replace(" fold(r.child);", "");
+        assert!(verify_c_sources(&missing, &program).is_err());
+    }
+}
+
+#[test]
+fn checked_outcome_arms_can_call_a_tactic_without_taking_over_the_contract() {
+    let program = [(
+        "sample.c",
+        "int helper(int x) { return 0; } int sample(int n, int *p) { return helper(n) + 1; }",
+    )];
+    let source = r#"verifying "sample.c";
+tactic verify_cell(p: int32*, v: int32) {
+    owns *p;
+    requires *p == v;
+    ensures *p == v;
+} by { have *p == v; }
+
+int32 helper(int32 x) throws int32 {
+    ensures result == 0;
+    exceptional ensures exception == 7;
+}
+int32 sample(int32 n, int32* p) throws int32 {
+    owns *p;
+    requires *p == 7;
+    ensures result == 1;
+    exceptional ensures n == n;
+} by {
+    outcomes {
+        returned(v) => {
+            step();
+            if n == 0 { verify_cell(p, 7) by { close(); } } else {}
+        }
+        threw(e) => {
+            cases {
+                n == 0 => { verify_cell(p, 7); }
+                n != 0 => {}
+            }
+        }
+    }
+}"#;
+    let expanded = checked_branch_expansion(source, &program, "ensures result == 1;");
+    assert_eq!(
+        expanded.matches("verify_cell(p, 7)").count(),
+        2,
+        "{expanded}"
+    );
+    // The enclosing outcomes split must retain the dependency even
+    // when just one of the logical arms made a call.
+    let caller_first = r#"
+termination by {
+    check_termination_local("helper");
+    check_termination_component("helper", normal);
+    check_termination_local("sample");
+    check_termination_component("sample", normal);
+    check_termination_local("verify_cell");
+    check_termination_component("verify_cell", normal);
+    check_termination_callbacks();
+    close();
+}"#;
+    for omit in ["verify_cell(p, 7);", "verify_cell(p, 7) by { close(); }"] {
+        let invalid = source.replace(omit, "") + caller_first;
+        let Err(error) = verify_c_sources(&invalid, &program) else {
+            panic!("a joined call lost its termination dependency");
+        };
+        assert!(
+            error
+                .report()
+                .contains(r#"first establish `termination_returns("verify_cell")`"#),
+            "{error}"
+        );
+    }
+    let invalid = source.replace("verify_cell(p, 7);", "verify_cell(p, 8);");
+    let Err(error) = verify_c_sources(&invalid, &program) else {
+        panic!("the exceptional arm omitted a call precondition");
+    };
+    assert!(
+        error.report().contains("requires a call-site proof"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_joined_outcome_match_inside_with_leaves_contract_closers_outside() {
+    let program = [("sample.c", "int sample(int n, int *p) { return n; }")];
+    let source = r#"verifying "sample.c";
+spec enum Tag { A, B }
+function tag(x: int32) -> Tag { if x == 0 { Tag::A } else { Tag::B } }
+resource box() { field v: int32; }
+tactic read_cell(p: int32*) {
+    owns *p;
+    requires *p == 7;
+    ensures *p == 7;
+} by { have *p == 7; }
+int32 sample(int32 n, int32* p) {
+    owns r: box();
+    owns *p;
+    requires *p == 7;
+    ensures result == n;
+} by {
+    with(r) {
+        step();
+        match tag(n) {
+            Tag::A => { read_cell(p); }
+            Tag::B => {}
+        }
+    }
+}"#;
+    let expanded = checked_branch_expansion(source, &program, "ensures result == n;");
+    assert_eq!(expanded.matches("read_cell(p)").count(), 1, "{expanded}");
+}
+
+#[test]
+fn an_eliminated_inner_continuation_leaves_only_the_outer_sibling() {
+    let program = [("id.c", "int id(int x, int y) { return x; }")];
+    for (prefix, private, suffix) in [("step();", "close();", ""), ("", "step();", "step();")] {
+        let source = format!(
+            r#"verifying "id.c";
+int32 id(int32 x, int32 y) {{
+    requires x == 0;
+    ensures result == x;
+}} by {{
+    {prefix}
+    if y == 0 {{
+        if x == 0 {{ finish(); {private} }} else {{}}
+        have x != 0;
+    }} else {{}}
+    have y != 0;
+    {suffix}
+}}"#
+        );
+        checked_branch_expansion(&source, &program, "ensures result == x;");
+        let wrong = source.replace("have y != 0;", "have y == 0;");
+        assert!(verify_c_sources(&wrong, &program).is_err());
+    }
+}
+
+#[test]
+fn an_inner_finish_establishes_the_enclosing_interface_on_each_completed_path() {
+    let (source, program) = mdtest_sources("mdtests/finish_establishes_the_enclosing_interface.md");
+    let program = crate::source::source_refs(&program);
+    let claim = "ensures exists (i: int32) { i == 0 };";
+    let expanded = checked_branch_expansion(&source, &program, claim);
+    assert_eq!(expanded.matches("finish();").count(), 1, "{expanded}");
+    for wrong in ["witness(0);", "witness(2);"] {
+        let invalid = source.replacen("witness(1);", wrong, 1);
+        assert!(verify_c_sources(&invalid, &program).is_err(), "{invalid}");
+    }
+    let escape = source.replace("    witness(0);", "    have x != 0 or y != 0; witness(0);");
+    assert!(verify_c_sources(&escape, &program).is_err());
+}
+
+#[test]
+fn local_and_contract_finishes_share_a_checked_prefix_but_have_different_goals() {
+    let program = [("id.c", "int id(int x, int y) { return x; }")];
+    let source = r#"verifying "id.c";
+resource cell() { field value: int32; }
+int32 id(int32 x, int32 y) {
+    owns r: cell();
+    requires x == 0;
+    ensures exists (i: int32) { i == 0 };
+} by {
+    step();
+    if x == 0 ensuring { fact exists (j: int32) { j == 1 }; } then {
+        with(r) {
+            if y == 0 { finish(); witness(1); close(); } else {}
+        }
+        have y != 0;
+        finish(); close(); witness(0); close();
+    } else { witness(1); close(); }
+    close(); witness(0); close();
+}"#;
+    let claim = "ensures exists (i: int32) { i == 0 };";
+    let expanded = checked_branch_expansion(source, &program, claim);
+    assert_eq!(expanded.matches("with(r)").count(), 1, "{expanded}");
+    let selected = source.replace("requires x == 0;", "requires x == 0; requires y == 0;");
+    checked_branch_expansion(&selected, &program, claim);
+    let bad = source.replacen("witness(0);", "witness(1);", 1);
+    assert!(verify_c_sources(&bad, &program).is_err());
+}
+
+#[test]
+fn each_inner_finish_restores_only_the_scopes_inside_its_goal() {
+    let program = [("id.c", "int id(int x, int y, int z) { return x; }")];
+    let source = r#"verifying "id.c";
+resource leaf() { field v: int32; }
+resource box() { owns child: leaf(); }
+int32 id(int32 x, int32 y, int32 z) {
+    owns r: box();
+    ensures exists (i: int32) { i == 0 };
+} by {
+    step();
+    if x == 0 ensuring { fact exists (j: int32) { j == 1 }; } then {
+        with(r) {
+            if y == 0 ensuring { fact exists (k: int32) { k == 2 }; } then {
+                with(r.child) {
+                    if z == 0 { finish(); witness(2); close(); } else {}
+                    have z != 0;
+                }
+                finish(); witness(1); close();
+            } else { witness(2); close(); }
+        }
+        witness(1); close();
+    } else { witness(1); close(); }
+    close(); witness(0); close();
+}"#;
+    let expanded =
+        checked_branch_expansion(source, &program, "ensures exists (i: int32) { i == 0 };");
+    assert_eq!(expanded.matches("finish();").count(), 2, "{expanded}");
+    let wrong = source.replacen("witness(2);", "witness(1);", 1);
+    assert!(verify_c_sources(&wrong, &program).is_err());
+}
+
+#[test]
+fn an_exceptional_arm_cannot_finish_past_the_outer_facts() {
+    let program = [(
+        "call.c",
+        "int helper(int x) { return 0; } int run(int x, int y) { return helper(x) + 1; }",
+    )];
+    let source = r#"verifying "call.c";
+int32 helper(int32 x) throws int32 {
+    ensures result == 0;
+    exceptional ensures exception == 7;
+}
+int32 run(int32 x, int32 y) throws int32 {
+    ensures result == 1;
+    exceptional ensures x == x;
+} by {
+    outcomes {
+        returned(v) => { step(); close(); }
+        threw(e) => {
+            if x == 0 ensuring { fact x == x; fact y == y; } then {
+                cases {
+                    y == 0 => { finish(); close(); }
+                    y != 0 => {}
+                }
+                have y != 0;
+            } else {}
+            close();
+        }
+    }
+}"#;
+    checked_branch_expansion(source, &program, "ensures result == 1;");
+    let invalid = source.replace("fact y == y;", "fact x != 0 or y != 0;");
+    assert!(verify_c_sources(&invalid, &program).is_err());
+}
+
 fn split_at_resource_depth(depth: usize, split: &str) -> String {
     let body = ["a", "b"][..depth]
         .iter()

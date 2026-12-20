@@ -53,3 +53,22 @@ fn checked_callee_summary_reuse_scales_with_input_not_product() {
         previous = Some(work);
     }
 }
+
+/// A checked tactic in a shared outcome prefix is a dependency of the
+/// function, even if its branch-local resource exchange has ended.
+#[test]
+fn joined_tactic_dependencies_visit_each_shared_prefix_once() {
+    for size in [4, 32, 256] {
+        let mut core =
+            ExecutionProofCore::at_entry(ExecutionState::new(), ExecutionFrontier::default());
+        core.retain_joined_return_tactics(0, (0..size).map(|i| format!("shared_{i}")).collect());
+        core.execution_evidence = vec![core.execution_evidence[0].clone(); size].into();
+        for path in 0..size {
+            core.retain_joined_return_tactics(path, [format!("local_{path}")].into());
+        }
+        let (names, work) =
+            crate::instrumentation::measure_deterministic_work(|| core.retained_applied_tactics());
+        assert_eq!(names.len(), 2 * size);
+        assert_eq!(work, 2 * size);
+    }
+}

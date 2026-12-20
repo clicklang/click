@@ -157,7 +157,10 @@ application.
   suffix is added there, and expansion preserves the refutation. The IR is the one all
   three frontends lower to, so nothing about this is specific to C.
 - **Termination.** Each `TacticApplication` event names the tactic it
-  applied. The kernel collects those names from the checked traces into the
+  applied. A logical join at a fixed outcome keeps the names from each
+  arm on the execution trace even when the arm restored its resources.
+  Enclosing splits such as `outcomes` carry that trace forward.
+  The kernel collects those names from the checked traces into the
   certified claims and the verified rule (`applied_tactics`), and the
   termination call graph reads them as the rule's call edges, since its body
   has none. A recursion carried by such an edge owes its numeric or modeled
@@ -168,7 +171,9 @@ application.
   verified rule or scoped assumption through the ordinary call boundary.
   The step driver proves the requirements at the original frontier before
   the kernel appends the event. The retained transition applies without a
-  C statement.
+  C statement. After the usual ownership checks, a tactic that leaves its
+  entry ledger unchanged recovers the caller's exact population ledger.
+  A C call advances the invocation identity even when it transfers nothing.
   The empty write frame is what leaves memory unchanged: the boundary havocs
   only the frame, and the frame was certified against the body. Trace
   certification connects the event's before and after states like any other

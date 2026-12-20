@@ -5,7 +5,8 @@ use super::*;
 use crate::kernel::proof::fact_reasoning::InstanceArgument;
 use crate::kernel::proof::{CheckedProofCasePartition, OutcomeEvidenceFork, OutcomeForkArm};
 use crate::surface::proof::driver::branching::{
-    ArmResult, PartitionStep, SequenceStack, interpret_arms, interpret_partition_sequence,
+    ArmResult, PartitionStep, ReturnGoals, SequenceStack, interpret_arms,
+    interpret_partition_sequence,
 };
 use crate::surface::proof::smart_closures::SelectedTheoremPremises;
 
@@ -54,6 +55,7 @@ fn outcome_cursor(
 }
 
 struct OutcomeCase<'a> {
+    goals: ReturnGoals,
     scope: Option<usize>,
     lexical_bindings: Option<&'a PersistentBinderMap<SyntaxTerm>>,
     occurrence: usize,
@@ -70,6 +72,7 @@ struct OutcomeCase<'a> {
 /// A constructor `match` at a returned outcome: each live constructor case
 /// takes the arm written for it.
 struct OutcomeMatch<'a> {
+    goals: ReturnGoals,
     scope: Option<usize>,
     lexical_bindings: Option<&'a PersistentBinderMap<SyntaxTerm>>,
     occurrence: usize,
@@ -101,6 +104,7 @@ type OutcomeMatchPartition<'f> = dyn Fn(
 enum OutcomeVisit {
     JoinRoot,
     Continuing,
+    Interface(usize),
     Departed,
 }
 
@@ -110,6 +114,9 @@ struct OutcomePartitioner<'a> {
     joining: bool,
     base: usize,
     leaves: Vec<OutcomeLeaf>,
+    // An interface may collect several inner completions. Release them
+    // together at its own boundary, without rescanning descendant leaves.
+    pending_interfaces: std::collections::BTreeSet<usize>,
     coverage: crate::surface::proof::claim_proofs::ReturnCoverage,
     prepare: &'a dyn Fn(
         &DeferredPostExecutionTactic,
@@ -156,14 +163,19 @@ impl OutcomePartitioner<'_> {
         let mut continuing = Vec::new();
         let mut survivor = None;
         for (index, leaf) in leaves.into_iter().enumerate() {
-            let continues = leaf.visit == OutcomeVisit::Continuing;
+            let continues = match leaf.visit {
+                OutcomeVisit::Interface(owner) => !self.pending_interfaces.contains(&owner),
+                OutcomeVisit::Continuing => true,
+                OutcomeVisit::Departed => false,
+                OutcomeVisit::JoinRoot => unreachable!("the root is emitted separately"),
+            };
             let edges = leaf
                 .evidence
                 .branch_decisions
                 .return_sites
                 .suffix_since(&parent.branch_decisions.return_sites)
                 .ok_or_else(|| ClickError::new("return split lost its parent route"))?;
-            routes.push((continues, edges));
+            routes.push((leaf.visit != OutcomeVisit::Departed, edges));
             if continues {
                 continuing.push(index);
                 survivor = Some(leaf);
@@ -231,6 +243,7 @@ fn partition_outcome_match(
             let then = partition_outcome_block(
                 partitioner,
                 outcome_cursor(&node.arms[written], Some(node.occurrence)),
+                node.goals,
                 &arm_facts,
                 &arm_query,
                 facts,
@@ -245,6 +258,11 @@ fn partition_outcome_match(
         },
         |(), ()| Ok(()),
     )?;
+    let checked = if checked.evidence.len() < node.arms.len() {
+        checked.excluding_sibling()
+    } else {
+        checked
+    };
     let partition = cases.partition.clone();
     partitioner.coverage.matches.insert(node.occurrence, cases);
     Ok(checked.map(|arms| OutcomeEvidenceFork::Split { partition, arms }))
@@ -299,6 +317,7 @@ fn descend_outcome_case(
     let result = partition_outcome_block(
         partitioner,
         outcome_cursor(node.arms[usize::from(!take_then)], node.scope),
+        node.goals,
         authority,
         query,
         facts,
@@ -316,7 +335,16 @@ fn partition_outcome_cases(
     facts: &mut Vec<Proposition>,
     evidence: OutcomeEvidence,
 ) -> Result<ArmResult<(), OutcomeEvidenceFork>, ClickError> {
-    let fork = partition_outcome_block(partitioner, cursor, authority, query, facts, evidence)?;
+    let fork = partition_outcome_block(
+        partitioner,
+        cursor,
+        ReturnGoals::default(),
+        authority,
+        query,
+        facts,
+        evidence,
+    )?;
+    debug_assert!(partitioner.pending_interfaces.is_empty());
     for mut leaf in partitioner.leaves.drain(..) {
         leaf.evidence.branch_decisions.partition_binding = None;
         facts.truncate(partitioner.base);
@@ -328,6 +356,8 @@ fn partition_outcome_cases(
 }
 
 struct OutcomeBlock<'a, 'p> {
+    destination: Option<usize>,
+    goals: ReturnGoals,
     partitioner: &'a mut OutcomePartitioner<'p>,
     facts: &'a mut Vec<Proposition>,
     authority: PureFactStore,
@@ -344,7 +374,7 @@ struct OutcomeSplit {
 
 impl OutcomeBlock<'_, '_> {
     fn classify(
-        &self,
+        &mut self,
         step: &DeferredPostExecutionTactic,
         scope: &Option<usize>,
         has_prefix: bool,
@@ -352,7 +382,11 @@ impl OutcomeBlock<'_, '_> {
         check_verification_deadline()?;
         let partitioner = &self.partitioner;
         Ok(match &step.tactic {
-            PostExecutionTactic::Leaf(ProofTactic::Finish) => PartitionStep::Finish,
+            PostExecutionTactic::Leaf(ProofTactic::Finish) => {
+                self.destination = self.goals.finish_to_interface();
+                self.partitioner.coverage.finishes_interface |= self.destination.is_some();
+                PartitionStep::Finish
+            }
             PostExecutionTactic::Leaf(tactic)
                 if deferred_value_binders(tactic).next().is_some() =>
             {
@@ -507,6 +541,7 @@ impl OutcomeBlock<'_, '_> {
         prefix: impl Iterator<Item = (Option<usize>, &'s DeferredPostExecutionTactic)>,
     ) -> Result<ArmResult<(), OutcomeSplit>, ClickError> {
         self.prove_prefix(prefix)?;
+        let goals = self.goals.enter(step);
         let Self {
             partitioner,
             facts,
@@ -535,6 +570,7 @@ impl OutcomeBlock<'_, '_> {
             } => partition_outcome_if(
                 partitioner,
                 &OutcomeCase {
+                    goals,
                     scope,
                     lexical_bindings,
                     occurrence,
@@ -553,6 +589,7 @@ impl OutcomeBlock<'_, '_> {
             PostExecutionTactic::Match { source, arms, .. } => partition_outcome_match(
                 partitioner,
                 &OutcomeMatch {
+                    goals,
                     scope,
                     lexical_bindings,
                     occurrence,
@@ -577,12 +614,15 @@ impl OutcomeBlock<'_, '_> {
 fn partition_outcome_block(
     partitioner: &mut OutcomePartitioner<'_>,
     cursor: OutcomeCursor<'_>,
+    goals: ReturnGoals,
     authority: &PureFactStore,
     query: &PureFactStore,
     facts: &mut Vec<Proposition>,
     evidence: OutcomeEvidence,
 ) -> Result<ArmResult<(), OutcomeEvidenceFork>, ClickError> {
     let mut block = OutcomeBlock {
+        destination: None,
+        goals,
         partitioner,
         facts,
         authority: authority.clone(),
@@ -598,7 +638,13 @@ fn partition_outcome_block(
         OutcomeBlock::join,
         |block, step, scope, prefix| block.fork(step, scope, prefix),
     )?;
-    Ok(complete_partition(block, checked))
+    let mut result = complete_partition(block, checked);
+    if let Some(owner) = goals.current
+        && partitioner.pending_interfaces.remove(&owner)
+    {
+        result.continuation = Some(());
+    }
+    Ok(result)
 }
 
 // Build the leaf and its retained stores after descent. The temporary
@@ -614,6 +660,8 @@ fn complete_partition(
         query,
         evidence,
         mut sequence,
+        destination,
+        ..
     } = block;
     let checked = if checked.evidence.is_none() && query.holds_false() {
         ArmResult::continuing((), None).refute()
@@ -621,13 +669,11 @@ fn complete_partition(
         checked
     };
     let terminal = checked.continuation.is_none();
+    let completed = checked.departures.finished.then_some(destination).flatten();
     let mut result = checked.map(|split| {
         if let Some(split) = split {
-            if terminal {
-                for leaf in &mut partitioner.leaves[split.start..] {
-                    leaf.visit = OutcomeVisit::Departed;
-                }
-            }
+            // The children classified their own leaves, including any
+            // exits that bypass this split for an enclosing interface.
             return split.fork;
         }
         partitioner.leaves.push(OutcomeLeaf {
@@ -636,7 +682,12 @@ fn complete_partition(
             authority,
             query,
             visit: if terminal {
-                OutcomeVisit::Departed
+                if let Some(owner) = completed {
+                    partitioner.pending_interfaces.insert(owner);
+                    OutcomeVisit::Interface(owner)
+                } else {
+                    OutcomeVisit::Departed
+                }
             } else {
                 OutcomeVisit::Continuing
             },
@@ -708,14 +759,20 @@ fn partition_outcome_if(
             .branch_decisions
             .return_sites
             .push(ReturnEdge::Arm(node.occurrence, usize::from(!value)));
-        return partition_outcome_block(
+        let checked = partition_outcome_block(
             partitioner,
             outcome_cursor(node.arms[usize::from(!value)], node.scope),
+            node.goals,
             authority,
             query,
             facts,
             outcome_evidence,
-        );
+        )?;
+        return Ok(if node.execution_route.is_none() {
+            checked.excluding_sibling()
+        } else {
+            checked
+        });
     }
     let bindings = outcome_evidence.bindings_at(node.scope, node.lexical_bindings);
     let lowered = (partitioner.lower)(node.condition, facts, bindings)?;
@@ -781,7 +838,8 @@ fn partition_outcome_if(
             facts,
             outcome_evidence,
             None,
-        );
+        )
+        .map(ArmResult::excluding_sibling);
     }
     let coverage = prepare_outcome_coverage(
         partitioner,
@@ -2984,9 +3042,9 @@ impl<'a> Proof<'a> {
             .cloned()
     }
 
-    pub(in crate::surface::proof) fn other_return_arm_rejoined(&self, site: usize) -> bool {
+    pub(in crate::surface::proof) fn return_continuation_resolved(&self, site: usize) -> bool {
         self.focused_outcome_data()
-            .is_some_and(|data| data.branch_decisions.rejoined.contains(&site))
+            .is_some_and(|data| data.branch_decisions.resolved.contains(&site))
     }
 
     pub(in crate::surface::proof) fn checked_return_join(
@@ -3404,6 +3462,7 @@ mod outcome_case_tests {
                     joining: false,
                     base: 0,
                     leaves: vec![],
+                    pending_interfaces: Default::default(),
                     coverage: Default::default(),
                     prepare: &|_, _, _, _, _| unreachable!(),
                     lower: &|condition, _, _| {

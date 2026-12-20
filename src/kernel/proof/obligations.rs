@@ -155,11 +155,12 @@ impl<S, O> DerefMut for PropositionObligation<S, O> {
 /// Identity of one producer-owned execution outcome. Proposition scopes
 /// retain it even when they allocate their own local proof branch IDs.
 #[derive(Clone)]
-pub struct OutcomeIdentity(Arc<()>);
+pub struct OutcomeIdentity(Arc<Option<(usize, crate::kernel::FunctionExecutionCandidate)>>);
 impl OutcomeIdentity {
     pub fn fresh() -> Self {
-        Self(Arc::new(()))
+        Self(Arc::new(None))
     }
+
     pub fn same_as(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
@@ -175,6 +176,67 @@ pub struct OutcomeProofCore {
     pub state: SharedValue<ExecutionState>,
     pub is_exceptional: bool,
     pub effect_facts: OutcomeExecutionFacts,
+}
+
+impl OutcomeProofCore {
+    /// A logical split checks proofs on a specific candidate before the
+    /// contract publishes it. Construct the cursor and its identity together.
+    pub fn continuing(
+        index: usize,
+        candidate: &crate::kernel::FunctionExecutionCandidate,
+    ) -> Option<Self> {
+        use crate::kernel::FunctionOutcome;
+        let (result, state, is_exceptional) = match candidate.outcome() {
+            FunctionOutcome::Return { value, state } => (value, state, false),
+            FunctionOutcome::Throw { value, state } => (value, state, true),
+            _ => return None,
+        };
+        Some(Self {
+            publication: None,
+            identity: OutcomeIdentity(Arc::new(Some((index, candidate.clone())))),
+            store_consequences_available: false,
+            result: result.clone(),
+            state: (**state).clone().into(),
+            is_exceptional,
+            effect_facts: OutcomeExecutionFacts::merging(
+                candidate.facts().clone(),
+                candidate.effect_facts().clone(),
+            ),
+        })
+    }
+
+    pub(super) fn selects(
+        &self,
+        index: usize,
+        candidate: &crate::kernel::FunctionExecutionCandidate,
+    ) -> bool {
+        matches!(self.identity.0.as_ref(), Some((selected, original))
+            if *selected == index && original.shares_record_with(candidate))
+    }
+
+    /// Resource presentation can change during a proof. The outcome
+    /// kind, result and underlying program state must still agree.
+    pub(super) fn matches_program_state(
+        &self,
+        candidate: &crate::kernel::FunctionOutcome,
+        assumptions: &crate::kernel::PureFactContext,
+    ) -> bool {
+        use crate::kernel::FunctionOutcome;
+        let (value, state, exceptional) = match candidate {
+            FunctionOutcome::Return { value, state } => (value, state, false),
+            FunctionOutcome::Throw { value, state } => (value, state, true),
+            _ => return false,
+        };
+        self.is_exceptional == exceptional
+            && value == &self.result
+            && self.state.locals() == state.locals()
+            && self.state.aggregate_destination == state.aggregate_destination
+            && crate::kernel::api::contract_certification::memories_definitionally_equal(
+                self.state.memory(),
+                state.memory(),
+                assumptions,
+            )
+    }
 }
 
 /// A checked outcome's facts and then the effects they do not repeat, as one

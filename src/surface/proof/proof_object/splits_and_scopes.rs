@@ -8,14 +8,15 @@ pub(in crate::surface::proof) struct CheckedBothSurfaceChild {
 }
 
 impl<'a> Proof<'a> {
-    /// The interface certificate already includes the contradiction.
-    /// Retire the enclosing goal on that evidence without recording a
-    /// second close after the arm's own closer.
-    pub(in crate::surface::proof) fn retire_refuted_interface(self) -> Result<Self, ClickError> {
-        if self.facts().holds_false() {
-            return Ok(self.with_kernel_state(self.apply_close_by_fact()?));
+    /// The arm's checked facts already include the contradiction. Retire
+    /// its proposition on that evidence without adding a written close.
+    pub(in crate::surface::proof) fn retire_refuted_proposition(
+        &mut self,
+    ) -> Result<(), ClickError> {
+        if self.goal().is_some() {
+            *self = self.with_kernel_state(self.apply_close_by_fact()?);
         }
-        Ok(self)
+        Ok(())
     }
 
     /// Run one resource step on the outcome borrowed by this proposition.

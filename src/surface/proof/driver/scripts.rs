@@ -65,6 +65,10 @@ fn retain_proposition_arm<'a>(
 ) -> Result<ArmResult<ReturnJoinFacts, ()>, ClickError> {
     let result = arm.map(|proof| *cursor = proof);
     let result = if result.continuation.is_some() && cursor.facts().holds_false() {
+        // A fixed-state fact block (for example, loop otherwise) has no
+        // proposition to close. In a proposition proof the kernel must also
+        // discharge this child, so it cannot resurrect the parent at join.
+        cursor.retire_refuted_proposition()?;
         result.refute()
     } else {
         result
@@ -547,12 +551,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         };
         if let Some(scope) = scope {
             let (proof, _) = Self::join_interface(scope, done, pending, progress)?;
-            let checked = ArmResult::continuing((), proof.retire_refuted_interface()?);
-            return Ok(if checked.evidence.focused_discharged() {
-                checked.refute()
-            } else {
-                checked
-            });
+            return Ok(ArmResult::continuing((), proof));
         }
         let proof = done.or(pending).ok_or_else(|| {
             self.proof

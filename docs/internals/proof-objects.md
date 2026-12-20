@@ -534,9 +534,12 @@ A lexical `with` inherits the surrounding suffix. Its restoration and
 the implicit closer do not count as written continuations. A nested
 arm starts its own sequence.
 
-A written continuation needs a surviving arm. The interpreter records
-a mixed split's surviving edge by source occurrence when that split
-completes. A private sibling checks that entry directly. For example, a
+Only surviving arms enter the continuation. If checked facts rule out
+the last possible successor of a privately finishing arm, the split skips
+its continuation. An explicit finish in every arm with no refutations
+still makes a written continuation an error. The interpreter records
+these decisions by source occurrence when the split completes. A
+private sibling checks that entry directly. For example, a
 later `match` can prove every case impossible after an earlier `if` has
 rejoined. That proof reached the continuation of the `if` and cannot
 reach a continuation of the `match`.
@@ -560,17 +563,32 @@ The checker does not inspect the arms to choose a proposition proof.
 Expansion keeps a bare `if` bare, with no extra goal for each arm to close.
 While the arm owes an `ensuring` clause, proposition steps target its facts.
 At `finish()` the checker retains the evidence for the prefix and the stack
-continues with the contract goal. Later resource operations cannot change
-which goal an earlier step saw. An arm that rejoins checks the interface
-before its continuation runs. A resource operation returns control to
-the outcome checker at its own source position. The next goal-directed
-step can resume work on the interface. A nested private exit reuses the
+continues with the nearest enclosing active interface. If there is none,
+the path leaves for its own contract proof. A local completion contributes
+facts and restored resources directly to the enclosing join. Siblings that
+reach the inner continuation still check that continuation once. Later
+resource operations cannot change which goal an earlier step saw. An arm
+that rejoins checks the interface before its continuation runs. A resource
+operation returns control to the outcome checker at its own source
+position. The next goal-directed step can resume work on the interface. A nested private exit reuses the
 evidence already checked for its shared prefix.
 
 A returned `with` is a lexical scope. Both partitioning and arm checking
 use the sequence stack to enter the body and register its restoration.
 The scope introduces no goal, so a nested `finish()` leaves the same join
-it would outside the scope.
+it would outside the scope. The stack shares its prefix across splits.
+A path completing a local interface restores only the scopes it entered
+inside that interface.
+
+When a user tactic runs on a joining arm before contract publication,
+the outcome cursor retains the checked candidate and its path index.
+The kernel checks that identity, the outcome kind, the result and the
+program state before applying the tactic rule. A joining path must
+restore its resources. A new read view backed by the same retained owner
+is redundant. A borrow-bound view is still a distinct permission.
+The path retains the names of checked tactic calls for termination even
+when the join leaves their local exchanges behind. Finalization visits
+each shared dependency once.
 
 When a fork needs a prefix, the partitioner checks resource operations in
 source order. Inside `with(r)`, a binding from `unfold(s)` therefore sees

@@ -819,10 +819,21 @@ goal on its own. The tactics after `finish()` in the arm prove that goal.
 The path leaves the join, so it owes no `ensuring` assertions for the
 split it leaves. Facts established only on that path stay local.
 
-In a function proof the remaining steps can run to return and prove the
-postconditions. In `maintain` they can finish an iteration. In a theorem or
-`have` they prove the enclosing proposition. A `with` scope restores its
-resource on exit and introduces no goal.
+The nearest active goal wins. In a theorem or `have` this can be the
+enclosing proposition. After return or throw, a nested `finish()` inside
+an arm already proving an outer `ensuring` must establish that outer
+interface. It still owes every fact and resource at that outer join.
+A `with` scope restores its resource on exit and introduces no goal.
+
+While execution can still change the program state, `ensuring` describes
+the future join. The remaining steps can run to return and prove the
+postconditions, or finish an iteration in `maintain`. See the
+[nested example](https://github.com/clicklang/click/blob/master/mdtests/finish_establishes_the_enclosing_interface.md).
+
+The continuation runs only on the surviving arms. If a checked fact
+rules out the last arm that could continue, the checker skips the
+continuation. If all arms explicitly finish and none is ruled out,
+remove the unreachable continuation or let an arm rejoin.
 
 Write `finish();` once in the arm. To continue at the join, omit it and
 establish the join assertions instead. For examples see
@@ -3269,7 +3280,10 @@ They can rejoin with or without `ensuring`
 (`mdtests/partial_join_return_resource_refutation.md`).
 
 After execution, arms that establish facts over the same outcome state can
-rejoin. An arm can use local bindings from `obtain` to prove those facts.
+rejoin. A user-defined tactic can run on a returned or thrown arm. It
+must establish its call requirements, and the arm must restore its
+resources before rejoining. An arm can use local bindings from `obtain`
+to prove its facts.
 The bindings themselves end at the arm. This also applies to `cases` and
 `match` (`mdtests/return_joins_keep_arm_witnesses_local.md`). Arms can
 also use `finish()` to prove all outstanding claims separately

@@ -1341,8 +1341,8 @@ pub(in crate::surface::proof) enum ReturnEdge {
 struct ExecutionBranchDecisions {
     return_sites: PersistentSequence<ReturnEdge>,
     checked_joins: PersistentMap<usize, Arc<CheckedReturnJoin>>,
-    /// Shared successors that a private path's siblings actually reached.
-    rejoined: crate::persistent::PersistentSet<usize>,
+    /// Shared successors that other arms reached or checked facts eliminated.
+    resolved: crate::persistent::PersistentSet<usize>,
     opened_scopes: PersistentMap<usize, ReturnScopeEvidence>,
     sequence_steps: PersistentMap<usize, Arc<ReturnStepEvidence>>,
     sequence_locals: Option<Arc<ProofLocals>>,
