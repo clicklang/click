@@ -1998,7 +1998,7 @@ pub(in crate::surface) fn scalar_field_places(
         places: &mut Vec<FieldPlace>,
     ) {
         for (name, field) in layout.fields() {
-            if field.union_name().is_some() || field.is_long_double() {
+            if field.interface_type().union_name().is_some() || field.is_long_double() {
                 continue;
             }
             // A symbolic layout's fields are at `offsetof` terms, which
@@ -7721,7 +7721,7 @@ enum ContractSegmentSurface {
         /// How the contract spelled the struct the field belongs to, when the
         /// parse had it. A base reached through a link reads as `old->left`
         /// there, which is what the user wrote; the lowered `ProgramExpression` for
-        /// the same place reads as `load<int32*>(old)`, which is not.
+        /// the same place names a typed load at a byte offset.
         base: Option<Box<SyntaxTerm>>,
         name: String,
         /// A field's declared type, before projecting an inline array's
@@ -7870,11 +7870,19 @@ impl ContractSegment {
         self.stored_element_width()
     }
 
+    /// Project the declared field to the cells a memory range covers.
+    /// A union is opaque byte storage. Naming its storage permits no
+    /// particular member read.
+    fn field_storage_type(ty: ProgramType) -> ProgramType {
+        match ty {
+            ProgramType::Union(_) => ProgramType::UInt8,
+            _ => ty.without_array_bounds(),
+        }
+    }
+
     pub(crate) fn field_element_type(&self) -> Option<ProgramType> {
         match &self.surface {
-            ContractSegmentSurface::Field { ty, .. } => {
-                ty.map(|ty| ty.array_leaf_type().unwrap_or(ty))
-            }
+            ContractSegmentSurface::Field { ty, .. } => ty.map(Self::field_storage_type),
             _ => None,
         }
     }

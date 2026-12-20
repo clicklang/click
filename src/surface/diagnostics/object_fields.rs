@@ -189,18 +189,16 @@ const MAX_NESTING: usize = 8;
 /// A scalar field's width, when its declared type is one: arrays, embedded
 /// aggregates and `long double` are not single cells a width can match.
 fn scalar_width(interface_type: InterfaceType, byte_width: u32, long_double: bool) -> Option<u32> {
-    let width = match interface_type {
-        InterfaceType::Bool
-        | InterfaceType::Char(_)
-        | InterfaceType::Int8
-        | InterfaceType::UInt8 => 1,
-        InterfaceType::Int16 | InterfaceType::UInt16 => 2,
-        InterfaceType::Int32 | InterfaceType::UInt32 | InterfaceType::Float32 => 4,
-        InterfaceType::Int64(_) | InterfaceType::UInt64(_) | InterfaceType::Float64 => 8,
-        _ if interface_type.is_thin_pointer() => 8,
-        _ => return None,
-    };
-    (!long_double && width == byte_width).then_some(width)
+    if long_double
+        || interface_type.is_aggregate()
+        || matches!(interface_type, InterfaceType::Parameter(_))
+    {
+        return None;
+    }
+    interface_type
+        .to_kernel_type()
+        .checked_byte_width()
+        .filter(|width| *width == byte_width)
 }
 
 fn collect_struct_fields(
@@ -225,7 +223,7 @@ fn collect_struct_fields(
         if field.array_shape().is_some() || field.array_element_width().is_some() {
             continue;
         }
-        if let Some(nested) = field.struct_name() {
+        if let Some(nested) = field.interface_type().struct_name() {
             if let Some(nested) = function.record_layout(nested) {
                 collect_struct_fields(
                     function,
@@ -236,7 +234,7 @@ fn collect_struct_fields(
                     depth + 1,
                 );
             }
-        } else if let Some(union) = field.union_name() {
+        } else if let Some(union) = field.interface_type().union_name() {
             if let Some(union) = function.unions().get(union) {
                 collect_union_fields(function, union, &format!("{path}."), offset, out, depth + 1);
             }
@@ -274,7 +272,7 @@ fn collect_union_fields(
         if field.array_shape().is_some() {
             continue;
         }
-        if let Some(nested) = field.struct_name() {
+        if let Some(nested) = field.interface_type().struct_name() {
             if let Some(nested) = function.record_layout(nested) {
                 collect_struct_fields(
                     function,
@@ -413,4 +411,37 @@ impl CapturedObjectFields {
     pub(in crate::surface) fn install(self) -> Self {
         Self(AMBIENT_OBJECT_FIELDS.replace(self.0))
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_recursive_pointer_field_names_its_own_slot() {
+    let function = syntax::parse_functions_for_source(
+        "struct node { int key; struct node *next; }; int f(struct node *p) { return p->key; }",
+        "links.c",
+    )
+    .unwrap()
+    .remove(0);
+    let mut fields = Vec::new();
+    collect_struct_fields(
+        &function,
+        function.record_layout("node").unwrap(),
+        "",
+        0,
+        &mut fields,
+        0,
+    );
+    fields.sort_by_key(|field| field.offset);
+    let slots = fields
+        .iter()
+        .map(|field| {
+            (
+                field.path.as_str(),
+                field.offset,
+                field.width,
+                field.pointer,
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(slots, [("key", 0, 4, false), ("next", 8, 8, true)]);
 }

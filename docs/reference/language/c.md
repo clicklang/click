@@ -620,6 +620,13 @@ qualification, and that qualification governs writes through it
 Click does not refuse a conversion that adds a deeper qualifier, although C
 requires a cast for one.
 
+An array parameter adjusts to a pointer to its first element. For example,
+`struct node *children[2]` has type `struct node **`, and
+`struct node *const children[2]` makes the slots read-only. Click rejects
+`const struct node *children[2]` because adjustment would push the qualifier
+beyond the first pointer level.
+
+<!-- verified-example: mdtests/array_of_node_pointers.md -->
 <!-- verified-example: mdtests/const_callback_return.md -->
 <!-- verified-example: mdtests/const_callback_contract.md -->
 <!-- verified-example: mdtests/const_callback_field.md -->

@@ -3677,7 +3677,7 @@ fn elaborate_range_type(
     // A plain range over a matrix counts its contiguous cells. The
     // surface name can retain a row even when the executable range has
     // already projected the address for a flattened access.
-    let element_type = element_type.array_leaf_type().unwrap_or(element_type);
+    let element_type = element_type.without_array_bounds();
     let cell = element_type.is_thin_pointer()
         || matches!(
             element_type,

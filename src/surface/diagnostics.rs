@@ -6109,12 +6109,7 @@ pub(super) fn diagnostic_parameter_element_width(
                 .expect("slice")
                 .byte_width(),
         ),
-        ty => i64::from(
-            ty.array_leaf_type()
-                .unwrap_or(ty)
-                .to_kernel_type()
-                .byte_width(),
-        ),
+        ty => i64::from(ty.without_array_bounds().to_kernel_type().byte_width()),
     }
 }
 

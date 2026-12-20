@@ -7527,11 +7527,9 @@ impl Parser {
                 )?;
                 continue;
             }
-            if field.union_name().is_some()
-                || (field.struct_name().is_some() && !field.interface_type().is_thin_pointer())
-                || !matches!(
-                    field.interface_type(),
-                    InterfaceType::Int8 | InterfaceType::Int16
+            if !matches!(
+                field.interface_type(),
+                InterfaceType::Int8 | InterfaceType::Int16
                         | InterfaceType::Int32
                         | InterfaceType::Char(_)
                         | InterfaceType::UInt8
@@ -7544,8 +7542,7 @@ impl Parser {
                         | InterfaceType::Array(..) | InterfaceType::Pointer(_)
                         // A generic Rust struct's field of a type parameter.
                         | InterfaceType::Parameter(_)
-                )
-            {
+            ) {
                 return Err(self.error(format!(
                     "struct-by-value currently supports modeled integer and floating-point fields, fixed scalar arrays, fixed-dimensional embedded-struct arrays, data-pointer fields, function-pointer fields, embedded struct fields, and named union fields; `struct {struct_name}` contains an unsupported field shape"
                 )));
@@ -7753,10 +7750,7 @@ impl Parser {
                 struct_array: false,
             });
         }
-        let struct_array = ty.interface_type.base_type().struct_name().is_some();
-        if struct_array && ty.interface_type.is_pointer() {
-            return Err(self.error("only arrays of struct values are supported"));
-        }
+        let struct_array = ty.interface_type.struct_name().is_some();
         self.position += 1;
         let length = match self.peek() {
             Some(Token::Number(length)) => {
@@ -7790,6 +7784,11 @@ impl Parser {
         length: Option<u32>,
     ) -> Result<ParsedParameterType, ClickError> {
         let element = parsed_type.interface_type;
+        if parsed_type.pointee_constant && element.is_pointer() {
+            return Err(self.error(
+                "const qualification beyond the first pointer level in an array parameter is not supported",
+            ));
+        }
         if !element.is_object_pointer()
             && crate::kernel::MachineIntegerType::from_program_type(element.to_kernel_type())
                 .is_none()
@@ -7803,7 +7802,7 @@ impl Parser {
             ty: ParsedType {
                 interface_type: pointer_type,
                 constant: false,
-                pointee_constant: parsed_type.constant || parsed_type.pointee_constant,
+                pointee_constant: parsed_type.constant,
                 reference: false,
             },
             declared_bytes,
@@ -14010,17 +14009,6 @@ impl Parser {
                     && self.union_layouts.contains_key(base_union_name)
                 {
                     let field = self.resolve_union_field_metadata(base_union_name, &field_name)?;
-                    // Owning a union field covers its opaque storage in ABI byte units.
-                    // It does not authorize reading or copying a typed union value.
-                    let field = if field.interface_type.union_name().is_some() {
-                        ResolvedField {
-                            interface_type: InterfaceType::UInt8,
-                            byte_width: 1,
-                            ..field
-                        }
-                    } else {
-                        field
-                    };
                     self.validate_field_place(&field)?;
                     let segment = Self::field_segment_from_metadata(
                         base,
@@ -14035,8 +14023,11 @@ impl Parser {
                 {
                     let field =
                         self.resolve_struct_field_metadata(base_struct_name, &field_name)?;
-                    if field.interface_type.base_type().struct_name().is_some()
-                        && !field.interface_type.is_thin_pointer()
+                    if field
+                        .interface_type
+                        .without_array_bounds()
+                        .struct_name()
+                        .is_some()
                     {
                         if !allow_aggregates {
                             return Err(self.error(
@@ -14050,17 +14041,6 @@ impl Parser {
                             &field,
                         );
                     }
-                    // Owning a union field covers its opaque storage in ABI byte units.
-                    // It does not authorize reading or copying a typed union value.
-                    let field = if field.interface_type.union_name().is_some() {
-                        ResolvedField {
-                            interface_type: InterfaceType::UInt8,
-                            byte_width: 1,
-                            ..field
-                        }
-                    } else {
-                        field
-                    };
                     self.validate_field_place(&field)?;
                     let segment = Self::field_segment_from_metadata(
                         base,
@@ -14623,7 +14603,7 @@ impl Parser {
         field_name: &str,
         field: &ResolvedField,
     ) -> Result<Vec<ContractSegment>, ClickError> {
-        let Some(struct_name) = field.interface_type.base_type().struct_name() else {
+        let Some(struct_name) = field.interface_type.without_array_bounds().struct_name() else {
             return Err(self.error(format!(
                 "aggregate field `{field_name}` has no embedded struct layout"
             )));
@@ -14688,11 +14668,7 @@ impl Parser {
         for (field_name, _field) in fields {
             let resolved = self.resolve_struct_field_metadata(struct_name, field_name)?;
             let full_name = format!("{name_prefix}.{field_name}");
-            if let Some(nested_name) = resolved
-                .interface_type
-                .base_type()
-                .struct_name()
-                .filter(|_| !resolved.interface_type.is_thin_pointer())
+            if let Some(nested_name) = resolved.interface_type.without_array_bounds().struct_name()
             {
                 if resolved.array_element_width().is_some() {
                     self.append_aggregate_array_leaf_segments(
@@ -14853,7 +14829,8 @@ impl Parser {
                 },
             };
         }
-        let element_width = field.interface_type.to_kernel_type().byte_width();
+        let element_width =
+            ContractSegment::field_storage_type(field.interface_type.to_kernel_type()).byte_width();
         let Some(offset_bytes) = field.offset_bytes() else {
             // A symbolic layout's field, at its `offsetof`. A value of an
             // abstract type is the bytes of its extent, as a dereference of
@@ -15090,8 +15067,8 @@ impl Parser {
         let mut field_names = Vec::new();
         for (field_name, field) in layout.fields_in_order() {
             field_names.push(field_name.to_string());
-            if field.array_element_width().is_some()
-                || field.union_name().is_some()
+            if field.interface_type().array_length().is_some()
+                || field.interface_type().union_name().is_some()
                 || field.is_long_double()
             {
                 return Err(self.error(format!(
@@ -15584,13 +15561,20 @@ impl Parser {
                 self.error("arrays of embedded structs require an index before a resource segment")
             );
         }
-        if matches!(
-            field.interface_type,
-            InterfaceType::Struct(_) | InterfaceType::Union(_)
-        ) {
-            return Err(self.error(
-                "aggregate struct and union field places are not supported; name a leaf field instead",
-            ));
+        if field.interface_type.struct_name().is_some() {
+            return Err(self.error("a struct field needs a leaf field place"));
+        }
+        if field.interface_type.union_name().is_some() {
+            // The union occupies the slot as opaque bytes. Its nominal type
+            // has no scalar width and cannot be grouped with scalar fields.
+            if field
+                .slot_end_bytes
+                .checked_sub(offset_bytes)
+                .is_none_or(|slot| slot < field.byte_width)
+            {
+                return Err(self.error("union field has an invalid resource size"));
+            }
+            return Ok(());
         }
         if let Some(element) = field.interface_type.array_leaf_type() {
             let width = element.abi_size_bytes();
@@ -19784,12 +19768,8 @@ fn lowered_field_expression(
     }
 }
 
-/// The key under which the struct-parameter map records that a parameter is
-/// a `struct T**`. It is not an identifier, so no name lookup finds it.
 fn field_has_direct_memory_place(field: &ResolvedField) -> bool {
-    if field.interface_type.base_type().struct_name().is_some()
-        || field.interface_type.base_type().union_name().is_some()
-    {
+    if field.interface_type.without_array_bounds().is_aggregate() {
         return false;
     }
     matches!(

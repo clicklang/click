@@ -853,7 +853,7 @@ pub(in crate::surface) fn visit_struct_object_cells(
     for field in layout
         .fields()
         .values()
-        .filter(|field| field.union_name().is_some())
+        .filter(|field| field.interface_type().union_name().is_some())
     {
         memory = visit_typed_cells(
             element_pointer.offset_by_bytes(field.offset_bytes()),

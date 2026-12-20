@@ -3623,6 +3623,35 @@ fn own_memory_context(
 }
 
 #[test]
+fn pointer_arrays_adjust_the_slot_qualification_only() {
+    let source = "struct node { int key; }; void f(struct node *const children[2]) { children[1]->key = 42; }";
+    let function = syntax::parse_functions(source).unwrap().remove(0);
+    let parameter = &function.parameters()[0];
+    assert!(parameter.pointee_is_constant());
+    assert_eq!(
+        parameter.interface_type(),
+        crate::languages::interface::InterfaceType::struct_type("node")
+            .ptr()
+            .ptr()
+    );
+
+    let write_slot = source.replace("children[1]->key = 42", "children[1] = children[0]");
+    assert!(
+        syntax::parse_functions(&write_slot)
+            .unwrap_err()
+            .message()
+            .contains("const")
+    );
+    let deeper = source.replace("struct node *const children", "const struct node *children");
+    assert!(
+        syntax::parse_functions(&deeper)
+            .unwrap_err()
+            .message()
+            .contains("const qualification beyond")
+    );
+}
+
+#[test]
 fn c_array_parameter_syntax_lowers_to_pointer_parameter() {
     let function = syntax::parse_function(
         r#"

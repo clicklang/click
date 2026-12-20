@@ -538,7 +538,7 @@ impl CGlobalArray {
 
     /// Type of one storage cell, after linearizing all dimensions.
     pub fn element_type(&self) -> InterfaceType {
-        self.row_type.array_leaf_type().unwrap_or(self.row_type)
+        self.row_type.without_array_bounds()
     }
 
     pub(crate) fn row_type(&self) -> InterfaceType {
@@ -3716,7 +3716,7 @@ impl InterfaceType {
     /// record's definition supplies its full class at the declaration.
     pub fn access_class(self) -> Option<crate::kernel::effective_type::CAccessClass> {
         use crate::kernel::effective_type::{CAccessClass, CPointeeBase, CScalarClass};
-        let mut base_type = self.array_leaf_type().unwrap_or(self);
+        let mut base_type = self.without_array_bounds();
         let mut depth = 0usize;
         while let Some(target) = base_type.pointee() {
             base_type = target;
@@ -6412,7 +6412,7 @@ fn add_member_class(
     match (base.struct_name(), base.union_name()) {
         (Some(name), _)
             if matches!(
-                interface_type.array_leaf_type().unwrap_or(interface_type),
+                interface_type.without_array_bounds(),
                 InterfaceType::Struct(_)
             ) =>
         {
@@ -6459,7 +6459,7 @@ fn struct_pointer_class(
     interface_type: InterfaceType,
     base: crate::kernel::effective_type::CPointeeBase,
 ) -> Option<crate::kernel::effective_type::CAccessClass> {
-    let mut ty = interface_type.array_leaf_type().unwrap_or(interface_type);
+    let mut ty = interface_type.without_array_bounds();
     if !ty.is_object_pointer() {
         return None;
     }
@@ -9871,20 +9871,17 @@ impl Parser {
             // A parameter of array type, written `int values[3]` or through
             // a typedef, `triple values`, is adjusted to a pointer to its
             // element (C11 6.7.6.3p7).
-            let typedef_array = parsed_type.interface_type.array_length().is_some();
-            let array_parameter = self.peek() == Some(&Token::LBracket) || typedef_array;
-            let interface_type = if typedef_array {
-                let element = parsed_type
-                    .interface_type
-                    .array_element_type()
-                    .expect("an array type has an element type");
-                self.array_parameter_pointer(element)?
-            } else {
-                struct_value_layout
-                    .as_ref()
-                    .map(record_value_type)
-                    .unwrap_or(self.parse_parameter_array_suffix(parsed_type.interface_type)?)
-            };
+            let adjusted = self.parse_parameter_array_suffix(&parsed_type)?;
+            let array_parameter = adjusted.is_some();
+            let (interface_type, pointee_constant) = adjusted.unwrap_or_else(|| {
+                (
+                    struct_value_layout
+                        .as_ref()
+                        .map(record_value_type)
+                        .unwrap_or(parsed_type.interface_type),
+                    parsed_type.pointee_constant,
+                )
+            });
             if parsed_type.interface_type.union_name().is_some() && array_parameter {
                 return Err(self.error_here("arrays of union parameters are not supported yet"));
             }
@@ -9897,8 +9894,6 @@ impl Parser {
                 self.volatile_locals.insert(kernel_name.clone());
             }
             let object_constant = parsed_type.is_constant && !array_parameter;
-            let pointee_constant =
-                parsed_type.pointee_constant || (parsed_type.is_constant && array_parameter);
             self.variable_types
                 .insert(kernel_name.clone(), interface_type);
             if object_constant {
@@ -9910,61 +9905,28 @@ impl Parser {
             if pointee_volatile {
                 self.variable_pointee_volatiles.insert(kernel_name.clone());
             }
-            let struct_name = parsed_type.interface_type.base_type().struct_name();
-            if let Some(struct_name_value) = struct_name {
-                if interface_type != parsed_type.interface_type && !struct_array && !struct_value {
-                    return Err(
-                        self.error_here("array parameters of struct type are not supported")
-                    );
-                }
-                if struct_value {
-                    parameters.push(ImportedParameter {
-                        interface_type,
-                        name: kernel_name,
-                        volatile: object_volatile,
-                        pointee_volatile,
-                        constant: object_constant,
-                        pointee_constant,
-                        reference: false,
-                        struct_layout: struct_value_layout,
-                        pointee_struct_class: None,
-                        fixed_reference_bounds: None,
-                    });
-                    if self.peek() != Some(&Token::Comma) {
-                        return Ok(parameters);
-                    }
-                    self.position += 1;
-                    continue;
-                }
-                if struct_array {
-                    let layout = self
-                        .structs
-                        .get(struct_name_value)
+            // C adjusts an array parameter once. A node *children[N]
+            // parameter is a pointer to pointer slots, never an array of nodes.
+            let struct_layout = if struct_array {
+                let tag = parsed_type
+                    .interface_type
+                    .struct_name()
+                    .expect("struct array");
+                Some(
+                    self.structs
+                        .get(tag)
                         .ok_or_else(|| {
-                            self.error_here(format!(
-                                "unknown struct declaration `{struct_name_value}`"
-                            ))
+                            self.error_here(format!("unknown struct declaration `{tag}`"))
                         })?
-                        .clone();
-                    parameters.push(ImportedParameter {
-                        interface_type,
-                        name: kernel_name,
-                        volatile: object_volatile,
-                        pointee_volatile,
-                        constant: object_constant,
-                        pointee_constant,
-                        reference: false,
-                        struct_layout: Some(layout),
-                        pointee_struct_class: None,
-                        fixed_reference_bounds: None,
-                    });
-                    if self.peek() != Some(&Token::Comma) {
-                        return Ok(parameters);
-                    }
-                    self.position += 1;
-                    continue;
-                }
-            }
+                        .clone(),
+                )
+            } else {
+                struct_value_layout.or_else(|| self.pointee_record_layout(interface_type))
+            };
+            let struct_name = interface_type
+                .base_type()
+                .struct_name()
+                .filter(|_| !struct_array && !struct_value);
             parameters.push(ImportedParameter {
                 interface_type,
                 name: kernel_name,
@@ -9974,7 +9936,7 @@ impl Parser {
                 constant: object_constant,
                 pointee_constant,
                 reference: false,
-                struct_layout: self.pointee_record_layout(interface_type),
+                struct_layout,
                 pointee_struct_class: struct_name
                     .and_then(|name| {
                         struct_pointer_class(
@@ -10452,23 +10414,17 @@ impl Parser {
                     return Err(self
                         .error_here("`void` must be the sole unnamed function-pointer parameter"));
                 }
-                let parameter_type =
-                    self.parse_parameter_array_suffix(parsed_type.interface_type)?;
-                if parsed_type
-                    .interface_type
-                    .base_type()
-                    .struct_name()
-                    .is_some()
+                let adjusted = self.parse_parameter_array_suffix(&parsed_type)?;
+                let (parameter_type, pointee_constant) =
+                    adjusted.unwrap_or((parsed_type.interface_type, parsed_type.pointee_constant));
+                if adjusted.is_none()
                     && matches!(parsed_type.interface_type, InterfaceType::Struct(_))
                 {
                     return Err(
                         self.error_here("function-pointer parameters cannot pass structs by value")
                     );
                 }
-                parameters.push(CallbackParameter::new(
-                    parameter_type,
-                    parsed_type.pointee_constant,
-                ));
+                parameters.push(CallbackParameter::new(parameter_type, pointee_constant));
                 if matches!(self.peek(), Some(Token::Ident(_))) {
                     self.position += 1;
                 }
@@ -10589,34 +10545,37 @@ impl Parser {
         })
     }
 
+    /// C adjusts an array parameter to a pointer to its first element.
+    /// Only the element's own const qualifier can qualify that pointer's
+    /// immediate pointee. A qualifier on *its* pointee cannot be moved up.
     fn parse_parameter_array_suffix(
         &mut self,
-        interface_type: InterfaceType,
-    ) -> Result<InterfaceType, CSyntaxError> {
-        if self.peek() != Some(&Token::LBracket) {
-            return Ok(interface_type);
-        }
-        let pointer_type = self.array_parameter_pointer(interface_type)?;
-        self.position += 1;
-        if matches!(self.peek(), Some(Token::Number(_))) {
+        ty: &ParsedType,
+    ) -> Result<Option<(InterfaceType, bool)>, CSyntaxError> {
+        let element = if let Some(element) = ty.interface_type.array_element_type() {
+            element
+        } else if self.peek() == Some(&Token::LBracket) {
             self.position += 1;
+            if matches!(self.peek(), Some(Token::Number(_))) {
+                self.position += 1;
+            }
+            self.expect(Token::RBracket)?;
+            ty.interface_type
+        } else {
+            return Ok(None);
+        };
+        if ty.pointee_constant && element.is_pointer() {
+            return Err(self.error_here(
+                "const qualification beyond the first pointer level in an array parameter is not supported",
+            ));
         }
-        self.expect(Token::RBracket)?;
-        Ok(pointer_type)
-    }
-
-    /// The pointer type an array parameter of `element`s is adjusted to.
-    fn array_parameter_pointer(
-        &self,
-        element: InterfaceType,
-    ) -> Result<InterfaceType, CSyntaxError> {
         if is_arithmetic_type(element)
             || element.is_object_pointer()
             || matches!(element, InterfaceType::Struct(_))
         {
-            Ok(element.ptr())
+            Ok(Some((element.ptr(), ty.is_constant)))
         } else {
-            Err(self.error_here("only scalar and pointer array parameters are supported"))
+            Err(self.error_here("only scalar, pointer and struct array parameters are supported"))
         }
     }
 

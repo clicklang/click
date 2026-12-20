@@ -398,21 +398,25 @@ macro_rules! type_constructors {
                 Some(dimensions)
             }
 
-            /// Innermost element of an array, stopping at a pointer or record.
-            pub fn array_leaf_type(self) -> Option<Self> {
-                let mut ty = self.array_element_type()?;
-                while let Some(element) = ty.array_element_type() {
-                    ty = element;
+            /// Peel contiguous array bounds but never enter a pointer. Layout
+            /// and ownership inspect objects stored inline, so a field of
+            /// type `struct node *links[2]` ends at the pointer cells.
+            pub fn without_array_bounds(mut self) -> Self {
+                while let Self::Array(element, _) = self {
+                    self = element.get();
                 }
-                Some(ty)
+                self
+            }
+
+            pub fn array_leaf_type(self) -> Option<Self> {
+                Some(self.array_element_type()?.without_array_bounds())
             }
 
             /// The first subscript follows a pointer or an array. Further
             /// contiguous subscripts follow arrays only. In particular, T** must
             /// load a pointer before taking a second subscript.
             pub(crate) fn indexed_leaf_type(self) -> Option<Self> {
-                let element = self.subscript_type()?;
-                Some(element.array_leaf_type().unwrap_or(element))
+                Some(self.subscript_type()?.without_array_bounds())
             }
 
             /// Storage and row-major operations use the total number of

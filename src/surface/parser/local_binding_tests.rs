@@ -402,3 +402,27 @@ fn aggregate_return_storage_round_trips_the_full_frame_identity() {
         );
     }
 }
+
+#[test]
+fn an_opaque_union_field_keeps_its_declaration_and_owns_bytes() {
+    let function = syntax::parse_functions_for_source(
+        "union payload { int count; int *ptr; }; struct slot { int tag; union payload data; }; int f(struct slot *p) { return p->tag; }",
+        "payload.c",
+    ).unwrap().remove(0);
+    let mut parser = Parser::new("p->data").unwrap();
+    parser.struct_layouts.insert(
+        "slot".to_string(),
+        function.record_layout("slot").unwrap().clone(),
+    );
+    parser
+        .names
+        .program_parameter_types
+        .insert("p", InterfaceType::struct_type("slot").ptr());
+    let segment = parser.parse_current_contract_segment().unwrap();
+    assert!(
+        matches!(&segment.surface, ContractSegmentSurface::Field {ty: Some(ty), ..} if *ty == ProgramType::union_type("payload"))
+    );
+    assert_eq!(segment.scalar_field_value_bytes(), None);
+    assert_eq!(segment.cell_type(), Some(ProgramType::UInt8));
+    assert_eq!(segment.cell_width(), Some(1));
+}
