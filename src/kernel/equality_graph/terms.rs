@@ -438,7 +438,14 @@ impl Application {
             Self::Add(left, right) => Self::Add(classes.root(left), classes.root(right)),
             Self::Int32Add(left, right) => Self::Int32Add(classes.root(left), classes.root(right)),
             Self::Int32Binary(op, left, right) => {
-                Self::Int32Binary(op, classes.root(left), classes.root(right))
+                let (mut left, mut right) = (classes.root(left), classes.root(right));
+                // checked_word32_xor orders written atoms. Two equivalent
+                // reads can have opposite syntax order after a state change.
+                // Order their classes here, including after late merges.
+                if op == Int32Binary::BitwiseXor && left > right {
+                    std::mem::swap(&mut left, &mut right);
+                }
+                Self::Int32Binary(op, left, right)
             }
             Self::Int32Unary(op, value) => Self::Int32Unary(op, classes.root(value)),
             Self::Int32Scaled(value, width) => Self::Int32Scaled(classes.root(value), width),

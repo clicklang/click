@@ -5214,6 +5214,9 @@ fn caller_embedded_record_argument(
     while let ProgramExpression::Cast {
         expression,
         target_type: ProgramType::Pointer(interned!(ProgramType::Struct(target))),
+        integer_mode,
+        explicit_qualification,
+        pointee_volatile,
         ..
     } = root
     {
@@ -5224,7 +5227,10 @@ fn caller_embedded_record_argument(
             }
             parent => (parent, 0),
         };
-        projections.push((offset, target.name()));
+        let implicit_view = *integer_mode == crate::kernel::IntegerCastMode::PointerCoercion
+            && !explicit_qualification
+            && !pointee_volatile;
+        projections.push((offset, *target, implicit_view));
         root = parent;
     }
     if projections.is_empty() {
@@ -5251,9 +5257,17 @@ fn caller_embedded_record_argument(
     let source_root = crate::surface::lowering::contract_expression_as_program_expression(&result)
         .expect("declared object source is a program expression");
     let mut accumulated_offset = 0;
-    for (offset, target) in projections.into_iter().rev() {
+    for (offset, target, implicit_view) in projections.into_iter().rev() {
         crate::instrumentation::record_deterministic_work(1);
-        let name = layout.embedded_struct_field(offset, target)?;
+        // A Rust borrow and its reborrow can both view the same local.
+        // Only a change of nominal type at offset zero selects a child.
+        if implicit_view
+            && offset == 0
+            && layout.record_type() == Some(InterfaceType::Struct(target))
+        {
+            continue;
+        }
+        let name = layout.embedded_struct_field(offset, target.name())?;
         let field = layout.field(name).expect("indexed embedded field");
         let nominal = field.struct_name().expect("indexed embedded record");
         accumulated_offset += field.offset_bytes();
