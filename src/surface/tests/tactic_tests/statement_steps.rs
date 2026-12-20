@@ -1400,6 +1400,33 @@ void change(struct node *g, struct node *source, struct node *t) {
 #[path = "../../../scaling_tests/surface/tests/tactic_tests/statement_steps.rs"]
 mod scaling_tests;
 
+/// The result equation is a certified consequence of the call. It is
+/// unavailable when selecting the defined evaluation of its arguments.
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by statement_steps_batch_05")]
+fn call_argument_safety_does_not_require_the_callee_result() {
+    let source = r#"verifying "call.c";
+extern int32 get(int32 x, ...args) { ensures result == x; }
+int32 f(int32 x, int32 y) { ensures result == x; }
+by { step(); step(); close(); }"#;
+    for (arg, missing) in [("1 / y", "y != 0"), ("y + 1", "to_integer(y) + 1")] {
+        let c = format!(
+            "int32 get(int32 x, ...); int32 f(int32 x, int32 y) {{ return get(x, {arg}); }}"
+        );
+        let inputs = [("call.c", c.as_str())];
+        let check = || verify_c_sources(source, &inputs);
+        for result in [check(), crate::surface::without_implicit_solve(check)] {
+            let error = result.expect_err("the argument can have undefined behavior");
+            let report = error.report();
+            assert!(report.contains(missing), "{report}");
+            assert!(
+                !report.contains("unnamed") && !report.contains("internal error"),
+                "{report}"
+            );
+        }
+    }
+}
+
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by statement_steps_batch_05")]
 fn prepared_call_cannot_use_its_postcondition_to_prove_its_precondition() {
@@ -1499,6 +1526,7 @@ test_batches! {
         synthesizes_a_reassigned_pointer_parameter_at_entry,
     ],
     statement_steps_batch_05: [
+        call_argument_safety_does_not_require_the_callee_result,
         synthesizes_dynamically_indexed_pointer_offset_equality,
         prepared_call_cannot_use_its_postcondition_to_prove_its_precondition,
         prepared_call_refuses_an_unproved_omitted_requirement,

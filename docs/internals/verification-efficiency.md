@@ -1281,8 +1281,12 @@ arguments and no active memory borrows prepare once in
 `prepared_calls_collect_domains_and_write_bounds_once` checks one execution
 for an arithmetic argument and for an explicit memory write beside a live
 view as unrelated premises grow. It replays both expansions with implicit
-solving disabled. Address-taking, inline bodies and calls that transfer
-only composite resources with live views keep the bare probe.
+solving disabled. `prepared_variadic_call_checks_the_contract_once` checks
+a call with a cast and conditional string literals inside the argument list
+at 1, 4 and 16 unrelated premises. The driver inspects the fields of value
+constructors and both conditional arms. Loads, address-taking, inline
+bodies and calls that transfer only composite resources with live views
+keep the bare probe.
 
 `evidence_state_comparison_follows_changed_bindings` compares accepted and
 refused one-binding changes at 4, 16, 64 and 256 stable bindings. Independent

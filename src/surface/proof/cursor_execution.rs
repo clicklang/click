@@ -2912,9 +2912,15 @@ fn execute_step_from_frontier_position_selecting_path(
                 // One definedness check (a shift count in range) can need
                 // several of the path's facts; together they are its one goal.
                 let goal = match (defined.next(), defined.next()) {
+                    // Only guards select the defined path. A certified
+                    // consequence, such as a call's return equation, is
+                    // obtained *after* proving that its arguments are safe.
                     (Some(defined), None) => defined
-                        .path_facts
+                        .native_step
+                        .facts()
                         .iter()
+                        .filter(|fact| !fact.is_certified())
+                        .map(|fact| fact.proposition())
                         .filter(|fact| !exact_fact_is_available(fact, available_pure_facts))
                         .cloned()
                         .reduce(|left, right| Proposition::And(Box::new(left), Box::new(right))),

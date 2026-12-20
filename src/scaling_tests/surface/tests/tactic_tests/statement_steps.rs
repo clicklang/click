@@ -1103,6 +1103,63 @@ fn check_word_store_source_publication(
     );
 }
 
+/// The frontend packs variadic arguments into a list of constructors. The
+/// call needs a prerequisite proof, even though all its operands are values.
+#[test]
+fn prepared_variadic_call_checks_the_contract_once() {
+    let c = r#"int32 callee(int32 x, ...);
+int32 caller(int32 a, uint32 flags, int32 spare) {
+    return callee(a, (uint32)a, (flags & 1u) ? "a" : "b");
+}"#;
+    let sources = [("vararg.c", c)];
+    let proof = r#"verifying "vararg.c";
+extern int32 callee(int32 x, ...args) {
+    requires x > 0;
+    ensures result == x;
+}
+int32 caller(int32 a, uint32 flags, int32 spare) {
+    requires a >= 1;
+    requires (flags & 1u32) == 0;
+    ensures result == a;
+} by { step(); step(); close(); }"#;
+    for size in [1, 4, 16] {
+        let spare = (1..=size)
+            .map(|i| format!("    requires spare != -{i};\n"))
+            .collect::<String>();
+        let source = proof.replace("    requires a", &format!("{spare}    requires a"));
+        let (result, events) =
+            crate::instrumentation::collect(|| verify_c_sources(&source, &sources));
+        result.unwrap_or_else(|error| panic!("{}", error.report()));
+        let calls = events
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event, crate::instrumentation::VerificationEvent::OperationFinished { name, .. }
+                    if name == "verification statement: call"
+                )
+            })
+            .count();
+        assert_eq!(calls, 1, "{size} unrelated premises");
+    }
+    let expanded = expand_function_proof_source(proof, &sources, "caller").unwrap();
+    without_implicit_solve_for_claim(
+        &crate::surface::claim_labels::claim(&expanded, &sources, "ensures result == a"),
+        || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
+    )
+    .unwrap();
+    for (missing, refusal) in [
+        ("requires a >= 1;", "precondition clause 1"),
+        (
+            "requires (flags & 1u32) == 0;",
+            "exactly one statement successor",
+        ),
+    ] {
+        let error = verify_c_sources(&proof.replace(missing, ""), &sources)
+            .expect_err("a call needs a single successor and a proved prerequisite");
+        assert!(error.report().contains(refusal), "{error}");
+    }
+}
+
 /// Keep the call and its selected contract fixed while adding unrelated
 /// premises. Check the written certificate independently of implicit solve.
 #[test]
