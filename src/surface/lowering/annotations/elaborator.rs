@@ -238,6 +238,21 @@ impl Elaborator<'_> {
             },
 
             SyntaxTerm::ResourceField(access) => access.click_type.clone(),
+            // A subscript removes exactly one layer. In particular, naming
+            // old(out[0]) for a T** preserves the inner pointer to T.
+            SyntaxTerm::Index(base, _) => {
+                let element = match self.contract_expression_click_type_in_scope(
+                    base,
+                    typing,
+                    lexical_bindings,
+                ) {
+                    Some(ty) => ty.interface_type()?.subscript_type()?,
+                    // Program objects may have a declaration without a Click
+                    // binding. Use the same element type as the read itself.
+                    None => InterfaceType::from(self.contract_pointer_element_type(base, typing)?),
+                };
+                Some(ClickType::Program(element))
+            }
             // A field read has the type its declaration gives the field.
             SyntaxTerm::Field {
                 field_type: Some(field_type),

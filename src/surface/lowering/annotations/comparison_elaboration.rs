@@ -4113,8 +4113,8 @@ impl Elaborator<'_> {
                         ty: LeafType::Program(interface_type.to_kernel_type()),
                     }
                 }
-                // A global or static aggregate, such as an array of
-                // structs, is read as a `uint8` pointer to its storage.
+                // A global or static record retains its nominal type when
+                // read through the pointer to its storage.
                 None if let Some(record) = self.declarations.global_record_type(&name) => {
                     SurfaceTerm::Name {
                         name,

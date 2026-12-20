@@ -13704,9 +13704,9 @@ impl Parser {
                 self.position += 4;
             }
         }
-        let mut struct_name = self.contract_expression_struct_name(&surface_base);
+        let mut place_type = self.contract_place_type(&surface_base);
         if let Some(boxed) = self.rust_boxed_record(&surface_base) {
-            struct_name = Some(boxed.to_owned());
+            place_type = Some(InterfaceType::struct_type(boxed).ptr());
             base = ProgramExpression::Load(Box::new(base));
         }
         let names_aggregate_object = match &surface_base {
@@ -13726,7 +13726,9 @@ impl Parser {
             _ => false,
         };
         let mut dereferences_pointer = !names_aggregate_object;
-        let mut union_name = self.contract_expression_union_name(&surface_base);
+        let struct_name = place_type
+            .map(Self::member_owner)
+            .and_then(InterfaceType::struct_name);
         let mut struct_array_element_width = match &surface_base {
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 binding @ (crate::kernel::BindingName::ReferenceCarrier(_)
@@ -13743,7 +13745,6 @@ impl Parser {
             | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(name),
             )) if self.names.contains(NameKind::StructArrayParameter, name) => struct_name
-                .as_ref()
                 .and_then(|name| self.struct_layouts.get(name))
                 .and_then(|layout| layout.size().bytes()),
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
@@ -13809,6 +13810,9 @@ impl Parser {
         {
             self.check_expression_chain_limit(postfixes)?;
             postfixes += 1;
+            let owner = place_type.map(Self::member_owner);
+            let struct_name = owner.and_then(InterfaceType::struct_name);
+            let union_name = owner.and_then(InterfaceType::union_name);
             if self.peek() == Some(&Token::LBracket) {
                 self.position += 1;
                 let index = self.parse_place_index()?;
@@ -13833,7 +13837,6 @@ impl Parser {
                     .filter(|_| struct_name.is_some())
                     .or_else(|| {
                         struct_name
-                            .as_ref()
                             .and_then(|name| self.struct_layouts.get(name))
                             .and_then(|layout| layout.size().bytes())
                     })
@@ -13852,8 +13855,7 @@ impl Parser {
                             Box::new(surface_base_before_index),
                             Box::new(SyntaxTerm::ProgramExpression(index)),
                         );
-                        struct_name = None;
-                        union_name = None;
+                        place_type = place_type.and_then(InterfaceType::subscript_type);
                         struct_array_element_width = None;
                         continue;
                     }
@@ -13893,6 +13895,7 @@ impl Parser {
                         .fold(surface_base_before_index, |base, index| {
                             SyntaxTerm::Index(Box::new(base), Box::new(index))
                         });
+                    place_type = owner;
                     struct_array_element_width = None;
                     indexed_scalar_field = None;
                 } else if let Some(array_type) = struct_array_type.take() {
@@ -13930,8 +13933,7 @@ impl Parser {
                         &offset,
                     );
                     base = ProgramExpression::Add(Box::new(base), Box::new(offset));
-                    struct_name = None;
-                    union_name = None;
+                    place_type = array_type.indexed_leaf_type().map(InterfaceType::from);
                     struct_array_element_width = None;
                 } else if let Some(array_type) = scalar_array_type.take() {
                     let strides = array_type
@@ -13977,8 +13979,7 @@ impl Parser {
                     } else {
                         ProgramExpression::Index(Box::new(base), Box::new(offset))
                     };
-                    struct_name = None;
-                    union_name = None;
+                    place_type = array_type.indexed_leaf_type().map(InterfaceType::from);
                     struct_array_element_width = None;
                 } else {
                     let surface_index = SyntaxTerm::ProgramExpression(index.clone());
@@ -13987,8 +13988,8 @@ impl Parser {
                         Box::new(surface_base_before_index),
                         Box::new(surface_index),
                     );
-                    struct_name = None;
-                    union_name = None;
+                    place_type = place_type.and_then(InterfaceType::subscript_type);
+                    dereferences_pointer = place_type.is_some_and(InterfaceType::is_thin_pointer);
                     struct_array_type = None;
                     scalar_array_type = None;
                     indexed_scalar_field = None;
@@ -14005,7 +14006,7 @@ impl Parser {
                     Some(Token::Arrow | Token::Dot | Token::LBracket)
                 )
             {
-                if let Some(base_union_name) = &union_name
+                if let Some(base_union_name) = union_name
                     && self.union_layouts.contains_key(base_union_name)
                 {
                     let field = self.resolve_union_field_metadata(base_union_name, &field_name)?;
@@ -14029,7 +14030,7 @@ impl Parser {
                     );
                     return Ok(vec![segment]);
                 }
-                if let Some(base_struct_name) = &struct_name
+                if let Some(base_struct_name) = struct_name
                     && self.struct_layouts.contains_key(base_struct_name)
                 {
                     let field =
@@ -14077,13 +14078,12 @@ impl Parser {
             let mut scalar_field = false;
             let (
                 lowered,
-                next_struct_name,
-                next_union_name,
+                next_type,
                 next_array_element_width,
                 next_array_type,
                 field_memory_pointer,
                 field_offset_bytes,
-            ) = if let Some(base_union_name) = &union_name
+            ) = if let Some(base_union_name) = union_name
                 && self.union_layouts.contains_key(base_union_name)
             {
                 let field = self.resolve_union_field_metadata(base_union_name, &field_name)?;
@@ -14106,18 +14106,13 @@ impl Parser {
                     );
                 (
                     lowered_field_expression(pointer, &field),
-                    field
-                        .interface_type
-                        .base_type()
-                        .struct_name()
-                        .map(str::to_owned),
-                    None,
+                    Some(field.interface_type),
                     None,
                     None,
                     field_memory_pointer,
                     field.offset,
                 )
-            } else if let Some(base_struct_name) = &struct_name
+            } else if let Some(base_struct_name) = struct_name
                 && self.struct_layouts.contains_key(base_struct_name)
             {
                 let field = self.resolve_struct_field_metadata(base_struct_name, &field_name)?;
@@ -14141,16 +14136,7 @@ impl Parser {
                 indexed_scalar_field = scalar_array_field_element(&field).map(|(_, ty)| ty);
                 (
                     lowered_field_expression(pointer, &field),
-                    field
-                        .interface_type
-                        .base_type()
-                        .struct_name()
-                        .map(str::to_owned),
-                    field
-                        .interface_type
-                        .base_type()
-                        .union_name()
-                        .map(str::to_owned),
+                    Some(field.interface_type),
                     field.array_element_width(),
                     field.indexed_type(),
                     field_memory_pointer,
@@ -14160,7 +14146,6 @@ impl Parser {
                 indexed_scalar_field = None;
                 (
                     self.resolve_field_load(base, &field_name)?,
-                    None,
                     None,
                     None,
                     None,
@@ -14203,8 +14188,7 @@ impl Parser {
                 offset_bytes: field_offset_bytes,
             };
             base = range_base.unwrap_or(lowered);
-            struct_name = next_struct_name;
-            union_name = next_union_name;
+            place_type = next_type;
             struct_array_element_width = next_array_element_width;
             struct_array_type = next_array_type;
         }
@@ -14373,7 +14357,7 @@ impl Parser {
                 crate::kernel::program_expression::int32_literal(0),
                 crate::kernel::program_expression::int32_literal(1),
             );
-            let Some(layout) = self.record_range_layout(struct_name, union_name)? else {
+            let Some(layout) = self.record_range_layout(place_type)? else {
                 return Ok(vec![ContractSegment {
                     element_type: None,
                     uninitialized: false,
@@ -14424,7 +14408,7 @@ impl Parser {
             };
             if let Some((struct_name, address)) = object {
                 let layout = self
-                    .record_range_layout(Some(struct_name.to_owned()), None)?
+                    .record_range_layout(Some(InterfaceType::struct_type(struct_name)))?
                     .expect("a named struct has a layout");
                 let mut segment = Self::object_segment(address, layout.clone());
                 segment.surface = ContractSegmentSurface::ObjectPlace {
@@ -14522,7 +14506,7 @@ impl Parser {
         // Preserve object counts. Multiplying source int32 bounds by the
         // struct's word count invents a signed-overflow obligation for a
         // perfectly valid pointer range; the kernel range carries its stride.
-        let range_layout = self.record_range_layout(struct_name, union_name)?;
+        let range_layout = self.record_range_layout(place_type)?;
         self.expect(Token::LBracket)?;
         let start_expression = self.parse_contract_expression()?;
         let mut start = resource_body_program_expression(&start_expression).ok_or_else(|| {
@@ -14567,28 +14551,28 @@ impl Parser {
 
     fn record_range_layout(
         &self,
-        struct_name: Option<String>,
-        union_name: Option<String>,
+        place_type: Option<InterfaceType>,
     ) -> Result<Option<std::sync::Arc<RecordRangeLayout>>, ClickError> {
-        let layout = if let Some(tag) = struct_name {
+        let owner = place_type.map(Self::member_owner);
+        let layout = if let Some(tag) = owner.and_then(InterfaceType::struct_name) {
             self.struct_layouts
-                .get(&tag)
+                .get(tag)
                 .ok_or_else(|| {
                     self.error(format!(
                         "a whole object needs an imported layout for `struct {tag}`"
                     ))
                 })?
                 .clone()
-                .named(&tag)
-        } else if let Some(tag) = union_name {
+                .named(tag)
+        } else if let Some(tag) = owner.and_then(InterfaceType::union_name) {
             self.union_layouts
-                .get(&tag)
+                .get(tag)
                 .ok_or_else(|| {
                     self.error(format!(
                         "a whole object needs an imported layout for `union {tag}`"
                     ))
                 })?
-                .record_layout(&tag)
+                .record_layout(tag)
         } else {
             return Ok(None);
         };
@@ -15058,7 +15042,7 @@ impl Parser {
             }
             crate::kernel::BindingName::ContractException => None,
             crate::kernel::BindingName::Generated(id) => {
-                self.let_operands.types.get(id)?.pointed_struct()
+                self.let_operands.get(id)?.ty?.pointee()?.struct_name()
             }
             crate::kernel::BindingName::ContractResult => self.named_struct("result"),
             crate::kernel::BindingName::Static(_) | crate::kernel::BindingName::Local(_) => {
@@ -15439,45 +15423,61 @@ impl Parser {
             .struct_name()
     }
 
-    fn contract_expression_union_name(&self, expression: &SyntaxTerm) -> Option<String> {
-        let ty = self.machine_operand_type(expression)?;
-        ty.pointee().unwrap_or(ty).union_name().map(str::to_owned)
+    /// A pointer selects only its immediate target. An array projection
+    /// consumes its contiguous bounds together, stopping at the first
+    /// pointer. A T** has no fields until a load has produced a T*.
+    fn member_owner(ty: InterfaceType) -> InterfaceType {
+        ty.indexed_leaf_type().unwrap_or(ty)
     }
 
-    fn contract_expression_struct_name(&self, expression: &SyntaxTerm) -> Option<String> {
+    /// Retain the whole type as we parse both value and resource places.
+    /// Object declarations can supply a layout even for an aggregate that
+    /// cannot be read as a scalar operand.
+    fn contract_place_type(&self, expression: &SyntaxTerm) -> Option<InterfaceType> {
         crate::instrumentation::record_deterministic_work(1);
         match expression {
-            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(binding)) => {
-                self.binding_struct_name(binding).map(str::to_owned)
-            }
-            SyntaxTerm::Binding(name) | SyntaxTerm::ProgramBinding(name) => {
-                self.named_struct(name).map(str::to_owned)
-            }
-            SyntaxTerm::QualifiedC { name, .. } => self
-                .qualified_object(name)?
-                .struct_name()
-                .map(str::to_owned),
-            SyntaxTerm::Field { base, field, .. } => {
-                let struct_name = self.contract_expression_struct_name(base)?;
-                // Only nominal identity is needed here. Read the exact
-                // declaration and field indexes, without preparing a resource
-                // slot or inspecting the record's other fields.
-                self.struct_layouts
-                    .get(&struct_name)?
-                    .field(field)?
-                    .struct_name()
-                    .map(str::to_string)
-            }
             SyntaxTerm::Old(inner)
             | SyntaxTerm::Exact(inner)
             | SyntaxTerm::At {
                 expression: inner, ..
-            } => self.contract_expression_struct_name(inner),
-            _ => {
-                let ty = self.machine_operand_type(expression)?;
-                ty.pointee().unwrap_or(ty).struct_name().map(str::to_owned)
+            } => self.contract_place_type(inner),
+            SyntaxTerm::Field {
+                field_type: Some(ty),
+                ..
+            } => Some(*ty),
+            SyntaxTerm::Field { base, field, .. } => {
+                let owner = Self::member_owner(self.contract_place_type(base)?);
+                if let Some(tag) = owner.struct_name() {
+                    Some(self.struct_layouts.get(tag)?.field(field)?.interface_type())
+                } else {
+                    Some(
+                        self.union_layouts
+                            .get(owner.union_name()?)?
+                            .field(field)?
+                            .interface_type(),
+                    )
+                }
             }
+            _ => self.machine_operand_type(expression).or_else(|| {
+                let tag = match expression {
+                    SyntaxTerm::ProgramExpression(ProgramExpression::Variable(binding)) => {
+                        self.binding_struct_name(binding)
+                    }
+                    SyntaxTerm::Binding(name) | SyntaxTerm::ProgramBinding(name) => {
+                        self.named_struct(name)
+                    }
+                    SyntaxTerm::QualifiedC { name, .. } => {
+                        self.qualified_object(name)?.struct_name()
+                    }
+                    _ => None,
+                }?;
+                Some(InterfaceType::struct_type(tag))
+            }),
         }
+    }
+
+    fn contract_expression_struct_name(&self, expression: &SyntaxTerm) -> Option<&'static str> {
+        Self::member_owner(self.contract_place_type(expression)?).struct_name()
     }
 
     /// Refuses a match-arm constructor binding that is not a struct pointer as
@@ -16087,9 +16087,9 @@ impl Parser {
             // A struct's value is its fields' values, never the word at
             // its address.
             if let Some(struct_name) = self.contract_expression_struct_name(&pointer)
-                && self.struct_layouts.contains_key(&struct_name)
+                && self.struct_layouts.contains_key(struct_name)
             {
-                return self.struct_value_expression(pointer, &struct_name);
+                return self.struct_value_expression(pointer, struct_name);
             }
             let source_pointer = pointer.clone();
             let Some(pointer) = contract_expression_as_program_expression(&pointer) else {
@@ -16170,7 +16170,7 @@ impl Parser {
                 // subobject bounds, just as the source frontend does.
                 if !matches!(lowered, ProgramExpression::TypedLoad { .. })
                     && let Some(name) = self.contract_expression_struct_name(&expression)
-                    && let Some(layout) = self.struct_layouts.get(&name)
+                    && let Some(layout) = self.struct_layouts.get(name)
                 {
                     return Ok(SyntaxTerm::CUnary {
                         operand: Box::new(expression.clone()),
@@ -16348,14 +16348,16 @@ impl Parser {
         if !self.has_contract_postfix() {
             return Ok(expression);
         }
-        let mut struct_name = self.contract_expression_struct_name(&expression);
+        let mut place_type = self.contract_place_type(&expression);
         let mut box_reference = if let Some(boxed) = self.rust_boxed_record(&expression) {
-            struct_name = Some(boxed.to_owned());
+            place_type = Some(InterfaceType::struct_type(boxed).ptr());
             true
         } else {
             false
         };
-        let mut union_name = self.contract_expression_union_name(&expression);
+        let struct_name = place_type
+            .map(Self::member_owner)
+            .and_then(InterfaceType::struct_name);
         let mut struct_array_element_width = match &expression {
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 binding @ (crate::kernel::BindingName::ReferenceCarrier(_)
@@ -16376,7 +16378,6 @@ impl Parser {
                 .contains(NameKind::StructArrayParameter, name)
                 .then(|| {
                     struct_name
-                        .as_ref()
                         .and_then(|name| self.struct_layouts.get(name))
                         .and_then(|layout| layout.size().bytes())
                 })
@@ -16438,6 +16439,9 @@ impl Parser {
             }
             self.check_expression_chain_limit(postfixes)?;
             postfixes += 1;
+            let owner = place_type.map(Self::member_owner);
+            let struct_name = owner.and_then(InterfaceType::struct_name);
+            let union_name = owner.and_then(InterfaceType::union_name);
             match self.peek() {
                 Some(Token::LParen) => {
                     self.position += 1;
@@ -16456,7 +16460,7 @@ impl Parser {
                         function: Box::new(expression),
                         arguments,
                     };
-                    struct_name = None;
+                    place_type = None;
                 }
                 // A Rust slice's range is its subslice, a method on the
                 // slice value.
@@ -16486,10 +16490,9 @@ impl Parser {
                     self.expect(Token::RBracket)?;
                     if let Some(element_width) = struct_array_element_width.or_else(|| {
                         struct_name
-                            .as_ref()
                             .and_then(|name| self.struct_layouts.get(name))
                             .and_then(|layout| layout.size().bytes())
-                    }) && let Some(base_struct_name) = &struct_name
+                    }) && let Some(base_struct_name) = struct_name
                         && self.struct_layouts.contains_key(base_struct_name)
                     {
                         let base = contract_expression_as_program_expression(&expression)
@@ -16560,6 +16563,7 @@ impl Parser {
                                 )
                             },
                         };
+                        place_type = owner;
                         struct_array_element_width = None;
                     } else if let Some(array_type) = struct_array_type.take() {
                         let strides = array_type
@@ -16634,8 +16638,7 @@ impl Parser {
                                 SyntaxTerm::Index(Box::new(expression), Box::new(offset))
                             }
                         };
-                        struct_name = None;
-                        union_name = None;
+                        place_type = array_type.indexed_leaf_type().map(InterfaceType::from);
                         struct_array_element_width = None;
                     } else if let Some(array_type) = scalar_array_type.take() {
                         let strides = array_type
@@ -16686,13 +16689,11 @@ impl Parser {
                                 Box::new(offset),
                             ),
                         };
-                        struct_name = None;
-                        union_name = None;
+                        place_type = array_type.indexed_leaf_type().map(InterfaceType::from);
                         struct_array_element_width = None;
                     } else {
                         expression = SyntaxTerm::Index(Box::new(expression), Box::new(index));
-                        struct_name = None;
-                        union_name = None;
+                        place_type = place_type.and_then(InterfaceType::subscript_type);
                         struct_array_element_width = None;
                         struct_array_type = None;
                         scalar_array_type = None;
@@ -16788,9 +16789,7 @@ impl Parser {
                     // A Rust tuple struct's `s.0` is its field `_0`, read below.
                     if self.peek() == Some(&Token::Dot)
                         && let Some(Token::Number(index)) = self.tokens.get(self.position + 1)
-                        && !struct_name
-                            .as_ref()
-                            .is_some_and(|name| self.struct_layouts.contains_key(name))
+                        && !struct_name.is_some_and(|name| self.struct_layouts.contains_key(name))
                     {
                         let method = crate::surface::tuples::projection_method(*index);
                         self.position += 2;
@@ -16840,18 +16839,13 @@ impl Parser {
                     } else {
                         base
                     };
-                    if let Some(base_union_name) = &union_name
+                    if let Some(base_union_name) = union_name
                         && self.union_layouts.contains_key(base_union_name)
                     {
                         let field =
                             self.resolve_union_field_metadata(base_union_name, &field_name)?;
                         let pointer = self.union_member_pointer(base, &field);
-                        struct_name = field
-                            .interface_type
-                            .base_type()
-                            .struct_name()
-                            .map(str::to_owned);
-                        union_name = None;
+                        place_type = Some(field.interface_type);
                         struct_array_element_width = None;
                         struct_array_type = None;
                         expression = SyntaxTerm::Field {
@@ -16861,22 +16855,13 @@ impl Parser {
                             lowered: lowered_field_expression(pointer, &field),
                             offset_bytes: field.offset,
                         };
-                    } else if let Some(base_struct_name) = &struct_name
+                    } else if let Some(base_struct_name) = struct_name
                         && self.struct_layouts.contains_key(base_struct_name)
                     {
                         let field =
                             self.resolve_struct_field_metadata(base_struct_name, &field_name)?;
                         let pointer = self.member_field_pointer(base, &field);
-                        struct_name = field
-                            .interface_type
-                            .base_type()
-                            .struct_name()
-                            .map(str::to_owned);
-                        union_name = field
-                            .interface_type
-                            .base_type()
-                            .union_name()
-                            .map(str::to_owned);
+                        place_type = Some(field.interface_type);
                         struct_array_element_width = field.array_element_width();
                         struct_array_type = field.indexed_type();
                         scalar_array_type = None;
@@ -16895,6 +16880,7 @@ impl Parser {
                             lowered: self.resolve_field_load(base, &field_name)?,
                             offset_bytes: crate::kernel::LayoutOffset::Bytes(0),
                         };
+                        place_type = None;
                         struct_array_element_width = None;
                         struct_array_type = None;
                         scalar_array_type = None;

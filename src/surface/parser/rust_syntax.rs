@@ -1310,9 +1310,9 @@ impl Parser {
     /// fields' values, any other value the cell's contents.
     fn rust_load_of(&mut self, term: &SyntaxTerm) -> Result<SyntaxTerm, ClickError> {
         if let Some(struct_name) = self.contract_expression_struct_name(term)
-            && self.struct_layouts.contains_key(&struct_name)
+            && self.struct_layouts.contains_key(struct_name)
         {
-            return self.struct_value_expression(term.clone(), &struct_name);
+            return self.struct_value_expression(term.clone(), struct_name);
         }
         let Some(pointer) =
             crate::surface::lowering::contract_expression_as_program_expression(term)
