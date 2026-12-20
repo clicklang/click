@@ -28,7 +28,30 @@ pub fn resolve_click_project(
 pub(in crate::surface) fn resolve_click_project_with_layouts(
     project: &ClickProject,
     library_contracts: &str,
+    layouts: parser::ProgramLayouts,
+) -> Result<ClickFile, ClickError> {
+    resolve_modules(project, library_contracts, layouts, None)
+}
+
+/// The checked imports for one immutable frontend environment. Entry
+/// selection, interfaces supplied to the entry and field numbers are linked
+/// afresh. The declarations themselves carry no proof or session state.
+#[derive(Default)]
+pub(in crate::surface) struct CheckedImports {
+    modules: BTreeMap<String, CheckedImport>,
+}
+
+struct CheckedImport {
+    module: CheckedModule,
+    // Only a reusable import needs to retain its source and charge.
+    reuse: Option<(ClickModuleSource, usize)>,
+}
+
+pub(in crate::surface) fn resolve_modules(
+    project: &ClickProject,
+    library_contracts: &str,
     mut layouts: parser::ProgramLayouts,
+    mut shared: Option<&mut CheckedImports>,
 ) -> Result<ClickFile, ClickError> {
     let library_contracts = layouts.take_interface_catalog(library_contracts);
     let modules = project
@@ -64,24 +87,69 @@ pub(in crate::surface) fn resolve_click_project_with_layouts(
         )));
     }
 
-    // Schedule in dependency order. A module can see only its own imports,
-    // never an unrelated module that happened to finish first.
-    let mut checked = BTreeMap::new();
+    // Each cached import has its entire closure in the same table. Check
+    // every supplied source (including its ordered edges) before any hit.
+    // An edit to a leaf thus invalidates its importers as well.
+    let mut checked = shared
+        .as_deref_mut()
+        .map(std::mem::take)
+        .unwrap_or_default();
+    if !checked.modules.is_empty()
+        && project.modules().iter().any(|source| {
+            checked
+                .modules
+                .get(source.identity())
+                .and_then(|old| old.reuse.as_ref())
+                .is_some_and(|(old, _)| old != source)
+        })
+    {
+        checked.modules.clear();
+    } else {
+        // Keep only the preceding sidecar's reachable imports per layout.
+        // A stream of unrelated entries must not accumulate declarations.
+        checked
+            .modules
+            .retain(|id, _| id != project.entry() && reachable.contains(id));
+    }
+    let library_before = shared.as_ref().map(|_| validation::library_setup_count());
+    // A module can see only its own imports, never an unrelated module
+    // that happened to finish first.
     let mut entry_combined = None;
     for identity in &order {
+        let entry = identity == project.entry();
+        if !entry
+            && let Some((_, work)) = checked
+                .modules
+                .get(identity)
+                .and_then(|old| old.reuse.as_ref())
+        {
+            charge_verification_work(*work)?;
+            continue;
+        }
         let ids = transitive_imports(identity, &modules)?;
         let imports = ids
             .iter()
-            .map(|id| (id.as_str(), &checked[id]))
+            .map(|id| (id.as_str(), &checked.modules[id].module))
             .collect::<Vec<_>>();
-        let catalog = library_contracts
-            .as_deref()
-            .filter(|_| identity == project.entry());
-        let (module, combined) = check_module(modules[identity], &imports, &layouts, catalog)?;
-        if identity == project.entry() {
-            entry_combined = Some(combined);
+        let catalog = library_contracts.as_deref().filter(|_| entry);
+        // A hit must not change the charge of a later module by leaving
+        // that module's kernel memos cold.
+        let _session = shared
+            .as_ref()
+            .map(|_| crate::kernel::VerificationSession::enter());
+        let check = || check_module(modules[identity], &imports, &layouts, catalog);
+        if entry {
+            entry_combined = Some(check()?.1);
         } else {
-            checked.insert(identity.clone(), module);
+            let (module, reuse) = if shared.is_some() {
+                let (result, work) = instrumentation::measure_deterministic_work(check);
+                (result?.0, Some((modules[identity].clone(), work)))
+            } else {
+                (check()?.0, None)
+            };
+            checked
+                .modules
+                .insert(identity.clone(), CheckedImport { module, reuse });
         }
     }
 
@@ -99,6 +167,13 @@ pub(in crate::surface) fn resolve_click_project_with_layouts(
         }
     }
     reject_theorem_justification_cycles(&combined)?;
+    // Publish only successful, complete closures. A one-time charge for
+    // library initialization must never be billed to another sidecar.
+    if let Some(saved) = shared
+        && library_before == Some(validation::library_setup_count())
+    {
+        *saved = checked;
+    }
     Ok(combined)
 }
 
@@ -807,11 +882,138 @@ abstract resource tree_token(key: int32);
         file: "modules.rs",
         marker: "module_batch_",
         module_batch_00: [
+            sibling_imports_track_transitive_edits_and_recover_from_rejection,
+            sibling_imports_use_their_own_c_layouts,
+            sibling_imports_respect_the_current_work_limit,
             siblings_can_share_a_checked_interface_without_sharing_proof_selection,
             a_bad_imported_body_is_rejected_in_its_own_module,
             reexported_range_keeps_the_cell_type_from_an_imported_enum,
             sibling_contracts_get_distinct_variables_for_the_same_field,
         ],
+    }
+
+    #[test]
+    #[cfg_attr(feature = "fast-gate", ignore = "covered by module_batch_00")]
+    fn sibling_imports_respect_the_current_work_limit() {
+        let project = ClickProject::new(
+            "entry.click",
+            [
+                ClickModuleSource::new(
+                    "cells.click",
+                    "resource cell(p: int32*) { views p[0..1]; fact p[0] == 0; }",
+                    [],
+                ),
+                ClickModuleSource::new(
+                    "entry.click",
+                    r#"import "cells.click";"#,
+                    ["cells.click".to_string()],
+                ),
+            ],
+        );
+        let inputs = ProgramInputs::Bundle(Vec::new());
+        project_summary(&project, &inputs).unwrap();
+        let mut verifier = ProjectVerifier::for_siblings();
+        let before = validation::resource_fact_checks();
+        instrumentation::without_charging(|| verifier.summary(&project, &inputs)).unwrap();
+        let (first, work) =
+            instrumentation::measure_deterministic_work(|| verifier.summary(&project, &inputs));
+        first.unwrap();
+        assert_eq!(
+            validation::resource_fact_checks() - before,
+            2,
+            "an uncharged check cannot warm the table"
+        );
+        let limited = |verifier: &mut ProjectVerifier, limit| {
+            instrumentation::with_run_work_limit(limit, || {
+                let result = verifier.summary(&project, &inputs);
+                (result, instrumentation::exhausted_run_work_context())
+            })
+        };
+        let (result, stop) = limited(&mut verifier, work);
+        result.unwrap();
+        assert!(stop.is_none());
+        assert_eq!(validation::resource_fact_checks() - before, 2);
+        let (result, stop) = limited(&mut verifier, work / 2);
+        assert!(result.is_err());
+        assert!(stop.is_some());
+        limited(&mut verifier, work)
+            .0
+            .expect("a later run has its own budget");
+    }
+
+    #[test]
+    #[cfg_attr(feature = "fast-gate", ignore = "covered by module_batch_00")]
+    fn sibling_imports_track_transitive_edits_and_recover_from_rejection() {
+        let project = |name: &str| {
+            ClickProject::new(
+                "entry.click",
+                [
+                    ClickModuleSource::new(
+                        "leaf.click",
+                        format!("predicate {name}(x: int32) {{ x > 0 }}"),
+                        [],
+                    ),
+                    ClickModuleSource::new(
+                        "mid.click",
+                        r#"import "leaf.click"; predicate ok(x: int32) { positive(x) }"#,
+                        ["leaf.click".to_string()],
+                    ),
+                    ClickModuleSource::new(
+                        "entry.click",
+                        r#"import "mid.click";"#,
+                        ["mid.click".to_string()],
+                    ),
+                ],
+            )
+        };
+        let inputs = ProgramInputs::Bundle(Vec::new());
+        let mut verifier = ProjectVerifier::for_siblings();
+        let valid = project("positive");
+        let invalid = project("renamed");
+        project_summary(&valid, &inputs).unwrap();
+        verifier.summary(&valid, &inputs).unwrap();
+        let error = verifier
+            .summary(&invalid, &inputs)
+            .expect_err("mid.click lost its predicate");
+        assert!(error.message().contains("positive"), "{error}");
+        assert_eq!(
+            error.message(),
+            project_summary(&invalid, &inputs).unwrap_err().message()
+        );
+        verifier.summary(&valid, &inputs).expect("restored input");
+    }
+
+    #[test]
+    #[cfg_attr(feature = "fast-gate", ignore = "covered by module_batch_00")]
+    fn sibling_imports_use_their_own_c_layouts() {
+        let project = |source: &str| {
+            ClickProject::new(
+                "entry.click",
+                [
+                    ClickModuleSource::new(
+                        "field.click",
+                        "resource cell(p: struct node*) { views p->field; fact p->field == 0; }",
+                        [],
+                    ),
+                    ClickModuleSource::new(
+                        "entry.click",
+                        format!(r#"import "field.click"; verifying "{source}";"#),
+                        ["field.click".to_string()],
+                    ),
+                ],
+            )
+        };
+        let good = "struct node { int32 field; };";
+        let bad = "struct node { int32 other; };";
+        let bundle = |a| ProgramInputs::Bundle(vec![("a.c", a), ("b.c", bad)]);
+        let mut verifier = ProjectVerifier::for_siblings();
+        let a = project("a.c");
+        project_summary(&a, &bundle(good)).unwrap();
+        verifier.summary(&a, &bundle(good)).unwrap();
+        for (entry, inputs) in [(project("b.c"), bundle(good)), (a, bundle(bad))] {
+            let error = verifier.summary(&entry, &inputs).expect_err("field absent");
+            assert!(error.message().contains("has no field `field`"), "{error}");
+        }
     }
 
     #[test]

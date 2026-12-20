@@ -169,10 +169,10 @@ pub(in crate::surface) use verification::ProgramSourceContext;
 pub(in crate::surface) use verification::*;
 pub use verification::{
     IncrementalSelection, ModelAssumption, ModelFamily, ProgramInputs, ProjectVerificationSummary,
-    ProofArtifactIdentity, SorryAdmission, SummarizedVerification, c_external_dependencies,
-    c_incremental_selection, c_prepared_external_dependencies, c_project_function_names,
-    c_source_function_names, parse, project_selected_proof_names, project_summary,
-    take_sorry_admissions, verify_c_prepared_project, verify_c_prepared_sources,
+    ProjectVerifier, ProofArtifactIdentity, SorryAdmission, SummarizedVerification,
+    c_external_dependencies, c_incremental_selection, c_prepared_external_dependencies,
+    c_project_function_names, c_source_function_names, parse, project_selected_proof_names,
+    project_summary, take_sorry_admissions, verify_c_prepared_project, verify_c_prepared_sources,
     verify_c_prepared_sources_functions, verify_c_project, verify_c_sources, verify_c_sources_at,
     verify_c_sources_functions, verify_click_theorems, verify_program_prepared_project,
     verify_project_at, verify_project_functions, verify_project_theorem,
@@ -853,7 +853,11 @@ const CLICK_LIBRARY_MODULES: &[(&str, &str)] = &[
 type VerificationTimingPhase = instrumentation::VerificationPhase;
 
 fn check_verification_deadline() -> Result<(), ClickError> {
-    if instrumentation::deadline_exceeded() {
+    charge_verification_work(1)
+}
+
+fn charge_verification_work(units: usize) -> Result<(), ClickError> {
+    if instrumentation::deadline_exceeded_with_work(units) {
         Err(ClickError::new(format!(
             "verification budget exhausted inside {}",
             instrumentation::deadline_context()

@@ -206,10 +206,27 @@ The entry links the resource field variables in canonical order and selects
 proofs separately from declaration checking. Importing a theorem makes
 its statement available without executing its proof.
 
-Reuse lasts for one resolution. In particular, two entries can supply
-different program layouts for the same source path. The scaling test in
-`src/scaling_tests/surface/modules.rs` counts resource fact checks as both
-the number of definitions and the number of import paths grow.
+A standalone call keeps these results for one resolution. Directory
+verification also shares checked imports among sibling entries in a
+`ProjectVerifier`. Each project gets a fresh table for the external-contract
+check and another for proof execution. All projects finish the first pass
+before any proof runs.
+
+Only plain C bundles share results. The key includes the digest of the
+supplied paths and contents, ordered verifying paths, selected C target
+and interface hints. A table holds the most recent import closure for
+each of up to four layouts. Within one layout the resolver compares each
+reachable module's canonical source, line offset and ordered import
+edges before any lookup. A change drops the group, including every
+importer of the changed module. Each entry still links its own
+declarations, allocates its own field variables and selects its own
+proofs.
+
+Each module check in a batch starts with fresh kernel tables. A hit
+charges that import's measured work to the current sidecar. The verifier
+discards results whose charge includes one-time library setup.
+`src/scaling_tests/surface/modules.rs` counts resource fact checks as the
+definitions, import paths and sibling entries grow.
 
 ### Fact-stable obligation generation
 

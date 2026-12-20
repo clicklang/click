@@ -40,3 +40,48 @@ fn resource_facts_are_checked_once_per_definition_regardless_of_import_paths() {
         );
     }
 }
+
+/// Grow both the fan-out and the number of facts in the common dependency.
+/// Every entry retains its own charge, even when validation happens once.
+#[test]
+fn sibling_summaries_share_import_checking_and_charge_each_sidecar() {
+    let inputs = ProgramInputs::Bundle(vec![("one.c", "int32 identity(int32 x) { return x; }")]);
+    for (siblings, facts) in [(1, 1), (2, 2), (4, 4), (8, 4)] {
+        let shared = (0..facts)
+            .map(|i| format!("resource cell{i}(p: int32*) {{ views p[0..1]; fact p[0] == 0; }}\n"))
+            .collect::<String>();
+        let project = |i| {
+            let entry = format!("entry{i}.click");
+            ClickProject::new(
+                &entry,
+                [
+                    ClickModuleSource::new("shared.click", &shared, []),
+                    ClickModuleSource::new(
+                        &entry,
+                        r#"import "shared.click";
+                    verifying "one.c";
+                    int32 identity(int32 x) { ensures result == x; }"#,
+                        ["shared.click".to_string()],
+                    ),
+                ],
+            )
+        };
+        project_summary(&project(0), &inputs).unwrap();
+        let mut verifier = ProjectVerifier::for_siblings();
+        let before = validation::resource_fact_checks();
+        let mut cold = None;
+        for i in 0..siblings {
+            let entry = project(i);
+            let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+                verifier.summary(&entry, &inputs)
+            });
+            assert_eq!(result.unwrap().selected_proof_count, 1);
+            assert!(work > 0);
+            assert_eq!(work, *cold.get_or_insert(work));
+        }
+        let (summary, proofs) = verifier.verify_with_summary(&project(0), &inputs).unwrap();
+        assert_eq!(summary.selected_proof_count, 1);
+        assert_eq!(proofs.unwrap().len(), 1);
+        assert_eq!(validation::resource_fact_checks() - before, facts);
+    }
+}

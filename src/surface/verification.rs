@@ -1148,18 +1148,19 @@ pub(in crate::surface) fn resolve_click_project_context(
     modules::resolve_click_project_with_layouts(project, sources.library_contracts(), layouts)
 }
 
+fn project_entry_and_target(project: &ClickProject) -> Result<(&str, CTarget), ClickError> {
+    let click_source = project
+        .entry_source()
+        .ok_or_else(|| ClickError::new(format!("missing entry module `{}`", project.entry())))?;
+    Ok((click_source, super::selected_project_c_target(project)?))
+}
+
 fn parse_click_project_layouts(
     project: &ClickProject,
     sources: &ProgramSourceContext<'_>,
 ) -> Result<parser::ProgramLayouts, ClickError> {
-    let click_source = project
-        .entry_source()
-        .ok_or_else(|| ClickError::new(format!("missing entry module `{}`", project.entry())))?;
-    let layouts = parse_c_layouts_for_target(
-        click_source,
-        sources,
-        super::selected_project_c_target(project)?,
-    )?;
+    let (entry, target) = project_entry_and_target(project)?;
+    let layouts = parse_c_layouts_for_target(entry, sources, target)?;
     check_verification_deadline()?;
     Ok(layouts)
 }
@@ -3464,16 +3465,113 @@ fn project_verification_summary_file(
     })
 }
 
+/// Resolution state for the sidecars of one project. Share only checked
+/// imports, never proof results, entry selection or the linked environment.
+#[derive(Default)]
+pub struct ProjectVerifier {
+    imports: Option<std::collections::HashMap<BundleLayout, modules::CheckedImports>>,
+}
+
+/// Exactly the inputs to the plain C frontend, including the entry's
+/// verifying clauses and the interface hints used when reading C bodies.
+#[derive(Eq, PartialEq, Hash)]
+struct BundleLayout {
+    sources: [u8; 32],
+    paths: Vec<String>,
+    target: CTarget,
+    interfaces: BTreeSet<String>,
+}
+
+impl ProjectVerifier {
+    /// Share checked imports during one pass over a project's sidecars.
+    /// A default verifier resolves each sidecar independently.
+    pub fn for_siblings() -> Self {
+        Self {
+            imports: Some(Default::default()),
+        }
+    }
+
+    fn resolve_and_summarize(
+        &mut self,
+        project: &ClickProject,
+        sources: &ProgramSourceContext<'_>,
+        session: crate::kernel::VerificationSession,
+    ) -> Result<(ClickFile, ProjectVerificationSummary), ClickError> {
+        let (file, _session) = if let Some(imports) = &mut self.imports
+            && session.is_fresh()
+            && instrumentation::can_reuse_setup_work()
+            && matches!(sources.source, ProgramSource::Bundle(_))
+            && sources.c_source_containers.is_empty()
+            && project.modules().len() > 1
+        {
+            let _timing = VerificationTimingPhase::new("source resolution");
+            let (source, target) = project_entry_and_target(project)?;
+            let paths = super::verifying_source_paths(source)?;
+            let layouts = c_frontend::c_layouts(paths.clone(), sources, target)?;
+            check_verification_deadline()?;
+            let key = BundleLayout {
+                sources: sources.input_digest,
+                paths,
+                target,
+                interfaces: sources.interface_candidates.clone(),
+            };
+            // Retain a bounded number of environments when siblings verify
+            // different C files. A miss changes only how much is recomputed.
+            const MAX_LAYOUTS: usize = 4;
+            if imports.len() == MAX_LAYOUTS && !imports.contains_key(&key) {
+                imports.clear();
+            }
+            // Each module starts its own kernel session. A resolved file
+            // carries no session state, so the summary can start fresh too.
+            drop(session);
+            let file = modules::resolve_modules(
+                project,
+                "",
+                layouts,
+                Some(imports.entry(key).or_default()),
+            )?;
+            (file, crate::kernel::VerificationSession::enter())
+        } else {
+            (resolve_click_project_context(project, sources)?, session)
+        };
+        let summary = project_verification_summary_file(&file, sources)?;
+        Ok((file, summary))
+    }
+
+    /// Summarize this sidecar without executing its proofs.
+    pub fn summary(
+        &mut self,
+        project: &ClickProject,
+        inputs: &ProgramInputs<'_>,
+    ) -> Result<ProjectVerificationSummary, ClickError> {
+        // Include frontend preparation in the standalone summary's session.
+        let session = crate::kernel::VerificationSession::enter();
+        let sources = ProgramSourceContext::of(inputs)?.with_click_project(project);
+        self.resolve_and_summarize(project, &sources, session)
+            .map(|(_, summary)| summary)
+    }
+
+    /// Summarize this sidecar, then verify only the proofs it selects.
+    pub fn verify_with_summary(
+        &mut self,
+        project: &ClickProject,
+        inputs: &ProgramInputs<'_>,
+    ) -> SummarizedVerification {
+        let sources = ProgramSourceContext::of(inputs)?.with_click_project(project);
+        summarize_then_verify(
+            self,
+            project,
+            &sources,
+            matches!(inputs, ProgramInputs::Bundle(_)),
+        )
+    }
+}
+
 pub fn project_summary(
     project: &ClickProject,
     inputs: &ProgramInputs<'_>,
 ) -> Result<ProjectVerificationSummary, ClickError> {
-    // The run's budget charges the summary's work, so it gets its own kernel
-    // session: what this thread verified before cannot change its units.
-    let _session = crate::kernel::VerificationSession::enter();
-    let sources = ProgramSourceContext::of(inputs)?.with_click_project(project);
-    let file = resolve_click_project_context(project, &sources)?;
-    project_verification_summary_file(&file, &sources)
+    ProjectVerifier::default().summary(project, inputs)
 }
 
 /// A summary and a verification of one loaded project from a single
@@ -3494,15 +3592,11 @@ pub fn verify_project_with_summary(
     project: &ClickProject,
     inputs: &ProgramInputs<'_>,
 ) -> SummarizedVerification {
-    let sources = ProgramSourceContext::of(inputs)?.with_click_project(project);
-    summarize_then_verify(
-        project,
-        &sources,
-        matches!(inputs, ProgramInputs::Bundle(_)),
-    )
+    ProjectVerifier::default().verify_with_summary(project, inputs)
 }
 
 fn summarize_then_verify(
+    verifier: &mut ProjectVerifier,
     project: &ClickProject,
     sources: &ProgramSourceContext<'_>,
     emit_timing_failure: bool,
@@ -3514,10 +3608,8 @@ fn summarize_then_verify(
     // enters its session.
     let (file, summary) = {
         let _phase = instrumentation::VerificationPhase::new("external dependency summary");
-        let _session = crate::kernel::VerificationSession::enter();
-        let file = resolve_click_project_context(project, sources)?;
-        let summary = project_verification_summary_file(&file, sources)?;
-        (file, summary)
+        let session = crate::kernel::VerificationSession::enter();
+        verifier.resolve_and_summarize(project, sources, session)?
     };
     let verified = instrumentation::with_default_tactic_limits(|| {
         let result = verify_program_with_context(
