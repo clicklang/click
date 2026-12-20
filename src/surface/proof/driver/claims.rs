@@ -1761,7 +1761,6 @@ impl<'a, 'p>
 
 /// Routing compares written tactics and capture slices them at written offsets.
 /// Normalize only on demand, sharing the result across claims and leaf retries.
-#[derive(Clone)]
 struct PostTactics {
     written: Vec<ProofTactic>,
     normalized: std::cell::OnceCell<Result<ProofCertificate, CertificateError>>,
@@ -1795,52 +1794,87 @@ impl PostTactics {
         })?);
         Ok(steps)
     }
+}
 
-    fn path(
-        &self,
-        tail: &Self,
-        choices: &[SurfacePathChoice],
-    ) -> Result<ProofCertificateBuilder, String> {
+/// One non-refuted exit, in execution order. Loop returns have their own
+/// certificate owner and never participate in this routing.
+struct PostExecutionPath {
+    index: usize,
+    body: PostTactics,
+    grouped: PostTactics,
+    per_claim: Vec<PostTactics>,
+    choices: Vec<SurfacePathChoice>,
+    outcome: Option<bool>,
+    terminal: Option<Result<Vec<SurfacePathChoice>, String>>,
+}
+
+impl PostExecutionPath {
+    fn closer(&self, claim: Option<usize>) -> &PostTactics {
+        match claim {
+            Some(index) => &self.per_claim[index],
+            None => &self.grouped,
+        }
+    }
+
+    fn same_suffix(&self, other: &Self) -> bool {
+        self.body.written == other.body.written
+            && self.grouped.written == other.grouped.written
+            && self
+                .per_claim
+                .iter()
+                .map(|c| &c.written)
+                .eq(other.per_claim.iter().map(|c| &c.written))
+    }
+
+    fn requires_scope(&self) -> bool {
+        self.choices.iter().any(|choice| {
+            matches!(
+                choice.selector,
+                SurfacePathSelector::Open(..) | SurfacePathSelector::Joined(..)
+            ) || choice
+                .scope_end
+                .is_some_and(|end| end.keep_scope || end.exit != ScopeCompletion::Rejoin)
+        })
+    }
+
+    fn alternative(&self, claim: Option<usize>) -> Result<SurfaceAlternative<'_>, String> {
         let mut steps = self
+            .body
             .steps()
             .map_err(|error| format!("post-execution path is not simple: {error}"))?
             .to_vec();
         steps.extend_from_slice(
-            tail.steps()
+            self.closer(claim)
+                .steps()
                 .map_err(|error| format!("post-execution closer is not simple: {error}"))?,
         );
-        Ok(ProofCertificateBuilder {
+        Ok(SurfaceAlternative {
             steps,
-            path_choices: choices.to_vec(),
-            ..Default::default()
+            choices: &self.choices,
+            boolean_return: None,
+            terminal_choices: None,
         })
     }
 }
 
-/// Serialize deferred proof cases at their checked operation offsets. Their
-/// outcome paths need not have branches in the earlier C execution prefix.
 fn synthesize_post_execution_paths(
-    tactics: &[PostTactics],
-    closers: &[PostTactics],
-    choices: &[Vec<SurfacePathChoice>],
-    boolean_returns: &[Option<bool>],
-    terminal_choices: &[Result<Vec<SurfacePathChoice>, String>],
+    paths: &[PostExecutionPath],
+    claim: Option<usize>,
+    has_written_choices: bool,
 ) -> Result<Vec<ProofStep>, String> {
-    let paths = surface_paths_from_tactics(tactics, closers, choices)?;
-    synthesize_surface_alternatives_with_returns(paths, boolean_returns, terminal_choices)
-}
-
-fn surface_paths_from_tactics(
-    tactics: &[PostTactics],
-    closers: &[PostTactics],
-    choices: &[Vec<SurfacePathChoice>],
-) -> Result<Vec<ProofCertificateBuilder>, String> {
-    tactics
+    let alternatives = paths
         .iter()
-        .zip(closers)
-        .zip(choices)
-        .map(|((body, tail), choices)| body.path(tail, choices))
-        .collect()
+        .map(|path| {
+            let mut alternative = path.alternative(claim)?;
+            // Written cases use their own routes first. Statement guards remain
+            // available when we retry inside each retained execution leaf.
+            if !has_written_choices {
+                alternative.terminal_choices = path.terminal.as_ref();
+            }
+            Ok::<_, String>(alternative)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    synthesize_surface_alternatives_with_returns(alternatives)
 }
 
 fn checked_boolean_return(outcome: &FunctionOutcome) -> Option<bool> {
@@ -1867,55 +1901,32 @@ fn checked_boolean_return(outcome: &FunctionOutcome) -> Option<bool> {
 /// synthesized from exactly the outcomes that reach it.
 fn append_post_execution_paths_by_surface_leaf(
     steps: &mut Vec<ProofStep>,
-    tactics: &[PostTactics],
-    closers: &[PostTactics],
-    choices: &[Vec<SurfacePathChoice>],
-    terminal_choices: &[Result<Vec<SurfacePathChoice>, String>],
+    paths: &[PostExecutionPath],
+    claim: Option<usize>,
     mut branch_path: impl FnMut(usize) -> Option<Vec<bool>>,
     boolean_return: impl Fn(usize) -> Option<bool>,
 ) -> Result<(), String> {
-    let mut groups = std::collections::BTreeMap::<Vec<bool>, Vec<usize>>::new();
-    for index in 0..tactics.len() {
-        let branch_path = branch_path(index)
+    let mut groups = BTreeMap::<Vec<bool>, Vec<_>>::new();
+    for path in paths {
+        let branch = branch_path(path.index)
             .ok_or_else(|| "an outcome has no retained surface branch path".to_string())?;
-        groups.entry(branch_path).or_default().push(index);
+        groups.entry(branch).or_default().push(path);
     }
-    fn select<T: Clone>(source: &[T], members: &[usize]) -> Vec<T> {
-        members.iter().map(|index| source[*index].clone()).collect()
-    }
-    for (branch_path, members) in groups {
-        let returns = members
-            .iter()
-            .map(|&index| boolean_return(index))
-            .collect::<Vec<_>>();
-        let choices = select(choices, &members);
-        let terminal_choices = if terminal_choices.is_empty() {
-            Vec::new()
-        } else {
-            select(terminal_choices, &members)
-        };
-        let keep_scopes = outcome_paths_require_scopes(&choices);
-        let paths = members
-            .iter()
-            .zip(choices)
-            .map(|(&i, choices)| tactics[i].path(&closers[i], &choices))
-            .collect::<Result<_, _>>()?;
-        let suffix =
-            synthesize_surface_alternatives_with_returns(paths, &returns, &terminal_choices)?;
-        append_surface_steps_at_step_branch_path(steps, &branch_path, suffix, keep_scopes)?;
+    for (branch, members) in groups {
+        let keep_scopes = members.iter().any(|path| path.requires_scope());
+        let alternatives = members
+            .into_iter()
+            .map(|path| {
+                let mut alternative = path.alternative(claim)?;
+                alternative.boolean_return = boolean_return(path.index);
+                alternative.terminal_choices = path.terminal.as_ref();
+                Ok::<_, String>(alternative)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let suffix = synthesize_surface_alternatives_with_returns(alternatives)?;
+        append_surface_steps_at_step_branch_path(steps, &branch, suffix, keep_scopes)?;
     }
     Ok(())
-}
-
-fn outcome_paths_require_scopes(choices: &[Vec<SurfacePathChoice>]) -> bool {
-    choices.iter().flatten().any(|choice| {
-        matches!(
-            choice.selector,
-            SurfacePathSelector::Open(..) | SurfacePathSelector::Joined(..)
-        ) || choice
-            .scope_end
-            .is_some_and(|end| end.keep_scope || end.exit != ScopeCompletion::Rejoin)
-    })
 }
 
 fn diagnostic_claim_label(function_block: &FunctionBlock, claim: &FunctionClaimRef<'_>) -> String {
@@ -5466,11 +5477,8 @@ fn finish_ordered_proof<'a>(
             outcome_branches.values().copied(),
         )?;
         let mut verified = Vec::new();
-        let mut surface_closers_by_claim = vec![Vec::new(); claims.len()];
-        let mut surface_grouped_closers_by_path = Vec::with_capacity(execution.paths().len());
-        let mut surface_post_tactics_by_path = Vec::with_capacity(execution.paths().len());
+        let mut post_paths = Vec::with_capacity(execution.paths().len());
         let mut continuations = crate::surface::proof::driver::branching::Continuations::default();
-        let mut surface_post_choices_by_path = Vec::with_capacity(execution.paths().len());
         // Distinct terminal outcomes can share one written execution leaf:
         // a summarized loop, or a scalar result decided at return. Keep a
         // post-execution selector only when both outcomes decide it below.
@@ -5561,9 +5569,7 @@ fn finish_ordered_proof<'a>(
                 })
         })
         .flatten();
-        let mut terminal_outcome_choices = Vec::new();
         let mut loop_return_closures = Vec::new();
-        let mut surface_post_path_indices = Vec::with_capacity(execution.paths().len());
         let mut deferred_capture_tactics_by_path = Vec::with_capacity(execution.paths().len());
         let mut deferred_capture_prefixes_by_path = Vec::with_capacity(execution.paths().len());
         let mut deferred_capture_branches_by_path = Vec::with_capacity(execution.paths().len());
@@ -7601,26 +7607,29 @@ fn finish_ordered_proof<'a>(
                         // Expansion prints what verification holds: the tactics come out
                         // of the closure that accepted the claim, not from a parallel
                         // record that could disagree with it.
-                        for (claim_index, closure) in closures.iter().enumerate() {
-                            let mut tactics = closure
-                                .closed()
-                                .map(ClosedClaim::claim_tactics)
-                                .unwrap_or_default()
-                                .to_vec();
-                            if !proof_context.constants.grouped_contract {
-                                tactics.extend(path_grouped_surface_closers.iter().cloned());
-                            }
-                            surface_closers_by_claim[claim_index].push(PostTactics::new(tactics));
-                        }
-                        surface_grouped_closers_by_path
-                            .push(PostTactics::new(path_grouped_surface_closers));
-                        surface_post_choices_by_path.push(surface_post_choices);
-                        if terminal_outcome_selector.is_some() {
-                            terminal_outcome_choices.push(terminal_outcome_choice);
-                        }
-                        surface_post_path_indices.push(path_index);
-                        surface_post_tactics_by_path
-                            .push(PostTactics::new(path_surface_post_tactics));
+                        let per_claim = closures
+                            .iter()
+                            .map(|closure| {
+                                let mut tactics = closure
+                                    .closed()
+                                    .map(ClosedClaim::claim_tactics)
+                                    .unwrap_or_default()
+                                    .to_vec();
+                                if !proof_context.constants.grouped_contract {
+                                    tactics.extend(path_grouped_surface_closers.iter().cloned());
+                                }
+                                PostTactics::new(tactics)
+                            })
+                            .collect();
+                        post_paths.push(PostExecutionPath {
+                            index: path_index,
+                            body: PostTactics::new(path_surface_post_tactics),
+                            grouped: PostTactics::new(path_grouped_surface_closers),
+                            per_claim,
+                            choices: surface_post_choices,
+                            outcome: terminal_outcome_choice,
+                            terminal: None,
+                        });
                     }
                     if let Some(previous) = batch_previous_capture.take() {
                         batch_capture_paths.entry(previous).or_default().push((
@@ -7683,75 +7692,47 @@ fn finish_ordered_proof<'a>(
         // Distinct owners already select different lexical arms. A generated
         // selector is needed only to distinguish outcomes of the same owner.
         let distinct_terminal_suffixes = !routed_by_arm
-            && surface_post_path_indices.windows(2).all(|pair| {
-                proof_execution.departure_id(pair[0]) == proof_execution.departure_id(pair[1])
+            && post_paths.windows(2).all(|pair| {
+                proof_execution.departure_id(pair[0].index)
+                    == proof_execution.departure_id(pair[1].index)
             })
-            && (surface_post_tactics_by_path
+            && post_paths
                 .windows(2)
-                .any(|pair| pair[0].written != pair[1].written)
-                || surface_grouped_closers_by_path
-                    .windows(2)
-                    .any(|pair| pair[0].written != pair[1].written)
-                || surface_closers_by_claim.iter().any(|paths| {
-                    paths
-                        .windows(2)
-                        .any(|pair| pair[0].written != pair[1].written)
-                }));
-        if terminal_outcome_choices.len() == 2
-            && distinct_terminal_suffixes
-            && surface_post_choices_by_path.iter().all(Vec::is_empty)
-            && let (Some(first), Some(second), Some(condition)) = (
-                terminal_outcome_choices[0],
-                terminal_outcome_choices[1],
-                terminal_outcome_selector,
-            )
+                .any(|pair| !pair[0].same_suffix(&pair[1]));
+        if distinct_terminal_suffixes
+            && let [a, b] = post_paths.as_mut_slice()
+            && a.choices.is_empty()
+            && b.choices.is_empty()
+            && let (Some(first), Some(second), Some(condition)) =
+                (a.outcome, b.outcome, terminal_outcome_selector)
             && first != second
         {
-            // Each generated selector arm proves the whole remaining contract.
+            // Each generated selector proves the whole remaining contract.
             // There are no written choices whose offsets would need shifting.
-            for tactics in &mut surface_post_tactics_by_path {
-                tactics.written.insert(0, ProofTactic::Finish);
-            }
-            for (choices, value) in surface_post_choices_by_path.iter_mut().zip([first, second]) {
-                choices.insert(
-                    0,
-                    SurfacePathChoice {
-                        // Generated cases precede written post-execution sites.
-                        occurrence: usize::MAX,
-                        selector: SurfacePathSelector::Proposition(condition.clone()),
-                        value,
-                        tactic_offset: 0,
-                        scope_end: None,
-                    },
-                );
+            for (path, value) in [(a, first), (b, second)] {
+                path.body.written.insert(0, ProofTactic::Finish);
+                path.choices.push(SurfacePathChoice {
+                    occurrence: usize::MAX,
+                    selector: SurfacePathSelector::Proposition(condition.clone()),
+                    value,
+                    tactic_offset: 0,
+                    scope_end: None,
+                });
             }
         }
-        // Statement cases and written post-execution cases can both be
-        // needed. Keep the statement choices available within each leaf of
-        // the written case tree. Identical suffixes need no extra split.
-        let terminal_choices = if distinct_terminal_suffixes {
-            surface_post_path_indices
-                .iter()
-                .map(|&index| direct_view.terminal_statement_choices(index))
-                .collect::<Vec<_>>()
-        } else {
-            Vec::new()
-        };
-        let has_written_choices = surface_post_choices_by_path
+        if distinct_terminal_suffixes {
+            for path in &mut post_paths {
+                path.terminal = Some(direct_view.terminal_statement_choices(path.index));
+            }
+        }
+        let has_written_choices = post_paths
             .iter()
-            .flatten()
+            .flat_map(|path| &path.choices)
             .any(|choice| !matches!(choice.selector, SurfacePathSelector::Open(..)));
-        // Let written cases use their existing routes first. If a leaf
-        // still needs a split, its outcomes can use their return values or
-        // their retained return-expression guards.
-        let unrouted_terminal_choices = if has_written_choices {
-            &[][..]
-        } else {
-            terminal_choices.as_slice()
-        };
         let has_post_execution_choices = has_written_choices
-            || terminal_choices
+            || post_paths
                 .iter()
+                .filter_map(|path| path.terminal.as_ref())
                 .any(|choices| !matches!(choices, Ok(choices) if choices.is_empty()));
         let completed_strategy = outcome_substrate.finish_contract_execution(contract_owner)?;
         let completed_execution = std::sync::Arc::clone(completed_strategy.execution());
@@ -7763,55 +7744,51 @@ fn finish_ordered_proof<'a>(
         // where cross-context synthesis will place the surface `if`.
         // Appending them by execution-branch leaf would graft one case's
         // closers onto execution paths the case excluded.
-        let append_surface_tactics = |steps: &mut Vec<ProofStep>,
-                                      path_tactics: &[PostTactics]|
-         -> Result<(), String> {
-            let invalid = |error| format!("path contained a non-simple tactic: {error}");
-            if retained_surface.path_choices.is_empty() {
-                let paths = path_tactics
-                    .iter()
-                    .map(|p| p.steps().map(<[_]>::to_vec).map_err(invalid))
-                    .collect::<Result<Vec<_>, _>>()?;
-                append_surface_steps_by_leaf(steps, &paths, call_edges.map(Vec::as_slice))?;
-            } else if let Some(common) = path_tactics.first() {
-                if !path_tactics.iter().all(|p| p.written == common.written) {
-                    return Err("proof-branch context paths need differing surface tactics after the branch choice".into());
-                }
-                append_surface_steps_flat(steps, common.steps().map_err(invalid)?.to_vec());
-            }
-            Ok(())
-        };
-        // The post-execution tactics, then the closers, each placed at the
-        // surface leaf of the paths that produced them.
         let append_post_and_closers = |steps: &mut Vec<ProofStep>,
-                                       post: &[PostTactics],
-                                       closers: &[PostTactics]|
+                                       claim: Option<usize>|
          -> Result<(), String> {
             if scoped_exit {
-                let paths = post
+                let paths = post_paths
                     .iter()
-                    .zip(closers)
-                    .map(|(body, tail)| body.suffix(tail))
+                    .map(|path| path.body.suffix(path.closer(claim)))
                     .collect::<Result<Vec<_>, _>>()?;
                 return append_execution_paths(steps, &paths, true);
             }
-            if let [body] = post
-                && let [tail] = closers
-                && body.written.iter().any(|t| {
+            if let [path] = post_paths.as_slice()
+                && path.body.written.iter().any(|t| {
                     matches!(
                         t,
                         ProofTactic::If(_) | ProofTactic::Cases(_) | ProofTactic::Match(_)
                     )
                 })
             {
-                append_surface_steps_flat(steps, body.suffix(tail)?);
+                append_surface_steps_flat(steps, path.body.suffix(path.closer(claim))?);
                 return Ok(());
             }
-            if post.iter().any(|tactics| !tactics.written.is_empty()) {
-                append_surface_tactics(steps, post)?;
-            }
-            if closers.iter().any(|tactics| !tactics.written.is_empty()) {
-                append_surface_tactics(steps, closers)?;
+            // Place all bodies before any closers, preserving error order.
+            for tails in [false, true] {
+                let mut scripts = post_paths.iter().map(|path| {
+                    if tails {
+                        path.closer(claim)
+                    } else {
+                        &path.body
+                    }
+                });
+                if scripts.clone().all(|p| p.written.is_empty()) {
+                    continue;
+                }
+                let invalid = |error| format!("path contained a non-simple tactic: {error}");
+                if retained_surface.path_choices.is_empty() {
+                    let paths = scripts
+                        .map(|p| p.steps().map(<[_]>::to_vec).map_err(invalid))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    append_surface_steps_by_leaf(steps, &paths, call_edges.map(Vec::as_slice))?;
+                } else if let Some(common) = scripts.next() {
+                    if !scripts.all(|p| p.written == common.written) {
+                        return Err("proof-branch context paths need differing surface tactics after the branch choice".into());
+                    }
+                    append_surface_steps_flat(steps, common.steps().map_err(invalid)?.to_vec());
+                }
             }
             Ok(())
         };
@@ -7819,25 +7796,21 @@ fn finish_ordered_proof<'a>(
         // before synthesizing choices so unrelated C leaves never need an
         // invented common condition. Deferred choices within an exit stay
         // local to its own certificate.
-        let has_departures = surface_post_path_indices
+        let has_departures = post_paths
             .iter()
-            .any(|&path| proof_execution.departure_id(path).is_some());
-        let append_owned_paths = |steps: &mut Vec<ProofStep>, closers: &[PostTactics]| {
+            .any(|path| proof_execution.departure_id(path.index).is_some());
+        let append_owned_paths = |steps: &mut Vec<ProofStep>, claim| {
             let mut private = BTreeMap::<usize, Vec<_>>::new();
             let mut live = Vec::new();
-            let paths = surface_paths_from_tactics(
-                &surface_post_tactics_by_path,
-                closers,
-                &surface_post_choices_by_path,
-            )?;
-            for (&index, path) in surface_post_path_indices.iter().zip(paths) {
-                if let Some(id) = proof_execution.departure_id(index) {
-                    private.entry(id).or_default().push(path);
+            for path in &post_paths {
+                let alternative = path.alternative(claim)?;
+                if let Some(id) = proof_execution.departure_id(path.index) {
+                    private.entry(id).or_default().push(alternative);
                 } else {
-                    live.push(path);
+                    live.push(alternative);
                 }
             }
-            let render = |paths| synthesize_surface_alternatives_with_returns(paths, &[], &[]);
+            let render = synthesize_surface_alternatives_with_returns;
             let mut suffixes = private
                 .into_iter()
                 .map(|(id, paths)| Ok((id, render(paths)?)))
@@ -7857,175 +7830,76 @@ fn finish_ordered_proof<'a>(
             }
             Ok(())
         };
-        let keep_post_execution_scopes =
-            outcome_paths_require_scopes(&surface_post_choices_by_path);
-        let append_paths_by_leaf = |steps: &mut Vec<ProofStep>, closers: &[PostTactics]| {
+        let keep_scopes = post_paths.iter().any(PostExecutionPath::requires_scope);
+        let append_paths_by_leaf = |steps: &mut Vec<ProofStep>, claim| {
             append_post_execution_paths_by_surface_leaf(
                 steps,
-                &surface_post_tactics_by_path,
-                closers,
-                &surface_post_choices_by_path,
-                &terminal_choices,
-                |index| {
-                    direct_view.surface_step_branch_path(
-                        surface_post_path_indices[index],
-                        &retained_surface.steps,
-                    )
-                },
-                |index| {
-                    checked_boolean_return(
-                        execution.paths()[surface_post_path_indices[index]].outcome(),
-                    )
-                },
+                &post_paths,
+                claim,
+                |index| direct_view.surface_step_branch_path(index, &retained_surface.steps),
+                |index| checked_boolean_return(execution.paths()[index].outcome()),
             )
         };
-        let append_scoped_suffix = |steps: &mut Vec<ProofStep>, closers: &[PostTactics]| {
-            match synthesize_post_execution_paths(
-                &surface_post_tactics_by_path,
-                closers,
-                &surface_post_choices_by_path,
-                &[],
-                unrouted_terminal_choices,
-            ) {
+        let append_paths = |steps: &mut Vec<ProofStep>, claim: Option<usize>| {
+            if has_departures {
+                return append_owned_paths(steps, claim);
+            }
+            if !keep_scopes && !has_post_execution_choices {
+                return append_post_and_closers(steps, claim);
+            }
+            match synthesize_post_execution_paths(&post_paths, claim, has_written_choices) {
                 Ok(suffix) => {
-                    append_surface_steps_in_order(steps, suffix);
+                    if keep_scopes {
+                        append_surface_steps_in_order(steps, suffix);
+                    } else {
+                        for step in suffix {
+                            append_surface_step_to_leaves(steps, step);
+                        }
+                    }
                     Ok(())
                 }
-                // A common suffix belongs after the execution branches.
-                // For distinct suffixes, use the retained branch routes.
-                Err(_) => append_paths_by_leaf(steps, closers),
+                // A scoped suffix reports the more specific leaf failure.
+                // An ordinary split retains the original synthesis diagnostic.
+                Err(_) if keep_scopes => append_paths_by_leaf(steps, claim),
+                Err(message) => append_paths_by_leaf(steps, claim).map_err(|_| message),
             }
         };
-        if proof_context.constants.grouped_contract {
+        // Failed routing blocks the entire expansion. Its partial steps are
+        // local to this attempt and never become a theorem's certificate.
+        let mut expand = |claim| -> Result<_, ClickError> {
             let mut expanded = retained_surface.clone();
-            append_loop_return_closers(&mut expanded.steps, &loop_return_closures, None)?;
+            append_loop_return_closers(&mut expanded.steps, &loop_return_closures, claim)?;
             complete_loop_return_expansion(
                 expansion_capture.as_deref_mut(),
                 &expanded.steps,
                 &loop_return_closures,
             )?;
-            if has_departures {
-                if let Err(message) =
-                    append_owned_paths(&mut expanded.steps, &surface_grouped_closers_by_path)
-                {
-                    expanded.block(message);
-                }
-            } else if keep_post_execution_scopes {
-                if let Err(message) =
-                    append_scoped_suffix(&mut expanded.steps, &surface_grouped_closers_by_path)
-                {
-                    expanded.block(message);
-                }
-            } else if has_post_execution_choices {
-                match synthesize_post_execution_paths(
-                    &surface_post_tactics_by_path,
-                    &surface_grouped_closers_by_path,
-                    &surface_post_choices_by_path,
-                    &[],
-                    unrouted_terminal_choices,
-                ) {
-                    Ok(suffix) => {
-                        for step in suffix {
-                            append_surface_step_to_leaves(&mut expanded.steps, step);
-                        }
-                    }
-                    // Outcomes that share a proof arm but not a C branch
-                    // cannot share one suffix after the C `if`; place the
-                    // proof cases inside each C leaf instead.
-                    Err(message) => {
-                        let mut by_leaf = expanded.steps.clone();
-                        match append_paths_by_leaf(&mut by_leaf, &surface_grouped_closers_by_path) {
-                            Ok(()) => expanded.steps = by_leaf,
-                            Err(_) => expanded.block(message),
-                        }
-                    }
-                }
-            } else if let Err(message) = append_post_and_closers(
-                &mut expanded.steps,
-                &surface_post_tactics_by_path,
-                &surface_grouped_closers_by_path,
-            ) {
+            if let Err(message) = append_paths(&mut expanded.steps, claim) {
                 expanded.block(message);
             }
-            // One admitted certificate, shared by every theorem this context
-            // produced. Admitting it per theorem charged each of them the
-            // whole certificate again, and left equal certificates as
-            // separate objects for every later comparison to walk.
-            let expanded_certificate = expanded
+            let certificate = expanded
                 .blocker
                 .is_none()
-                .then(|| ProofCertificate::from_steps(expanded.steps.clone()))
+                .then(|| ProofCertificate::from_steps(expanded.steps))
                 .transpose()?;
+            Ok((certificate, expanded.blocker))
+        };
+        // Admit once per contract or individual claim, then share across
+        // all theorems produced for that target.
+        if proof_context.constants.grouped_contract {
+            let (certificate, blocker) = expand(None)?;
             for theorem in &mut verified {
-                theorem.expanded_proof = expanded_certificate.clone();
-                theorem.expansion_blocker = expanded.blocker.clone();
+                theorem.expanded_proof = certificate.clone();
+                theorem.expansion_blocker = blocker.clone();
             }
         } else {
-            for (claim_index, claim) in claims.iter().enumerate() {
-                let mut expanded = retained_surface.clone();
-                append_loop_return_closers(
-                    &mut expanded.steps,
-                    &loop_return_closures,
-                    Some(claim_index),
-                )?;
-                complete_loop_return_expansion(
-                    expansion_capture.as_deref_mut(),
-                    &expanded.steps,
-                    &loop_return_closures,
-                )?;
-                // A proof case split written after execution is rebuilt from
-                // the outcomes' recorded choices, as for a grouped proof.
-                // Without it the arms' tactics are emitted with no `if`
-                // around them, and lose the case fact each arm relies on.
-                let appended = if has_departures {
-                    append_owned_paths(&mut expanded.steps, &surface_closers_by_claim[claim_index])
-                } else if keep_post_execution_scopes {
-                    append_scoped_suffix(
-                        &mut expanded.steps,
-                        &surface_closers_by_claim[claim_index],
-                    )
-                } else if has_post_execution_choices {
-                    synthesize_post_execution_paths(
-                        &surface_post_tactics_by_path,
-                        &surface_closers_by_claim[claim_index],
-                        &surface_post_choices_by_path,
-                        &[],
-                        unrouted_terminal_choices,
-                    )
-                    .map(|suffix| {
-                        for step in suffix {
-                            append_surface_step_to_leaves(&mut expanded.steps, step);
-                        }
-                    })
-                    .or_else(|message| {
-                        append_paths_by_leaf(
-                            &mut expanded.steps,
-                            &surface_closers_by_claim[claim_index],
-                        )
-                        .map_err(|_| message)
-                    })
-                } else {
-                    append_post_and_closers(
-                        &mut expanded.steps,
-                        &surface_post_tactics_by_path,
-                        &surface_closers_by_claim[claim_index],
-                    )
-                };
-                if let Err(message) = appended {
-                    expanded.block(message);
-                }
+            for (index, claim) in claims.iter().enumerate() {
+                let (certificate, blocker) = expand(Some(index))?;
                 let verified_claim = claim.verified_claim();
-                // One admitted certificate per claim, shared by every path
-                // that certified it, for the reason above.
-                let expanded_certificate = expanded
-                    .blocker
-                    .is_none()
-                    .then(|| ProofCertificate::from_steps(expanded.steps.clone()))
-                    .transpose()?;
                 for theorem in &mut verified {
                     if theorem.claim == verified_claim {
-                        theorem.expanded_proof = expanded_certificate.clone();
-                        theorem.expansion_blocker = expanded.blocker.clone();
+                        theorem.expanded_proof = certificate.clone();
+                        theorem.expansion_blocker = blocker.clone();
                     }
                 }
             }
@@ -8053,9 +7927,7 @@ fn finish_ordered_proof<'a>(
                 &deferred_capture_branches_by_path,
                 &implicit_closure_by_path,
                 &deferred_capture_prefixes_by_path,
-                &surface_post_path_indices,
-                &surface_post_tactics_by_path,
-                &surface_grouped_closers_by_path,
+                &post_paths,
                 call_edges,
             );
         }
@@ -8101,9 +7973,7 @@ fn finish_ordered_proof<'a>(
                     &branches,
                     &implicit,
                     &prefixes,
-                    &surface_post_path_indices,
-                    &surface_post_tactics_by_path,
-                    &surface_grouped_closers_by_path,
+                    &post_paths,
                     call_edges,
                 );
                 if let Some(target) = capture.target_mut(deferred.source_index) {
@@ -8134,9 +8004,7 @@ fn finish_deferred_expansion(
     deferred_capture_branches_by_path: &[(Option<Vec<bool>>, Option<bool>)],
     implicit_closure_by_path: &[bool],
     deferred_capture_prefixes_by_path: &[(usize, usize)],
-    surface_post_path_indices: &[usize],
-    surface_post_tactics_by_path: &[PostTactics],
-    surface_grouped_closers_by_path: &[PostTactics],
+    post_paths: &[PostExecutionPath],
     call_edges: Option<&Vec<bool>>,
 ) {
     // A tactic whose claims all closed by exact checks or grouped
@@ -8185,7 +8053,7 @@ fn finish_deferred_expansion(
         && surface_has_repeated_branch_conditions(&retained_surface.steps)
         && deferred.post_execution_index != DeferredTacticCapture::NESTED
         && retained_surface.path_choices.is_empty()
-        && deferred_capture_tactics_by_path.len() == surface_post_path_indices.len()
+        && deferred_capture_tactics_by_path.len() == post_paths.len()
     {
         // Reuse the execution prefix at its original branch points.
         // Repeating only its guards at function exit can reread a
@@ -8200,9 +8068,9 @@ fn finish_deferred_expansion(
             .zip(deferred_capture_tactics_by_path)
             .enumerate()
             .map(|(index, ((post_end, closer_end), delta))| {
-                surface_post_tactics_by_path[index].written[..*post_end]
+                post_paths[index].body.written[..*post_end]
                     .iter()
-                    .chain(&surface_grouped_closers_by_path[index].written[..*closer_end])
+                    .chain(&post_paths[index].grouped.written[..*closer_end])
                     .chain(delta)
                     .cloned()
                     .collect::<Vec<_>>()
@@ -8305,21 +8173,53 @@ mod tests {
     use crate::kernel::test_terms as t;
     use crate::surface::tests::raw_root_comparison;
 
+    fn post_path(body: Vec<ProofTactic>, grouped: Vec<ProofTactic>) -> PostExecutionPath {
+        PostExecutionPath {
+            index: 0,
+            body: PostTactics::new(body),
+            grouped: PostTactics::new(grouped),
+            per_claim: vec![],
+            choices: vec![],
+            outcome: None,
+            terminal: None,
+        }
+    }
+
+    #[test]
+    fn grouped_and_individual_expansions_use_the_same_body_and_the_selected_closer() {
+        let mut path = post_path(vec![ProofTactic::Step], vec![ProofTactic::Enumerate]);
+        path.per_claim
+            .push(PostTactics::new(vec![ProofTactic::CloseByFact]));
+        for (claim, closer) in [
+            (None, ProofTactic::Enumerate),
+            (Some(0), ProofTactic::CloseByFact),
+        ] {
+            let suffix =
+                synthesize_post_execution_paths(std::slice::from_ref(&path), claim, false).unwrap();
+            assert_eq!(
+                ProofCertificate::from_steps(suffix)
+                    .unwrap()
+                    .to_proof_tactics(),
+                vec![ProofTactic::Step, closer]
+            );
+        }
+    }
+
     #[test]
     fn normalized_post_proof_keeps_separate_and_combined_error_offsets() {
-        let body = PostTactics::new(vec![ProofTactic::Step]);
-        let tail = PostTactics::new(vec![ProofTactic::Solve]);
+        let path = post_path(vec![ProofTactic::Step], vec![ProofTactic::Solve]);
+        let (body, tail) = (&path.body, &path.grouped);
         let separate = ProofCertificate::from_proof_tactics(&tail.written).unwrap_err();
         let combined =
             ProofCertificate::from_proof_tactics(&[ProofTactic::Step, ProofTactic::Solve])
                 .unwrap_err();
         let first = body.steps().unwrap();
         assert_eq!(
-            body.path(&tail, &[]).err().unwrap(),
+            path.alternative(None).err().unwrap(),
             format!("post-execution closer is not simple: {separate}")
         );
         assert_eq!(
-            body.suffix(&tail).unwrap_err(),
+            body.suffix(tail).unwrap_err(),
             format!("path contained a non-simple tactic: {combined}")
         );
         assert!(std::ptr::eq(first, body.steps().unwrap()));
@@ -8331,29 +8231,28 @@ mod tests {
             name: "P".into(),
             arguments: vec![],
         };
-        let choices = [true, true, false, false].map(|value| {
-            vec![SurfacePathChoice {
+        let mut paths = [true, true, false, false].map(|value| {
+            let mut path = post_path(
+                vec![
+                    ProofTactic::Step,
+                    if value {
+                        ProofTactic::CloseByFact
+                    } else {
+                        ProofTactic::Enumerate
+                    },
+                ],
+                vec![ProofTactic::Enumerate],
+            );
+            path.choices.push(SurfacePathChoice {
                 occurrence: 7,
                 selector: SurfacePathSelector::Proposition(condition.clone()),
                 value,
                 tactic_offset: 1,
                 scope_end: None,
-            }]
+            });
+            path
         });
-        let tactics = [true, true, false, false].map(|value| {
-            vec![
-                ProofTactic::Step,
-                if value {
-                    ProofTactic::CloseByFact
-                } else {
-                    ProofTactic::Enumerate
-                },
-            ]
-        });
-        let tactics = tactics.map(PostTactics::new);
-        let closers = vec![PostTactics::new(vec![ProofTactic::Enumerate]); 4];
-        let steps =
-            synthesize_post_execution_paths(&tactics, &closers, &choices, &[], &[]).unwrap();
+        let steps = synthesize_post_execution_paths(&paths, None, true).unwrap();
         let [
             ProofStep::Step,
             ProofStep::If {
@@ -8375,10 +8274,10 @@ mod tests {
             else_proof.steps(),
             &[ProofStep::Enumerate, ProofStep::Enumerate]
         );
-        let mut mismatched = tactics;
-        mismatched[1] = PostTactics::new(vec![ProofTactic::Enumerate, ProofTactic::CloseByFact]);
-        assert!(
-            synthesize_post_execution_paths(&mismatched, &closers, &choices, &[], &[]).is_err()
+        paths[1].body = PostTactics::new(vec![ProofTactic::Enumerate, ProofTactic::CloseByFact]);
+        assert_eq!(
+            synthesize_post_execution_paths(&paths, None, true).unwrap_err(),
+            "certified paths do not share one branch prefix"
         );
     }
 
