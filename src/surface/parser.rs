@@ -18062,7 +18062,7 @@ impl Parser {
                 }
                 if self.names.contains_any(NameKind::VALUES, &name)
                     || self.specification_binding_kind(&name).is_some()
-                    || self.names.spec_types.get(&name).is_some_and(|ty| ty.is_slice_pointer())
+                    || self.is_slice_binding(&name)
                 {
                     Ok(SyntaxTerm::Binding(name))
                 } else {

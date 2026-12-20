@@ -1542,12 +1542,37 @@ fn expand_declared_resource_ensure_clause(
             resource_definitions,
         )?),
     };
+    // The proof names contract lets directly. Resolve methods in that
+    // spelling with the same lexical types as in the published proposition,
+    // where each use of the name is wrapped in a let.
+    if let Some(goal) = clause.proof_goal.take() {
+        return resource_definitions.constructors.with_scope(|| {
+            clause.proof_bindings = clause
+                .proof_bindings
+                .into_iter()
+                .map(|(name, ty, value)| {
+                    let (value, _) =
+                        expand_let_value(&name, ty.as_ref(), value, resource_definitions)?;
+                    Ok((name, ty, value))
+                })
+                .collect::<Result<_, ClickError>>()?;
+            clause.proof_goal = Some(expand_declared_resource_proposition(
+                goal,
+                resource_definitions,
+            )?);
+            clause.proof = expand_declared_resource_proof_of(
+                clause.proof,
+                clause.proof_goal.as_ref(),
+                resource_definitions,
+            )?;
+            Ok(clause)
+        });
+    }
     let goal = match &clause.ensure {
-        Ensure::Proposition(proposition) => Some(proposition.clone()),
+        Ensure::Proposition(proposition) => Some(proposition),
         _ => None,
     };
-    clause.proof =
-        expand_declared_resource_proof_of(clause.proof, goal.as_ref(), resource_definitions)?;
+    clause.proof = expand_declared_resource_proof_of(clause.proof, goal, resource_definitions)?;
     Ok(clause)
 }
 

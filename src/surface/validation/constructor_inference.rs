@@ -668,6 +668,14 @@ impl ConstructorTypes {
             .collect()
     }
 
+    /// Restore lexical bindings together, including on an expansion error.
+    pub(super) fn with_scope<T>(&self, body: impl FnOnce() -> T) -> T {
+        let scope = self.variables.borrow().scope();
+        let result = body();
+        self.restore(scope);
+        result
+    }
+
     /// Bind each of `names` to its type for the scope `body` expands,
     /// then restore what the names meant outside.
     pub(super) fn with_bindings<T, N: Clone + Into<SurfaceBinder>>(
@@ -676,13 +684,12 @@ impl ConstructorTypes {
         types: Vec<Option<ClickType>>,
         body: impl FnOnce() -> T,
     ) -> T {
-        let scope = self.variables.borrow().scope();
-        for (name, click_type) in names.iter().zip(types) {
-            let _ = self.bind(name.clone(), click_type);
-        }
-        let result = body();
-        self.restore(scope);
-        result
+        self.with_scope(|| {
+            for (name, click_type) in names.iter().zip(types) {
+                let _ = self.bind(name.clone(), click_type);
+            }
+            body()
+        })
     }
 
     /// The type of `expression` for a `let` binding it initializes.

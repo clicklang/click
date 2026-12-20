@@ -92,6 +92,16 @@ fn c_only_type(ty: InterfaceType) -> bool {
 }
 
 impl Parser {
+    /// The current lexical binding wins even if it shadows a slice with
+    /// something whose type the parser cannot yet infer.
+    pub(super) fn is_slice_binding(&self, name: &str) -> bool {
+        let ty = match self.let_operands.get(name) {
+            Some(binding) => binding.ty,
+            None => self.names.spec_types.get(name).copied(),
+        };
+        ty.is_some_and(InterfaceType::is_slice_pointer)
+    }
+
     pub(super) fn specification_binding_kind(
         &self,
         name: &(impl binders::BinderKey + ?Sized),
