@@ -4,7 +4,7 @@ use crate::languages::PreparedProgram;
 use crate::languages::c::compiler_import::PreparedCImport;
 use crate::languages::c::target::CTarget;
 use crate::languages::c::thread_runtime::{MutexOperation, PthreadOperation};
-use crate::languages::interface::RecordLayout;
+use crate::languages::interface::{RecordLayout, StorageDeclaration};
 use sha2::{Digest, Sha256};
 #[cfg(test)]
 use std::cell::Cell;
@@ -3894,10 +3894,14 @@ impl parser::FunctionLocals {
         }
     }
 
-    fn struct_values(&self) -> impl Iterator<Item = (String, String)> {
-        self.types
-            .iter()
-            .filter_map(|(name, ty)| Some((name.clone(), ty.struct_name()?.to_owned())))
+    fn struct_values(&self) -> impl Iterator<Item = (String, StorageDeclaration)> {
+        self.types.iter().filter_map(|(name, ty)| {
+            ty.struct_name()?;
+            Some((
+                name.clone(),
+                StorageDeclaration::Complete(ty.to_kernel_type()),
+            ))
+        })
     }
 }
 
@@ -4979,7 +4983,7 @@ impl parser::ProgramLayouts {
                 );
             }
             let locals = parser::FunctionLocals::for_function(function);
-            tables.aggregate_objects.insert(
+            tables.object_declarations.insert(
                 function.source_name().to_string(),
                 locals.struct_values().collect(),
             );
@@ -5450,45 +5454,15 @@ fn with_linked_globals(
     function: crate::languages::interface::ImportedFunction,
     parsed_sources: &BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>,
 ) -> crate::languages::interface::ImportedFunction {
-    let Some((_, defined)) = parsed_sources
-        .values()
-        .find(|(_, defined)| !defined.globals().is_empty() || !defined.global_arrays().is_empty())
-    else {
+    let Some((_, defined)) = parsed_sources.values().find(|(_, defined)| {
+        !defined.globals().is_empty()
+            || !defined.global_arrays().is_empty()
+            || !defined.global_aggregates().is_empty()
+            || !defined.global_aggregate_arrays().is_empty()
+    }) else {
         return function;
     };
-    function
-        .with_globals(
-            defined
-                .globals()
-                .iter()
-                .filter(|(_, object)| !object.is_file_static())
-                .map(|(name, object)| (name.clone(), object.clone()))
-                .collect(),
-        )
-        .with_global_arrays(
-            defined
-                .global_arrays()
-                .iter()
-                .filter(|(_, object)| !object.is_file_static())
-                .map(|(name, object)| (name.clone(), object.clone()))
-                .collect(),
-        )
-        .with_global_aggregates(
-            defined
-                .global_aggregates()
-                .iter()
-                .filter(|(_, object)| !object.is_file_static())
-                .map(|(name, object)| (name.clone(), object.clone()))
-                .collect(),
-        )
-        .with_global_aggregate_arrays(
-            defined
-                .global_aggregate_arrays()
-                .iter()
-                .filter(|(_, object)| !object.is_file_static())
-                .map(|(name, object)| (name.clone(), object.clone()))
-                .collect(),
-        )
+    function.with_linked_globals(&crate::languages::interface::LinkedGlobals::of([defined]))
 }
 
 pub(in crate::surface) fn external_c_function(

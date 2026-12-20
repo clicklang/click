@@ -369,9 +369,7 @@ impl Parser {
                     self.rust_declared_values.clone(),
                 ),
             },
-            struct_array_params: BTreeSet::new(),
             reference_params: BTreeSet::new(),
-            aggregate_result: false,
         })
     }
 

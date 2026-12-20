@@ -6399,30 +6399,17 @@ pub(super) fn struct_class_of_fields(
     contents.build(name)
 }
 
-/// Adds what a member of type `interface_type` contributes to its struct's
-/// contents. `struct_array` marks an inline array of embedded structs.
+/// Arrays contribute their inline element's class. A pointer member
+/// contributes only its own class, even if its target is a union.
 fn add_member_class(
     contents: &mut crate::kernel::effective_type::CStructContentsBuilder,
     interface_type: InterfaceType,
     structs: &DeclarationMap<RecordLayout>,
     unions: &DeclarationMap<CUnionLayout>,
 ) {
-    use crate::kernel::effective_type::{CPointeeBase, CStructClass};
-    let base = interface_type.base_type();
-    match (base.struct_name(), base.union_name()) {
-        (Some(name), _)
-            if matches!(
-                interface_type.without_array_bounds(),
-                InterfaceType::Struct(_)
-            ) =>
-        {
-            contents.embed(struct_class_in(name, structs, unions))
-        }
-        (Some(name), _) => contents.member(struct_pointer_class(
-            interface_type,
-            CPointeeBase::Struct(CStructClass::opaque(name)),
-        )),
-        (None, Some(name)) if !interface_type.is_pointer() => match unions.get(name) {
+    match interface_type.without_array_bounds() {
+        InterfaceType::Struct(id) => contents.embed(struct_class_in(id.name(), structs, unions)),
+        InterfaceType::Union(id) => match unions.get(id.name()) {
             Some(layout) => {
                 for field in layout.fields.values() {
                     add_member_class(contents, field.interface_type, structs, unions);
@@ -8701,11 +8688,12 @@ impl Parser {
         &self,
         function: ImportedFunction,
     ) -> Result<ImportedFunction, CSyntaxError> {
-        let function = function
-            .with_globals(self.globals.clone())
-            .with_global_arrays(self.global_arrays.clone())
-            .with_global_aggregates(self.global_aggregates.clone())
-            .with_global_aggregate_arrays(self.global_aggregate_arrays.clone());
+        let function = function.with_global_storage(
+            self.globals.clone(),
+            self.global_arrays.clone(),
+            self.global_aggregates.clone(),
+            self.global_aggregate_arrays.clone(),
+        );
         function.validate_static_initializers()?;
         Ok(function)
     }
@@ -9814,7 +9802,6 @@ impl Parser {
                     pointee_constant: false,
                     reference: false,
                     struct_layout: None,
-                    pointee_struct_class: None,
                     fixed_reference_bounds: None,
                 });
                 if self.peek() != Some(&Token::Comma) {
@@ -9907,26 +9894,15 @@ impl Parser {
             }
             // C adjusts an array parameter once. A node *children[N]
             // parameter is a pointer to pointer slots, never an array of nodes.
-            let struct_layout = if struct_array {
+            let struct_layout =
+                struct_value_layout.or_else(|| self.pointee_record_layout(interface_type));
+            if struct_array && struct_layout.is_none() {
                 let tag = parsed_type
                     .interface_type
                     .struct_name()
                     .expect("struct array");
-                Some(
-                    self.structs
-                        .get(tag)
-                        .ok_or_else(|| {
-                            self.error_here(format!("unknown struct declaration `{tag}`"))
-                        })?
-                        .clone(),
-                )
-            } else {
-                struct_value_layout.or_else(|| self.pointee_record_layout(interface_type))
-            };
-            let struct_name = interface_type
-                .base_type()
-                .struct_name()
-                .filter(|_| !struct_array && !struct_value);
+                return Err(self.error_here(format!("unknown struct declaration `{tag}`")));
+            }
             parameters.push(ImportedParameter {
                 interface_type,
                 name: kernel_name,
@@ -9937,16 +9913,6 @@ impl Parser {
                 pointee_constant,
                 reference: false,
                 struct_layout,
-                pointee_struct_class: struct_name
-                    .and_then(|name| {
-                        struct_pointer_class(
-                            interface_type,
-                            crate::kernel::effective_type::CPointeeBase::Struct(
-                                self.struct_class(name),
-                            ),
-                        )
-                    })
-                    .and_then(|class| class.pointee()),
             });
 
             if self.peek() != Some(&Token::Comma) {
@@ -20546,13 +20512,16 @@ impl ImportedParameter {
             .with_pointee_constant(self.pointee_is_constant());
         }
         let interface_type = self.interface_type.to_kernel_type();
-        let pointee_class = (self.struct_name().is_none())
-            .then(|| {
-                let pointee = self.interface_type.pointee_type()?;
-                pointee.access_class()
-            })
-            .flatten()
-            .or_else(|| self.pointee_struct_class.clone());
+        // The C layout supplies a record's aliasing class, independently
+        // of whether the parameter was written as an array or a pointer.
+        // A nominal tag alone gives no C access rights or restrictions.
+        let pointee_class = match self.interface_type.pointee_type() {
+            Some(InterfaceType::Struct(_)) => self
+                .pointee_struct_layout()
+                .and_then(|layout| layout.class.clone())
+                .map(crate::kernel::effective_type::CAccessClass::Struct),
+            other => other.and_then(InterfaceType::access_class),
+        };
         let mut parameter = crate::kernel::program_parameter(self.name.clone(), interface_type)
             .with_volatile(self.is_volatile())
             .with_pointee_volatile(self.pointee_is_volatile())

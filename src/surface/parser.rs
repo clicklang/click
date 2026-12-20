@@ -312,12 +312,9 @@ pub(in crate::surface) struct ProgramLayouts {
     pub(in crate::surface) struct_layouts:
         BTreeMap<String, crate::languages::interface::RecordLayout>,
     pub(in crate::surface) union_layouts: BTreeMap<String, syntax::CUnionLayout>,
-    /// Each function's address-backed aggregate objects, with their structs.
-    pub(in crate::surface) aggregate_objects: BTreeMap<String, BTreeMap<String, String>>,
-    /// Each function's aggregate objects that are arrays.
-    pub(in crate::surface) aggregate_array_objects: BTreeMap<String, BTreeSet<String>>,
-    /// The shapes of the arrays each function's contract may index.
-    pub(in crate::surface) global_arrays: BTreeMap<String, BTreeMap<String, StorageDeclaration>>,
+    /// Declared record and array storage addressable in each function.
+    pub(in crate::surface) object_declarations:
+        BTreeMap<String, BTreeMap<String, StorageDeclaration>>,
     /// By translation unit, the globals and function statics a contract may
     /// name, `name` or `function::name`.
     pub(in crate::surface) qualified_objects:
@@ -1321,16 +1318,13 @@ struct Parser {
     /// See [`ProgramLayouts::rust_enum_types`].
     rust_enum_types: BTreeMap<String, crate::kernel::TypeParameterName>,
     union_layouts: BTreeMap<String, syntax::CUnionLayout>,
-    aggregate_objects_by_function: BTreeMap<String, BTreeMap<String, String>>,
-    aggregate_array_objects_by_function: BTreeMap<String, BTreeSet<String>>,
-    global_arrays_by_function: BTreeMap<String, BTreeMap<String, StorageDeclaration>>,
+    object_declarations_by_function: BTreeMap<String, BTreeMap<String, StorageDeclaration>>,
     /// The signature takes precedence over body locals of the same name.
     locals_by_function: BTreeMap<String, FunctionLocals>,
     current_reference_result: bool,
     /// The C type of the current function's `result`, which keeps its C
     /// meaning in a comparison when it is a pointer or a float.
     current_result_interface_type: Option<InterfaceType>,
-    current_aggregate_result: bool,
     /// The lexical names bound at the cursor that carry no further data:
     /// contract bindings, Integer parameters and lets, theorem parameters
     /// and proof binders (see [`NameKind`]).
@@ -1538,7 +1532,6 @@ pub(in crate::surface) fn algebraic_field_c_type_supported(interface_type: Inter
 struct ParsedParameterType {
     ty: ParsedType,
     declared_bytes: Option<u32>,
-    struct_array: bool,
 }
 
 impl ParsedParameterType {
@@ -1552,7 +1545,6 @@ impl ParsedParameterType {
                 reference: self.ty.reference,
             },
             declared_bytes: self.declared_bytes,
-            struct_array: self.struct_array,
         }
     }
 }
@@ -1561,13 +1553,11 @@ impl ParsedParameterType {
 struct ParsedParameter {
     parameter: FunctionParameter,
     declared_bytes: Option<u32>,
-    struct_array: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ParsedParameters {
     parameters: Vec<FunctionParameter>,
-    struct_array_params: BTreeSet<String>,
     reference_params: BTreeSet<String>,
     declared_loadable_bytes: Vec<(String, u32)>,
 }
@@ -1575,9 +1565,7 @@ struct ParsedParameters {
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ParsedFunctionSignature {
     signature: FunctionSignature,
-    struct_array_params: BTreeSet<String>,
     reference_params: BTreeSet<String>,
-    aggregate_result: bool,
 }
 
 impl ProgramLayouts {
@@ -1862,8 +1850,6 @@ impl Parser {
             struct_layouts,
             union_layouts,
             BTreeMap::new(),
-            BTreeMap::new(),
-            BTreeMap::new(),
             None,
             &BTreeMap::new(),
             &BTreeMap::new(),
@@ -1900,9 +1886,7 @@ impl Parser {
             source,
             layouts.struct_layouts,
             layouts.union_layouts,
-            layouts.aggregate_objects,
-            layouts.aggregate_array_objects,
-            layouts.global_arrays,
+            layouts.object_declarations,
             container,
             &layouts.rust_trait_instances,
             &layouts.record_spellings,
@@ -2105,9 +2089,7 @@ impl Parser {
         source: &str,
         struct_layouts: BTreeMap<String, crate::languages::interface::RecordLayout>,
         union_layouts: BTreeMap<String, syntax::CUnionLayout>,
-        aggregate_objects_by_function: BTreeMap<String, BTreeMap<String, String>>,
-        aggregate_array_objects_by_function: BTreeMap<String, BTreeSet<String>>,
-        global_arrays_by_function: BTreeMap<String, BTreeMap<String, StorageDeclaration>>,
+        object_declarations_by_function: BTreeMap<String, BTreeMap<String, StorageDeclaration>>,
         container: Option<&crate::source::SourceContainer>,
         rust_trait_instances: &BTreeMap<String, BTreeSet<Vec<String>>>,
         record_spellings: &BTreeMap<String, String>,
@@ -2329,13 +2311,10 @@ impl Parser {
             library_module,
             library_primitives,
             symbols,
-            aggregate_objects_by_function,
-            aggregate_array_objects_by_function,
-            global_arrays_by_function,
+            object_declarations_by_function,
             locals_by_function: BTreeMap::new(),
             current_reference_result: false,
             current_result_interface_type: None,
-            current_aggregate_result: false,
             names: NameTable::default(),
             entry_resource_targets: ResourceTargets::default(),
             integer_function_names: BTreeSet::new(),
@@ -3764,7 +3743,7 @@ impl Parser {
             ProgramExpression::Variable(crate::kernel::BindingName::Named(name))
                 if let Some(row) = self
                     .names
-                    .global_arrays
+                    .object_declarations
                     .get(name)
                     .and_then(|array| array.array_element_type()) =>
             {
@@ -3791,10 +3770,6 @@ impl Parser {
             &mut self.names.spec_types,
             spec_parameter_types(&parsed_parameters.parameters),
         );
-        let previous_struct_array_params = self.names.replace(
-            NameKind::StructArrayParameter,
-            parsed_parameters.struct_array_params,
-        );
         let previous_reference_params = self.names.replace(
             NameKind::ReferenceParameter,
             parsed_parameters.reference_params,
@@ -3805,8 +3780,6 @@ impl Parser {
         );
         let body = self.parse_proposition()?;
         self.names.spec_types = previous_spec_types;
-        self.names
-            .replace(NameKind::StructArrayParameter, previous_struct_array_params);
         self.names
             .replace(NameKind::ReferenceParameter, previous_reference_params);
         self.names.algebraic_params = previous_algebraic_params;
@@ -3890,10 +3863,6 @@ impl Parser {
             &mut self.names.spec_types,
             spec_parameter_types(&parsed_parameters.parameters),
         );
-        let previous_struct_array_params = self.names.replace(
-            NameKind::StructArrayParameter,
-            parsed_parameters.struct_array_params,
-        );
         let previous_reference_params = self.names.replace(
             NameKind::ReferenceParameter,
             parsed_parameters.reference_params,
@@ -3925,8 +3894,6 @@ impl Parser {
             body
         };
         self.names.spec_types = previous_spec_types;
-        self.names
-            .replace(NameKind::StructArrayParameter, previous_struct_array_params);
         self.names
             .replace(NameKind::ReferenceParameter, previous_reference_params);
         self.names.algebraic_params = previous_algebraic_params;
@@ -4009,10 +3976,6 @@ impl Parser {
             &mut self.names.spec_types,
             spec_parameter_types(&parsed_parameters.parameters),
         );
-        let previous_struct_array_params = self.names.replace(
-            NameKind::StructArrayParameter,
-            parsed_parameters.struct_array_params,
-        );
         let previous_reference_params = self.names.replace(
             NameKind::ReferenceParameter,
             parsed_parameters.reference_params,
@@ -4068,8 +4031,6 @@ impl Parser {
             self.record_resource_outputs(&name, body);
         }
         self.names.spec_types = previous_spec_types;
-        self.names
-            .replace(NameKind::StructArrayParameter, previous_struct_array_params);
         self.names
             .replace(NameKind::ReferenceParameter, previous_reference_params);
         self.names.algebraic_params = previous_algebraic_params;
@@ -4653,14 +4614,12 @@ impl Parser {
     ) -> Result<(ParsedParameters, Vec<ResourceClause>), ClickError> {
         let mut resource_parameters = Vec::new();
         let mut parameters = Vec::new();
-        let mut struct_array_params = BTreeSet::new();
         let mut reference_params = BTreeSet::new();
         let mut declared_loadable_bytes = Vec::new();
         if self.peek() == Some(&Token::RParen) {
             return Ok((
                 ParsedParameters {
                     parameters,
-                    struct_array_params,
                     reference_params,
                     declared_loadable_bytes,
                 },
@@ -4713,7 +4672,6 @@ impl Parser {
                                     reference: false,
                                 },
                                 declared_bytes: None,
-                                struct_array: false,
                             }
                         } else {
                             self.parse_parameter_array_suffix(name, parsed_type)?
@@ -4728,12 +4686,8 @@ impl Parser {
                                 reference: false,
                             },
                             declared_bytes: None,
-                            struct_array: false,
                         }
                     };
-                    if parsed_parameter.struct_array {
-                        struct_array_params.insert(parsed_parameter.parameter.name.clone());
-                    }
                     if parsed_parameter.parameter.is_reference() {
                         reference_params.insert(parsed_parameter.parameter.name.clone());
                     }
@@ -4754,7 +4708,6 @@ impl Parser {
                     return Ok((
                         ParsedParameters {
                             parameters,
-                            struct_array_params,
                             reference_params,
                             declared_loadable_bytes,
                         },
@@ -4818,7 +4771,6 @@ impl Parser {
         let previous_integer_lets = self.names.take(NameKind::IntegerLet);
         let previous_let_operands = self.take_let_operands();
         let mut execution_types = BinderMap::new();
-        let mut execution_struct_array_params = BTreeSet::new();
         let mut executed_reference_params = BTreeSet::new();
         let executes = if self.peek_ident() == Some("executes") {
             self.position += 1;
@@ -4827,7 +4779,6 @@ impl Parser {
             let call_parameters = self.parse_parameters()?;
             self.expect(Token::RParen)?;
             execution_types = spec_parameter_types(&call_parameters.parameters);
-            execution_struct_array_params = call_parameters.struct_array_params;
             // The proof names the executed function's parameters, so its
             // references are referents there too.
             executed_reference_params = call_parameters.reference_params;
@@ -4863,10 +4814,6 @@ impl Parser {
         let previous_spec_types = std::mem::replace(
             &mut self.names.spec_types,
             spec_parameter_types(&parsed_parameters.parameters),
-        );
-        let previous_struct_array_params = self.names.replace(
-            NameKind::StructArrayParameter,
-            parsed_parameters.struct_array_params,
         );
         let mut theorem_reference_params = parsed_parameters.reference_params;
         theorem_reference_params.extend(executed_reference_params);
@@ -5034,10 +4981,6 @@ impl Parser {
                         for (name, ty) in execution_types.iter() {
                             self.names.set_scoped_spec_type(name, Some(*ty));
                         }
-                        for name in &execution_struct_array_params {
-                            self.names
-                                .set_scoped(NameKind::StructArrayParameter, name, true);
-                        }
                         let parsed = self.parse_ensure_clause_with_execution_scope(Some(&names));
                         self.names.end(scope);
                         let (ensure, introduced) = parsed?;
@@ -5069,8 +5012,6 @@ impl Parser {
         let body_close = self.here();
         self.expect(Token::RBrace)?;
         self.names.spec_types = previous_spec_types;
-        self.names
-            .replace(NameKind::StructArrayParameter, previous_struct_array_params);
         self.names
             .replace(NameKind::ReferenceParameter, previous_reference_params);
         self.names.algebraic_params = previous_algebraic_params;
@@ -5270,9 +5211,7 @@ impl Parser {
             written_instance || self.rust_written_instances.contains(&self.position);
         let ParsedFunctionSignature {
             signature,
-            struct_array_params,
             mut reference_params,
-            aggregate_result,
         } = {
             let previous = std::mem::replace(&mut self.exact_long_rank, true);
             let signature = self.parse_function_signature();
@@ -5437,40 +5376,16 @@ impl Parser {
         );
         let previous_parameter_struct_casts =
             std::mem::take(&mut self.names.parameter_struct_casts);
-        let aggregate_objects = table_name
+        // A parameter shadows a file-scope object for its whole contract.
+        let objects = table_name
             .as_ref()
-            .and_then(|name| self.aggregate_objects_by_function.get(name))
-            .cloned()
-            .unwrap_or_default();
-        let previous_aggregate_objects =
-            std::mem::replace(&mut self.names.aggregate_objects, aggregate_objects);
-        // A parameter shadowing a file-scope array hides it inside this
-        // function, for indexing shapes and element widths alike.
-        let global_arrays = table_name
-            .as_ref()
-            .and_then(|name| self.global_arrays_by_function.get(name))
-            .cloned()
-            .unwrap_or_default()
+            .and_then(|name| self.object_declarations_by_function.get(name))
             .into_iter()
-            .filter(|(name, _)| !parameter_names.contains(name))
+            .flat_map(|objects| objects.iter())
+            .filter(|(name, _)| !parameter_names.contains(*name))
+            .map(|(name, declaration)| (name.clone(), *declaration))
             .collect();
-        let previous_global_arrays =
-            std::mem::replace(&mut self.names.global_arrays, global_arrays);
-        let mut visible_struct_array_params = struct_array_params;
-        if let Some(aggregate_array_objects) = table_name
-            .as_ref()
-            .and_then(|name| self.aggregate_array_objects_by_function.get(name))
-        {
-            visible_struct_array_params.extend(
-                aggregate_array_objects
-                    .iter()
-                    .filter(|name| !parameter_names.contains(*name))
-                    .cloned(),
-            );
-        }
-        let previous_struct_array_params = self
-            .names
-            .replace(NameKind::StructArrayParameter, visible_struct_array_params);
+        let previous_objects = std::mem::replace(&mut self.names.object_declarations, objects);
         let previous_reference_params = self
             .names
             .replace(NameKind::ReferenceParameter, reference_params);
@@ -5481,8 +5396,6 @@ impl Parser {
         let previous_result_c_type = self
             .current_result_interface_type
             .replace(signature.return_type());
-        let previous_aggregate_result =
-            std::mem::replace(&mut self.current_aggregate_result, aggregate_result);
         // The closing braces of `if` blocks whose condition the types fix,
         // `if sizeof(u32) != 0 { ... }` at an instance: their clauses are
         // the function's own.
@@ -6225,14 +6138,7 @@ impl Parser {
             .and_then(|name| self.program_object_names_by_function.get(name))
             .cloned()
             .unwrap_or_else(|| {
-                std::sync::Arc::new(
-                    self.names
-                        .aggregate_objects
-                        .keys()
-                        .chain(self.names.global_arrays.keys())
-                        .cloned()
-                        .collect(),
-                )
+                std::sync::Arc::new(self.names.object_declarations.keys().cloned().collect())
             });
         self.names.spec_types = previous_spec_types;
         self.names.program_parameter_types = previous_c_parameter_types;
@@ -6249,15 +6155,11 @@ impl Parser {
         self.names.end_declaration(block_scope);
         self.names.resource_bindings = previous_resource_bindings;
         self.names.resource_targets = previous_resource_targets;
-        self.names.aggregate_objects = previous_aggregate_objects;
-        self.names.global_arrays = previous_global_arrays;
-        self.names
-            .replace(NameKind::StructArrayParameter, previous_struct_array_params);
+        self.names.object_declarations = previous_objects;
         self.names
             .replace(NameKind::ReferenceParameter, previous_reference_params);
         self.current_reference_result = previous_reference_result;
         self.current_result_interface_type = previous_result_c_type;
-        self.current_aggregate_result = previous_aggregate_result;
         self.names
             .replace(NameKind::IntegerParameter, previous_integer_params);
         self.names
@@ -6523,9 +6425,7 @@ impl Parser {
                     declared_loadable_bytes: parsed_parameters.declared_loadable_bytes,
                     rust_spelling: Default::default(),
                 },
-                struct_array_params: parsed_parameters.struct_array_params,
                 reference_params: parsed_parameters.reference_params,
-                aggregate_result: false,
             });
         }
         self.rust_vec_params.clear();
@@ -6707,7 +6607,6 @@ impl Parser {
         if diverges && self.peek_ident() == Some("throws") {
             return Err(self.error("`throws` must come before `diverges` in a signature"));
         }
-        let struct_array_params = parsed_parameters.struct_array_params;
         let reference_params = parsed_parameters.reference_params;
 
         let parsed = ParsedFunctionSignature {
@@ -6723,9 +6622,7 @@ impl Parser {
                 declared_loadable_bytes: parsed_parameters.declared_loadable_bytes,
                 rust_spelling: Default::default(),
             },
-            struct_array_params,
             reference_params,
-            aggregate_result: return_type.struct_name().is_some(),
         };
         if self.verifies_rust() && !self.in_contract_definition {
             let replacement = rust_signature_hint(&parsed)
@@ -6855,13 +6752,11 @@ impl Parser {
 
     fn parse_parameters(&mut self) -> Result<ParsedParameters, ClickError> {
         let mut parameters = Vec::new();
-        let mut struct_array_params = BTreeSet::new();
         let mut reference_params = BTreeSet::new();
         let mut declared_loadable_bytes = Vec::new();
         if self.peek() == Some(&Token::RParen) {
             return Ok(ParsedParameters {
                 parameters,
-                struct_array_params,
                 reference_params,
                 declared_loadable_bytes,
             });
@@ -6890,7 +6785,6 @@ impl Parser {
                 }
                 return Ok(ParsedParameters {
                     parameters,
-                    struct_array_params,
                     reference_params,
                     declared_loadable_bytes,
                 });
@@ -6919,7 +6813,6 @@ impl Parser {
                     Some(Token::RParen) => {
                         return Ok(ParsedParameters {
                             parameters,
-                            struct_array_params,
                             reference_params,
                             declared_loadable_bytes,
                         });
@@ -6951,7 +6844,6 @@ impl Parser {
                     Some(Token::RParen) => {
                         return Ok(ParsedParameters {
                             parameters,
-                            struct_array_params,
                             reference_params,
                             declared_loadable_bytes,
                         });
@@ -6977,15 +6869,11 @@ impl Parser {
                         reference: false,
                     },
                     declared_bytes: None,
-                    struct_array: false,
                 }
             } else {
                 let name = self.expect_ident("parameter name")?;
                 self.parse_parameter_array_suffix(name, parsed_type)?
             };
-            if parsed_parameter.struct_array {
-                struct_array_params.insert(parsed_parameter.parameter.name.clone());
-            }
             if parsed_parameter.parameter.is_reference() {
                 reference_params.insert(parsed_parameter.parameter.name.clone());
             }
@@ -7001,7 +6889,6 @@ impl Parser {
                 Some(Token::RParen) => {
                     return Ok(ParsedParameters {
                         parameters,
-                        struct_array_params,
                         reference_params,
                         declared_loadable_bytes,
                     });
@@ -7747,7 +7634,6 @@ impl Parser {
             return Ok(ParsedParameterType {
                 ty,
                 declared_bytes: None,
-                struct_array: false,
             });
         }
         let struct_array = ty.interface_type.struct_name().is_some();
@@ -7769,7 +7655,6 @@ impl Parser {
             return Ok(ParsedParameterType {
                 ty,
                 declared_bytes: None,
-                struct_array,
             });
         }
         self.array_parameter_type(ty, length)
@@ -7806,7 +7691,6 @@ impl Parser {
                 reference: false,
             },
             declared_bytes,
-            struct_array: false,
         })
     }
 
@@ -10585,7 +10469,7 @@ impl Parser {
     fn is_click_valued_receiver(&self, expression: &SyntaxTerm) -> bool {
         match expression {
             SyntaxTerm::Binding(name) => {
-                !self.names.global_arrays.contains_key(name)
+                !self.names.object_declarations.contains_key(name)
                     && !self.names.resource_bindings.contains_key(name)
             }
             SyntaxTerm::AlgebraicVariable { .. }
@@ -13718,89 +13602,23 @@ impl Parser {
             | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(name),
             )) => {
-                self.names.aggregate_objects.contains_key(name)
-                    || self.names.global_arrays.contains_key(name)
+                self.names.object_declarations.contains_key(name)
                     || self.qualified_object(name).is_some()
             }
             _ => false,
         };
         let mut dereferences_pointer = !names_aggregate_object;
-        let struct_name = place_type
-            .map(Self::member_owner)
-            .and_then(InterfaceType::struct_name);
-        let mut struct_array_element_width = match &surface_base {
-            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                binding @ (crate::kernel::BindingName::ReferenceCarrier(_)
-                | crate::kernel::BindingName::Local(_)
-                | crate::kernel::BindingName::Static(_)),
-            )) => self
-                .local_bindings
-                .info(binding)
-                .filter(|info| info.ty.is_some_and(|ty| ty.array_length().is_some()))
-                .and_then(SourceBindingInfo::struct_name)
-                .and_then(|name| self.struct_layouts.get(name))
-                .and_then(|layout| layout.size().bytes()),
-            SyntaxTerm::Binding(name)
-            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                crate::kernel::BindingName::Named(name),
-            )) if self.names.contains(NameKind::StructArrayParameter, name) => struct_name
-                .and_then(|name| self.struct_layouts.get(name))
-                .and_then(|layout| layout.size().bytes()),
-            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                crate::kernel::BindingName::Named(name),
-            )) => self
-                .qualified_object(name)
-                .filter(|object| {
-                    object.struct_name().is_some()
-                        && object.declaration.array_element_type().is_some()
-                })
-                .and_then(|object| object.struct_name())
-                .and_then(|name| self.struct_layouts.get(name))
-                .and_then(|layout| layout.size().bytes()),
-            _ => None,
-        };
-        let mut struct_array_type = match &surface_base {
-            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                binding @ (crate::kernel::BindingName::ReferenceCarrier(_)
-                | crate::kernel::BindingName::Local(_)
-                | crate::kernel::BindingName::Static(_)),
-            )) => self
-                .local_bindings
-                .info(binding)
-                .filter(|info| info.struct_name().is_some())
-                .and_then(|info| info.ty.filter(|ty| ty.array_length().is_some())),
-            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                crate::kernel::BindingName::Named(name),
-            )) => self
-                .qualified_object(name)
-                .filter(|object| object.struct_name().is_some())
-                .and_then(|object| object.declaration.index_type()),
-            _ => None,
-        };
-        let mut scalar_array_type = match &surface_base {
-            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                binding @ (crate::kernel::BindingName::ReferenceCarrier(_)
-                | crate::kernel::BindingName::Local(_)
-                | crate::kernel::BindingName::Static(_)),
-            )) => self
-                .local_bindings
-                .info(binding)
-                .filter(|info| info.struct_name().is_none())
-                .and_then(|info| info.ty.filter(|ty| ty.array_length().is_some())),
-            SyntaxTerm::Binding(name)
-            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                crate::kernel::BindingName::Named(name),
-            )) => self
-                .names
-                .global_arrays
-                .get(name)
-                .and_then(|array| array.index_type())
-                .or_else(|| {
-                    self.qualified_object(name)
-                        .and_then(|object| object.declaration.index_type())
-                }),
-            _ => None,
-        };
+        let array = self.declared_array(&surface_base);
+        let mut struct_array_element_width = array
+            .and_then(StorageDeclaration::struct_name)
+            .and_then(|name| self.struct_layouts.get(name))
+            .and_then(|layout| layout.size().bytes());
+        let mut struct_array_type = array
+            .filter(|d| d.struct_name().is_some())
+            .and_then(StorageDeclaration::index_type);
+        let mut scalar_array_type = array
+            .filter(|d| d.struct_name().is_none())
+            .and_then(StorageDeclaration::index_type);
         let mut indexed_scalar_field: Option<ProgramType> = None;
         let mut scalar_range_offset = None;
         let mut postfixes = 0;
@@ -13832,13 +13650,9 @@ impl Parser {
                     surface_base => surface_base,
                 };
                 dereferences_pointer = false;
-                if let Some(element_width) = struct_array_element_width
-                    .filter(|_| struct_name.is_some())
-                    .or_else(|| {
-                        struct_name
-                            .and_then(|name| self.struct_layouts.get(name))
-                            .and_then(|layout| layout.size().bytes())
-                    })
+                if let Some(tag) = struct_name
+                    && let Some(element_width) = struct_array_element_width
+                        .or_else(|| self.struct_layouts.get(tag)?.size().bytes())
                 {
                     // A single complete element retains typed indexing. Byte
                     // arithmetic below is for navigating further into a struct;
@@ -13886,9 +13700,7 @@ impl Parser {
                     } else {
                         index
                     };
-                    let stride = struct_byte_stride(offset, element_width);
-                    base =
-                        ProgramExpression::Add(Box::new(struct_byte_base(base)), Box::new(stride));
+                    base = record_element_address(base, offset, tag, element_width);
                     surface_base = surface_indexes
                         .into_iter()
                         .fold(surface_base_before_index, |base, index| {
@@ -14368,11 +14180,11 @@ impl Parser {
                     .map(|name| (name, ProgramExpression::AddressOf(Box::new(base.clone()))))
             } else if let Some(name) = name.named() {
                 if !self.names.program_parameter_types.contains_key(name)
-                    && !self.names.contains(NameKind::StructArrayParameter, name)
-                    && let Some(struct_name) = self.names.aggregate_objects.get(name)
+                    && let Some(StorageDeclaration::Complete(ProgramType::Struct(id))) =
+                        self.names.object_declarations.get(name)
                 {
                     Some((
-                        struct_name.as_str(),
+                        id.name(),
                         ProgramExpression::AddressOf(Box::new(base.clone())),
                     ))
                 } else {
@@ -15034,7 +14846,7 @@ impl Parser {
             crate::kernel::BindingName::ContractException
             | crate::kernel::BindingName::Generated(_) => false,
             crate::kernel::BindingName::ContractResult => {
-                self.names.aggregate_objects.contains_key("result")
+                self.names.object_declarations.contains_key("result")
             }
             crate::kernel::BindingName::Static(id) => self
                 .local_bindings
@@ -15047,7 +14859,7 @@ impl Parser {
                 .get(id)
                 .is_some_and(|info| info.aggregate()),
             crate::kernel::BindingName::Named(name) => {
-                self.names.aggregate_objects.contains_key(name)
+                self.names.object_declarations.contains_key(name)
             }
         }
     }
@@ -15373,6 +15185,31 @@ impl Parser {
         })
     }
 
+    /// Only storage with an array declaration is an array here. In
+    /// particular, a C parameter written as `struct tag xs[]` has already
+    /// been adjusted to `struct tag *` and supports both xs->f and xs[i].f.
+    fn declared_array(&self, expression: &SyntaxTerm) -> Option<StorageDeclaration> {
+        let declaration = match expression {
+            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                binding @ (crate::kernel::BindingName::ReferenceCarrier(_)
+                | crate::kernel::BindingName::Local(_)
+                | crate::kernel::BindingName::Static(_)),
+            )) => StorageDeclaration::Complete(self.local_bindings.info(binding)?.ty?),
+            SyntaxTerm::Binding(name)
+            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                crate::kernel::BindingName::Named(name),
+            )) => self
+                .names
+                .object_declarations
+                .get(name)
+                .copied()
+                .or_else(|| self.qualified_object(name).map(|object| object.declaration))?,
+            SyntaxTerm::QualifiedC { name, .. } => self.qualified_object(name)?.declaration,
+            _ => return None,
+        };
+        declaration.array_element_type().map(|_| declaration)
+    }
+
     fn named_struct(&self, name: &str) -> Option<&str> {
         if let Some(ty) = self.named_operand_type(name) {
             return ty
@@ -15382,9 +15219,9 @@ impl Parser {
                 .struct_name();
         }
         self.names
-            .aggregate_objects
+            .object_declarations
             .get(name)
-            .map(String::as_str)
+            .and_then(|d| d.struct_name())
             .or_else(|| self.qualified_object(name)?.struct_name())
     }
 
@@ -16183,8 +16020,10 @@ impl Parser {
                     op: CUnaryOp::AddressOf { member: None },
                 });
             }
-            if self.current_aggregate_result
-                && matches!(&expression, SyntaxTerm::ProgramExpression(
+            if matches!(
+                self.current_result_interface_type,
+                Some(InterfaceType::Struct(_))
+            ) && matches!(&expression, SyntaxTerm::ProgramExpression(
                     ProgramExpression::Variable(name)) if name.is_named("result"))
             {
                 return Ok(SyntaxTerm::ProgramExpression(ProgramExpression::AddressOf(
@@ -16339,83 +16178,17 @@ impl Parser {
         } else {
             false
         };
-        let struct_name = place_type
-            .map(Self::member_owner)
-            .and_then(InterfaceType::struct_name);
-        let mut struct_array_element_width = match &expression {
-            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                binding @ (crate::kernel::BindingName::ReferenceCarrier(_)
-                | crate::kernel::BindingName::Local(_)
-                | crate::kernel::BindingName::Static(_)),
-            )) => self
-                .local_bindings
-                .info(binding)
-                .filter(|info| info.ty.is_some_and(|ty| ty.array_length().is_some()))
-                .and_then(SourceBindingInfo::struct_name)
-                .and_then(|name| self.struct_layouts.get(name))
-                .and_then(|layout| layout.size().bytes()),
-            SyntaxTerm::Binding(name)
-            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                crate::kernel::BindingName::Named(name),
-            )) => self
-                .names
-                .contains(NameKind::StructArrayParameter, name)
-                .then(|| {
-                    struct_name
-                        .and_then(|name| self.struct_layouts.get(name))
-                        .and_then(|layout| layout.size().bytes())
-                })
-                .flatten(),
-            SyntaxTerm::QualifiedC { name, .. } => self
-                .qualified_object(name)
-                .filter(|object| {
-                    object.struct_name().is_some()
-                        && object.declaration.array_element_type().is_some()
-                })
-                .and_then(|object| object.struct_name())
-                .and_then(|name| self.struct_layouts.get(name))
-                .and_then(|layout| layout.size().bytes()),
-            _ => None,
-        };
-        let mut struct_array_type = match &expression {
-            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                binding @ (crate::kernel::BindingName::ReferenceCarrier(_)
-                | crate::kernel::BindingName::Local(_)
-                | crate::kernel::BindingName::Static(_)),
-            )) => self
-                .local_bindings
-                .info(binding)
-                .filter(|info| info.struct_name().is_some())
-                .and_then(|info| info.ty.filter(|ty| ty.array_length().is_some())),
-            SyntaxTerm::QualifiedC { name, .. } => self
-                .qualified_object(name)
-                .filter(|object| object.struct_name().is_some())
-                .and_then(|object| object.declaration.index_type()),
-            _ => None,
-        };
-        let mut scalar_array_type = match &expression {
-            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                binding @ (crate::kernel::BindingName::ReferenceCarrier(_)
-                | crate::kernel::BindingName::Local(_)
-                | crate::kernel::BindingName::Static(_)),
-            )) => self
-                .local_bindings
-                .info(binding)
-                .filter(|info| info.struct_name().is_none())
-                .and_then(|info| info.ty.filter(|ty| ty.array_length().is_some())),
-            SyntaxTerm::QualifiedC { name, .. } => self
-                .qualified_object(name)
-                .and_then(|object| object.declaration.index_type()),
-            SyntaxTerm::Binding(name)
-            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                crate::kernel::BindingName::Named(name),
-            )) => self
-                .names
-                .global_arrays
-                .get(name)
-                .and_then(|array| array.index_type()),
-            _ => None,
-        };
+        let array = self.declared_array(&expression);
+        let mut struct_array_element_width = array
+            .and_then(StorageDeclaration::struct_name)
+            .and_then(|name| self.struct_layouts.get(name))
+            .and_then(|layout| layout.size().bytes());
+        let mut struct_array_type = array
+            .filter(|d| d.struct_name().is_some())
+            .and_then(StorageDeclaration::index_type);
+        let mut scalar_array_type = array
+            .filter(|d| d.struct_name().is_none())
+            .and_then(StorageDeclaration::index_type);
         let mut postfixes = 0;
         loop {
             if !self.has_contract_postfix() {
@@ -16527,7 +16300,6 @@ impl Parser {
                         } else {
                             index
                         };
-                        let stride = struct_byte_stride(offset, element_width);
                         // Keep the subscripts as written beside the element
                         // address, so the access prints back as `a[i]`
                         // rather than as the byte arithmetic it lowers to.
@@ -16541,9 +16313,11 @@ impl Parser {
                                         "a subscript of `struct {base_struct_name}` yields a struct; name a field after the subscript"
                                     )));
                                 }
-                                ProgramExpression::Add(
-                                    Box::new(struct_byte_base(base)),
-                                    Box::new(stride),
+                                record_element_address(
+                                    base,
+                                    offset,
+                                    base_struct_name,
+                                    element_width,
                                 )
                             },
                         };
@@ -17443,7 +17217,7 @@ impl Parser {
             // accesses in proofs, including expanded postconditions.
             && self.named_struct("outer").is_none()
             && self.named_struct("&outer").is_none()
-            && !self.names.aggregate_objects.contains_key("outer")
+            && !self.names.object_declarations.contains_key("outer")
         {
             let start = self.position;
             let mut depth = 0;
@@ -20290,34 +20064,36 @@ mod integer_quantifier_parser_tests {
     }
 }
 
-/// Preserve the C parser's exact, widened struct byte stride in sidecars.
-fn struct_byte_stride(index: ProgramExpression, width: u32) -> ProgramExpression {
-    ProgramExpression::Multiply(
-        Box::new(ProgramExpression::Cast {
-            expression: Box::new(index),
-            target_type: crate::kernel::ProgramType::Int64,
-            integer_mode: crate::kernel::IntegerCastMode::Standard,
-            pointee_struct_size: None,
-            pointee_volatile: false,
-            pointee_constant: false,
-            explicit_qualification: false,
-        }),
+/// The address used to select a field in a record array. The first
+/// element is already at the base, so `p[0].f` designates exactly the
+/// subobject of `p->f`, even when only that field is held. The written
+/// subscripts remain on the surface term. For a displacement, match
+/// the source's widened byte stride and restore the record pointer.
+fn record_element_address(
+    base: ProgramExpression,
+    index: ProgramExpression,
+    tag: &str,
+    width: u32,
+) -> ProgramExpression {
+    use crate::kernel::program_expression::cast;
+    if let ProgramExpression::Value(value) = &index
+        && value
+            .machine_literal()
+            .is_some_and(|constant| constant.bits() == 0)
+    {
+        return base;
+    }
+    let stride = ProgramExpression::Multiply(
+        Box::new(cast(index, ProgramType::Int64)),
         Box::new(ProgramExpression::value(
             crate::kernel::ProgramValue::int64_literal(i64::from(width)),
         )),
-    )
-}
-
-fn struct_byte_base(base: ProgramExpression) -> ProgramExpression {
-    ProgramExpression::Cast {
-        expression: Box::new(base),
-        target_type: crate::kernel::ProgramType::UInt8.ptr(),
-        integer_mode: crate::kernel::IntegerCastMode::Standard,
-        pointee_struct_size: None,
-        pointee_volatile: false,
-        pointee_constant: false,
-        explicit_qualification: false,
-    }
+    );
+    let bytes = ProgramExpression::Add(
+        Box::new(cast(base, ProgramType::UInt8.ptr())),
+        Box::new(stride),
+    );
+    cast(bytes, ProgramType::struct_type(tag).ptr())
 }
 
 #[cfg(test)]

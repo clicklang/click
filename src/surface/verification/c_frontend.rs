@@ -685,10 +685,12 @@ pub(super) fn link_c_units(
                     source_path,
                     function
                         .with_file_literals(file_literals.clone())
-                        .with_globals(visible_globals)
-                        .with_global_arrays(visible_global_arrays)
-                        .with_global_aggregates(visible_global_aggregates)
-                        .with_global_aggregate_arrays(visible_global_aggregate_arrays),
+                        .with_global_storage(
+                            visible_globals,
+                            visible_global_arrays,
+                            visible_global_aggregates,
+                            visible_global_aggregate_arrays,
+                        ),
                 ),
             )
         })
@@ -803,26 +805,26 @@ fn unit_storage_context(
         String::new(),
         vec![],
     )
-    .with_globals(visible(
-        &globals_by_source[source_path],
-        globals,
-        |object| object.is_file_static(),
-    ))
-    .with_global_arrays(visible(
-        &global_arrays_by_source[source_path],
-        global_arrays,
-        |object| object.is_file_static(),
-    ))
-    .with_global_aggregates(visible(
-        &global_aggregates_by_source[source_path],
-        global_aggregates,
-        |object| object.is_file_static(),
-    ))
-    .with_global_aggregate_arrays(visible(
-        &global_aggregate_arrays_by_source[source_path],
-        global_aggregate_arrays,
-        |object| object.is_file_static(),
-    ))
+    .with_global_storage(
+        visible(&globals_by_source[source_path], globals, |object| {
+            object.is_file_static()
+        }),
+        visible(
+            &global_arrays_by_source[source_path],
+            global_arrays,
+            |object| object.is_file_static(),
+        ),
+        visible(
+            &global_aggregates_by_source[source_path],
+            global_aggregates,
+            |object| object.is_file_static(),
+        ),
+        visible(
+            &global_aggregate_arrays_by_source[source_path],
+            global_aggregate_arrays,
+            |object| object.is_file_static(),
+        ),
+    )
 }
 
 /// The layouts, nameable objects and per-function tables of the verifying C
@@ -1330,29 +1332,30 @@ fn record_declaration_tables(tables: &mut parser::ProgramLayouts, unit: &syntax:
         .iter()
         .map(|function| function.source_name().to_string())
         .collect::<BTreeSet<_>>();
-    let visible = unit
-        .globals
+    let aggregates: BTreeMap<_, StorageDeclaration> = unit
+        .global_arrays
         .values()
         .filter(|object| !object.is_file_static())
-        .map(|object| object.name().to_string())
-        .chain(
-            unit.global_arrays
-                .values()
-                .filter(|object| !object.is_file_static())
-                .map(|object| object.name().to_string()),
-        )
+        .map(|object| (object.name().to_string(), object.into()))
         .chain(
             unit.global_aggregates
                 .values()
                 .filter(|object| !object.is_file_static())
-                .map(|object| object.name().to_string()),
+                .map(|object| (object.name().to_string(), object.into())),
         )
         .chain(
             unit.global_aggregate_arrays
                 .values()
                 .filter(|object| !object.is_file_static())
-                .map(|object| object.name().to_string()),
+                .map(|object| (object.name().to_string(), object.into())),
         )
+        .collect();
+    let visible = unit
+        .globals
+        .values()
+        .filter(|object| !object.is_file_static())
+        .map(|object| object.name().to_string())
+        .chain(aggregates.keys().cloned())
         .collect::<BTreeSet<_>>();
     let library_names = unit
         .globals
@@ -1366,6 +1369,13 @@ fn record_declaration_tables(tables: &mut parser::ProgramLayouts, unit: &syntax:
         }
         let names = tables.program_object_names.entry(name.clone()).or_default();
         std::sync::Arc::make_mut(names).extend(visible.iter().cloned());
+        if !aggregates.is_empty() {
+            tables
+                .object_declarations
+                .entry(name.clone())
+                .or_default()
+                .extend(aggregates.iter().map(|(name, ty)| (name.clone(), *ty)));
+        }
         if !library_names.is_empty() {
             let names = tables
                 .c_library_names_by_function
@@ -1519,64 +1529,15 @@ pub(super) fn record_function_tables(
     tables
         .program_object_names
         .insert(function.name().to_string(), names);
-    let mut function_aggregate_objects = BTreeMap::new();
-    for aggregate in function.global_aggregates().values() {
-        function_aggregate_objects.insert(
-            aggregate.name().to_string(),
-            aggregate.struct_name().to_string(),
-        );
-    }
-    for aggregate in function.static_aggregates().values() {
-        function_aggregate_objects.insert(
-            aggregate.name().to_string(),
-            aggregate.struct_name().to_string(),
-        );
-    }
-    let mut function_aggregate_array_objects = BTreeSet::new();
-    for aggregate in function.global_aggregate_arrays().values() {
-        function_aggregate_objects.insert(
-            aggregate.name().to_string(),
-            aggregate.struct_name().to_string(),
-        );
-        function_aggregate_array_objects.insert(aggregate.name().to_string());
-    }
-    for aggregate in function.static_aggregate_arrays().values() {
-        function_aggregate_objects.insert(
-            aggregate.name().to_string(),
-            aggregate.struct_name().to_string(),
-        );
-        function_aggregate_array_objects.insert(aggregate.name().to_string());
-    }
-    // Automatic struct values are address-backed too. Their C
-    // spellings must carry a layout into sidecar field expressions;
-    // otherwise `.field` silently falls back to offset zero.
     let locals = parser::FunctionLocals::for_function(&function);
-    function_aggregate_objects.extend(locals.struct_values());
-    tables
-        .aggregate_objects
-        .insert(function.name().to_string(), function_aggregate_objects);
-    tables.aggregate_array_objects.insert(
+    let declarations = function.global_declarations();
+    tables.object_declarations.insert(
         function.name().to_string(),
-        function_aggregate_array_objects,
+        declarations
+            .named_aggregates()
+            .chain(locals.struct_values())
+            .collect(),
     );
-    let function_global_arrays = function
-        .global_arrays()
-        .iter()
-        .filter(|(_, array)| !array.is_incomplete() || array.row_type().array_length().is_some())
-        .map(|(name, array)| (name.clone(), StorageDeclaration::from(array)))
-        .chain(function.static_arrays().values().map(|array| {
-            (
-                array.name().to_string(),
-                StorageDeclaration::Complete(array.interface_type().to_kernel_type()),
-            )
-        }))
-        .collect();
-    tables
-        .global_arrays
-        .insert(function.name().to_string(), function_global_arrays);
-    // An automatic local of struct-pointer type is a memory base in
-    // this function's contract exactly as a parameter is; the C
-    // parser is the only place its struct name exists.
     // A sidecar names a function by its source spelling, and an
     // internal-linkage function is indexed under its translation unit,
     // so keying this by the kernel name hid every inline function's

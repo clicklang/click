@@ -165,9 +165,6 @@ pub struct ImportedParameter {
     /// The layout of a record value or an immediate record pointee.
     /// The declared type determines which case applies.
     pub(super) struct_layout: Option<RecordLayout>,
-    /// The struct a struct-pointer parameter points to, as a strict-aliasing
-    /// class (`design/effective-types.md`).
-    pub(super) pointee_struct_class: Option<crate::kernel::effective_type::CAccessClass>,
 }
 
 /// An interned source type and its canonical kernel projection.
@@ -554,7 +551,32 @@ impl From<&CGlobalArray> for StorageDeclaration {
     }
 }
 
+impl From<&CGlobalAggregate> for StorageDeclaration {
+    fn from(record: &CGlobalAggregate) -> Self {
+        Self::Complete(ProgramType::struct_type(record.struct_name()))
+    }
+}
+
+impl From<&CGlobalAggregateArray> for StorageDeclaration {
+    fn from(array: &CGlobalAggregateArray) -> Self {
+        match array.complete_c_type() {
+            Some(ty) => Self::Complete(ty.to_kernel_type()),
+            None => Self::IncompleteArray(ProgramType::struct_type(array.struct_name())),
+        }
+    }
+}
+
 impl StorageDeclaration {
+    /// The record stored inline, possibly as an array element. An array
+    /// of pointers to records holds pointer cells.
+    pub(crate) fn struct_name(self) -> Option<&'static str> {
+        match self {
+            Self::Complete(ty) | Self::IncompleteArray(ty) => {
+                ty.without_array_bounds().struct_name()
+            }
+        }
+    }
+
     pub(crate) fn array_element_type(self) -> Option<ProgramType> {
         match self {
             Self::Complete(ty) => ty.array_element_type(),
@@ -583,7 +605,7 @@ impl StorageTypes {
         static_arrays: &BTreeMap<crate::kernel::BindingName, CStaticArray>,
         aggregates: StorageAggregates<'_>,
     ) -> Self {
-        use StorageDeclaration::{Complete, IncompleteArray};
+        use StorageDeclaration::Complete;
         let mut types = Self::default();
         let mut bind = |spelling: &str, name: &BindingName, ty| {
             types.declarations.insert(name.clone(), ty);
@@ -600,18 +622,10 @@ impl StorageTypes {
             bind(spelling, array.kernel_name(), array.into());
         }
         for (spelling, record) in aggregates.globals {
-            bind(
-                spelling,
-                record.kernel_name(),
-                Complete(ProgramType::struct_type(record.struct_name())),
-            );
+            bind(spelling, record.kernel_name(), record.into());
         }
         for (spelling, array) in aggregates.global_arrays {
-            let ty = match array.complete_c_type() {
-                Some(ty) => Complete(ty.to_kernel_type()),
-                None => IncompleteArray(ProgramType::struct_type(array.struct_name())),
-            };
-            bind(spelling, array.kernel_name(), ty);
+            bind(spelling, array.kernel_name(), array.into());
         }
         for local in static_locals.values() {
             bind(
@@ -659,6 +673,24 @@ pub(super) struct StorageAggregates<'a> {
 pub(crate) struct GlobalDeclarations(std::sync::Arc<StorageTypes>);
 
 impl GlobalDeclarations {
+    /// Address-backed declarations visible under source spellings. The
+    /// parser uses these same declarations for layout and array strides.
+    pub(crate) fn named_aggregates(
+        &self,
+    ) -> impl Iterator<Item = (String, StorageDeclaration)> + '_ {
+        self.0
+            .declarations
+            .iter()
+            .filter_map(|(name, &declaration)| {
+                if let StorageDeclaration::Complete(ty) = declaration
+                    && !ty.is_aggregate()
+                {
+                    return None;
+                }
+                Some((name.named()?.to_owned(), declaration))
+            })
+    }
+
     /// Mirrors a scalar GlobalObject binding in the execution state.
     pub(crate) fn object_type(&self, name: &BindingName) -> Option<ProgramType> {
         match *self.0.declarations.get(name)? {
@@ -690,22 +722,45 @@ impl GlobalDeclarations {
 pub(crate) struct LinkedGlobals {
     globals: DeclarationMap<CGlobal>,
     arrays: DeclarationMap<CGlobalArray>,
+    aggregates: DeclarationMap<CGlobalAggregate>,
+    aggregate_arrays: DeclarationMap<CGlobalAggregateArray>,
 }
 
 impl LinkedGlobals {
     pub(crate) fn of<'a>(definitions: impl IntoIterator<Item = &'a ImportedFunction>) -> Self {
+        fn collect<T: Clone>(
+            linked: &mut DeclarationMap<T>,
+            declarations: &DeclarationMap<T>,
+            is_static: fn(&T) -> bool,
+        ) {
+            for (name, object) in declarations {
+                if !is_static(object) && !linked.contains_key(name) {
+                    linked.insert(name.clone(), object.clone());
+                }
+            }
+        }
         let mut linked = Self::default();
         for definition in definitions {
-            for (name, global) in &definition.globals {
-                if !global.is_file_static() && !linked.globals.contains_key(name) {
-                    linked.globals.insert(name.clone(), global.clone());
-                }
-            }
-            for (name, array) in &definition.global_arrays {
-                if !array.is_file_static() && !linked.arrays.contains_key(name) {
-                    linked.arrays.insert(name.clone(), array.clone());
-                }
-            }
+            collect(
+                &mut linked.globals,
+                &definition.globals,
+                CGlobal::is_file_static,
+            );
+            collect(
+                &mut linked.arrays,
+                &definition.global_arrays,
+                CGlobalArray::is_file_static,
+            );
+            collect(
+                &mut linked.aggregates,
+                &definition.global_aggregates,
+                CGlobalAggregate::is_file_static,
+            );
+            collect(
+                &mut linked.aggregate_arrays,
+                &definition.global_aggregate_arrays,
+                CGlobalAggregateArray::is_file_static,
+            );
         }
         linked
     }
@@ -720,10 +775,13 @@ impl ImportedFunction {
     /// This function seeing `globals`, the program's globals with external
     /// linkage ([`LinkedGlobals::of`]): the objects a bodiless function's
     /// contract can name.
-    pub(crate) fn with_linked_globals(mut self, globals: &LinkedGlobals) -> Self {
-        self.globals = globals.globals.clone();
-        self.global_arrays = globals.arrays.clone();
-        self.index_storage_types()
+    pub(crate) fn with_linked_globals(self, globals: &LinkedGlobals) -> Self {
+        self.with_global_storage(
+            globals.globals.clone(),
+            globals.arrays.clone(),
+            globals.aggregates.clone(),
+            globals.aggregate_arrays.clone(),
+        )
     }
 
     /// Rebuild `storage_types` after the objects it indexes change.
@@ -1161,8 +1219,7 @@ impl ImportedFunction {
         &self.global_aggregate_arrays
     }
 
-    /// The struct name of each automatic local of struct-pointer type, by its
-    /// C spelling.
+    /// The declared type of each automatic local, by lexical binding.
     pub fn local_types(&self) -> &BTreeMap<BindingName, InterfaceType> {
         &self.local_types
     }
@@ -1181,14 +1238,14 @@ impl ImportedFunction {
 
     pub(crate) fn with_struct_pointer_return(mut self, name: String, layout: RecordLayout) -> Self {
         self.return_type = InterfaceType::struct_type(&name).ptr();
-        self.structs.insert(name.clone(), layout);
+        self.structs.insert(name, layout);
         self
     }
 
     /// Preserve a foreign adapter's by-value return identity for sidecar checks.
     pub(crate) fn with_struct_return(mut self, name: String, layout: RecordLayout) -> Self {
         self.return_type = InterfaceType::struct_type(&name);
-        self.structs.insert(name.clone(), layout);
+        self.structs.insert(name, layout);
         self
     }
 
@@ -1256,33 +1313,20 @@ impl ImportedFunction {
         &self.string_literals
     }
 
-    pub(crate) fn with_globals(mut self, globals: DeclarationMap<CGlobal>) -> Self {
-        self.globals = globals;
-        self.index_storage_types()
-    }
-
-    pub(crate) fn with_global_arrays(
+    /// Install the linked objects together so the declaration index is
+    /// built once, after the record declarations and arrays are visible.
+    pub(crate) fn with_global_storage(
         mut self,
+        globals: DeclarationMap<CGlobal>,
         global_arrays: DeclarationMap<CGlobalArray>,
-    ) -> Self {
-        self.global_arrays = global_arrays;
-        self.index_storage_types()
-    }
-
-    pub(crate) fn with_global_aggregates(
-        mut self,
         global_aggregates: DeclarationMap<CGlobalAggregate>,
-    ) -> Self {
-        self.global_aggregates = global_aggregates;
-        self
-    }
-
-    pub(crate) fn with_global_aggregate_arrays(
-        mut self,
         global_aggregate_arrays: DeclarationMap<CGlobalAggregateArray>,
     ) -> Self {
+        self.globals = globals;
+        self.global_arrays = global_arrays;
+        self.global_aggregates = global_aggregates;
         self.global_aggregate_arrays = global_aggregate_arrays;
-        self
+        self.index_storage_types()
     }
 
     pub fn body_kernel_statement(&self) -> crate::kernel::ProgramStatement {
@@ -1978,7 +2022,6 @@ impl ImportedParameter {
             pointee_constant: false,
             reference: false,
             struct_layout: None,
-            pointee_struct_class: None,
             fixed_reference_bounds: None,
         }
     }

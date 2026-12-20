@@ -3697,6 +3697,7 @@ impl Elaborator<'_> {
             if let Some(ClickType::Program(interface_type)) =
                 self.contract_expression_click_type(&base, typing)
                 && !interface_type.is_thin_pointer()
+                && interface_type.record_name().is_none()
             {
                 return SurfaceTerm::Refused {
                     message: format!(
@@ -4868,12 +4869,9 @@ impl Elaborator<'_> {
         })
     }
 
-    /// Whether `term` is a field read lowering reads as the front end
-    /// resolved it, here: not one through a region's parameter or result,
-    /// at another state, or through `result`, and not one of a base that
-    /// is a C value with no fields, which lowering refuses. A value of a
-    /// type parameter may have fields: a struct-valued one is the pointer to
-    /// its storage, as for a struct parameter.
+    /// A resolved field of a record, a pointer, or a type parameter
+    /// instantiated with a record can use the front end's current read.
+    /// Reads through a region or saved state use that point's bindings.
     fn is_current_field_read(&self, term: &SyntaxTerm, typing: &TypingEnvironment<'_>) -> bool {
         let SyntaxTerm::Field { base, .. } = term else {
             return false;
@@ -4889,6 +4887,7 @@ impl Elaborator<'_> {
                 self.contract_expression_click_type(base, typing),
                 Some(ClickType::Program(interface_type))
                     if !interface_type.is_thin_pointer()
+                        && interface_type.record_name().is_none()
                         && !matches!(interface_type, InterfaceType::Parameter(_))
             )
     }

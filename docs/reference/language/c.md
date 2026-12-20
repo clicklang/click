@@ -1053,9 +1053,10 @@ Supported C surface includes:
 <!-- verified-example: mdtests/c_local_row_pointer_offset.md -->
 - one-dimensional array parameters of supported structs. Both
   `items[i].field` and `(items + i)->field` use the record's full ABI
-  stride, including padding. In a contract, select a field to read a
-  scalar. A bare `items[i]` denotes the record and cannot supply its first
-  field implicitly.
+  stride, including padding. After parameter adjustment, `items->field`
+  and `items[0].field` designate the same field. A bare `items[i]` denotes
+  the record. To read a scalar in a contract, select a field explicitly.
+<!-- verified-example: mdtests/adjusted_record_parameter.md -->
 <!-- verified-example: mdtests/struct_array_offset_pointee.md -->
 <!-- verified-example: mdtests/struct_subscript_value.md -->
 <!-- verified-example: mdtests/struct_subscript_first_word.md -->
@@ -2634,11 +2635,11 @@ declared precondition. Existing inline `extern` blocks in sidecars still
 describe the same assumption during the migration.
 
 An `extern` contract may name the program's externally linked file-scope
-objects, as a verified function's contract does; a file-scope `static`
-belongs to its own translation unit and is not visible to it. A clause reads
-such an object at the call, as it reads a parameter, so a caller proves a
-requirement on it there
-(`mdtests/an_extern_contract_reads_a_c_global.md`,
+objects, including records and arrays of records. A file-scope `static`
+belongs to its own translation unit and remains private. The caller proves
+requirements on globals at the call, when the contract reads their values
+(`mdtests/extern_record_storage.md`,
+`mdtests/an_extern_contract_reads_a_c_global.md`,
 `mdtests/an_extern_contract_requirement_on_a_global_is_checked_at_the_call.md`).
 A contract that owns the object may state the value the call leaves in it
 (`mdtests/an_extern_contract_writes_a_c_global_it_owns.md`).

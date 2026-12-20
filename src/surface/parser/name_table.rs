@@ -313,8 +313,6 @@ pub(super) enum NameKind {
     IntegerLet,
     /// Any parameter of the theorem being parsed.
     TheoremParameter,
-    /// A C parameter that is an array of structs.
-    StructArrayParameter,
     /// A C++ or Rust reference parameter, which names what it refers to.
     ReferenceParameter,
     /// A declaration's type parameter.
@@ -323,7 +321,7 @@ pub(super) enum NameKind {
     InductionHypothesis,
 }
 
-const KINDS: usize = 9;
+const KINDS: usize = 8;
 
 impl NameKind {
     /// The kinds that bind a value a proposition can read by name, which a
@@ -354,10 +352,9 @@ impl NameKind {
             NameKind::IntegerParameter => 2,
             NameKind::IntegerLet => 3,
             NameKind::TheoremParameter => 4,
-            NameKind::StructArrayParameter => 5,
-            NameKind::ReferenceParameter => 6,
-            NameKind::TypeParameter => 7,
-            NameKind::InductionHypothesis => 8,
+            NameKind::ReferenceParameter => 5,
+            NameKind::TypeParameter => 6,
+            NameKind::InductionHypothesis => 7,
         }
     }
 }
@@ -376,8 +373,7 @@ pub(super) struct NameTable {
     pub(super) program_parameter_types: BinderMap<InterfaceType>,
     /// The struct each `void *` parameter has been cast to so far.
     pub(super) parameter_struct_casts: BTreeMap<String, String>,
-    pub(super) aggregate_objects: BTreeMap<String, String>,
-    pub(super) global_arrays: BTreeMap<String, StorageDeclaration>,
+    pub(super) object_declarations: BTreeMap<String, StorageDeclaration>,
     pub(super) algebraic_params: BTreeMap<String, (AlgebraicTypeApplication, usize)>,
     /// The C names (parameters, locals and file-scope objects) visible to the
     /// C function block being parsed. `true` and `false` are specification

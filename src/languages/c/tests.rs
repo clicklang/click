@@ -34,6 +34,56 @@ fn struct_pointer_arrays_keep_element_types_layout_and_incomplete_tags() {
 }
 
 #[test]
+fn an_array_of_union_pointers_does_not_embed_the_union_members() {
+    use crate::kernel::effective_type::CAccessClass;
+    use crate::languages::interface::InterfaceType;
+
+    let function = syntax::parse_function(
+        "union number { int value; }; \
+         struct packet { union number *slots[2]; }; \
+         struct embedded { union number n; }; \
+         int get(struct packet *p) { return p->slots[1]->value; }",
+    )
+    .unwrap();
+    let layouts = function.structs();
+    assert_eq!(
+        layouts["packet"].field("slots").unwrap().interface_type(),
+        InterfaceType::union_type("number").ptr().array(2)
+    );
+    let class = |name: &str| CAccessClass::Struct(layouts[name].class.clone().unwrap());
+    let access = InterfaceType::Int32.access_class().unwrap();
+    assert!(access.may_access(&class("embedded")));
+    assert!(!access.may_access(&class("packet")));
+}
+
+#[test]
+fn linked_declarations_include_records_and_arrays_but_exclude_private_storage() {
+    use crate::kernel::ProgramType;
+    use crate::languages::interface::LinkedGlobals;
+
+    let defined = syntax::parse_function(
+        "struct data { char tag; int value; }; \
+         struct data shared; struct data entries[2]; static struct data hidden; \
+         int read(void) { return entries[1].value; }",
+    )
+    .unwrap();
+    let linked = LinkedGlobals::of([&defined]);
+    let external = syntax::parse_function("void check(void) {}")
+        .unwrap()
+        .with_linked_globals(&linked);
+    let declarations = external.global_declarations();
+    let record = ProgramType::struct_type("data");
+    assert_eq!(declarations.record_type(&"shared".into()), Some(record));
+    assert_eq!(
+        declarations.array_element_type(&"entries".into()),
+        Some(record)
+    );
+    assert!(!declarations.declares(&"hidden".into()));
+    let objects: std::collections::BTreeMap<_, _> = declarations.named_aggregates().collect();
+    assert_eq!(objects["entries"].index_type(), Some(record.array(2)));
+}
+
+#[test]
 fn struct_pointer_arrays_reject_wrong_elements_and_incomplete_dereferences() {
     for (source, expected) in [
         (
@@ -8534,6 +8584,18 @@ fn c_syntax_struct_array_parameter_retains_abi_stride() {
         "#,
     )
     .expect("struct array parameters should parse");
+    let pointer = syntax::parse_function(
+        "struct item { uint8 tag; int32 value; }; \
+         int32 read_item(struct item *items) { return items[1].value; }",
+    )
+    .unwrap();
+    assert_eq!(function.parameters(), pointer.parameters());
+    let imported = function.parameters()[0].to_kernel_parameter();
+    assert_eq!(imported, pointer.parameters()[0].to_kernel_parameter());
+    assert!(matches!(
+        imported.pointee_class(),
+        Some(crate::kernel::effective_type::CAccessClass::Struct(_))
+    ));
 
     let parameter = &function.parameters()[0];
     assert_eq!(
