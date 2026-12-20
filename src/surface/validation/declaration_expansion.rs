@@ -380,6 +380,16 @@ impl LibrarySelection {
     }
 }
 
+thread_local! {
+    // Only this thread's setup work affects a module's measured charge.
+    // Other threads may be initializing unrelated selections concurrently.
+    static LIBRARY_SETUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+pub(in crate::surface) fn library_setup_count() -> usize {
+    LIBRARY_SETUPS.get()
+}
+
 fn library_modules() -> Result<&'static [LibraryModule], ClickError> {
     if let Some(modules) = LIBRARY_MODULES.get() {
         return Ok(modules);
@@ -392,6 +402,7 @@ fn library_modules() -> Result<&'static [LibraryModule], ClickError> {
     }
     #[cfg(test)]
     STANDARD_LIBRARY_PARSES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    LIBRARY_SETUPS.set(library_setup_count() + 1);
     let modules = load_library_modules(CLICK_LIBRARY_MODULES)?;
     Ok(LIBRARY_MODULES.get_or_init(|| modules))
 }
@@ -462,6 +473,7 @@ fn library_selection(mask: u64) -> Result<&'static LibrarySelection, ClickError>
     {
         return Ok(selection);
     }
+    LIBRARY_SETUPS.set(library_setup_count() + 1);
     // Built outside the lock: two runs that race build equal selections, and
     // the first one stored is kept. A selection can first be needed in the
     // middle of a proof, and expansion resets the thread's ambient proof

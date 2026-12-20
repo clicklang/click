@@ -1,4 +1,4 @@
-use click::surface::ProgramInputs;
+use click::surface::{ProgramInputs, ProjectVerifier};
 use std::cell::RefCell;
 #[cfg(test)]
 use std::collections::BTreeMap;
@@ -182,6 +182,7 @@ fn run(arguments: Arguments) -> Result<(), String> {
             arguments.trace_proof.as_deref(),
             arguments.trace_to.as_ref(),
             arguments.locked,
+            &mut ProjectVerifier::default(),
         )
     }
 }
@@ -341,9 +342,24 @@ fn verify_directory(path: &Path, limits: RunLimits, locked: bool) -> Result<(), 
     for project in projects {
         reconcile_project_externs(project, path, limits, locked)?;
     }
+    // Keep checked imports only for the current project and pass. Neither
+    // preflight nor an unrelated project pins them during proof execution.
     for project in projects {
+        let mut verifier = if project.sidecars.len() > 1 {
+            ProjectVerifier::for_siblings()
+        } else {
+            ProjectVerifier::default()
+        };
         for sidecar in &project.sidecars {
-            verify_file(sidecar, limits, Some(&project.root), None, None, locked)?;
+            verify_file(
+                sidecar,
+                limits,
+                Some(&project.root),
+                None,
+                None,
+                locked,
+                &mut verifier,
+            )?;
             println!("verified {}", display_path(sidecar, path));
         }
     }
@@ -381,6 +397,7 @@ fn reconcile_project_externs(
     if project.sidecars.len() < 2 {
         return Ok(());
     }
+    let mut verifier = ProjectVerifier::for_siblings();
     let mut summaries = Vec::with_capacity(project.sidecars.len());
     for sidecar in &project.sidecars {
         let summary = with_run_limits("click verify", limits, || {
@@ -388,7 +405,7 @@ fn reconcile_project_externs(
                 let _phase = VerificationPhase::new("project loading");
                 load_sidecar_inputs_for_verify(sidecar, Some(&project.root), locked)?
             };
-            sidecar_summary(sidecar, &project, &inputs, 0)
+            sidecar_summary(sidecar, &project, &inputs, 0, &mut verifier)
         })?;
         summaries.push((sidecar.as_path(), summary));
     }
@@ -1511,6 +1528,7 @@ fn verify_file(
     trace_proof: Option<&str>,
     trace_to: Option<&TraceTo>,
     locked: bool,
+    verifier: &mut ProjectVerifier,
 ) -> Result<(), String> {
     // A previous failed sidecar may have left admissions behind; each file
     // reports only its own.
@@ -1519,7 +1537,14 @@ fn verify_file(
     // external-dependency summary to counting its selected proofs, runs
     // inside the run's work budget and crash-containment bound.
     with_run_limits("click verify", limits, || {
-        verify_file_within_limits(click_path, project_root, trace_proof, trace_to, locked)
+        verify_file_within_limits(
+            click_path,
+            project_root,
+            trace_proof,
+            trace_to,
+            locked,
+            verifier,
+        )
     })
 }
 
@@ -1530,9 +1555,11 @@ fn sidecar_summary(
     project: &ClickProject,
     inputs: &VerificationInput,
     line_offset: usize,
+    verifier: &mut ProjectVerifier,
 ) -> Result<click::surface::ProjectVerificationSummary, String> {
     let _phase = VerificationPhase::new("external dependency summary");
-    project_summary(project, &inputs.program_inputs())
+    verifier
+        .summary(project, &inputs.program_inputs())
         .map_err(|error| located_click_message(error, click_path, project, line_offset))
 }
 
@@ -1542,6 +1569,7 @@ fn verify_file_within_limits(
     trace_proof: Option<&str>,
     trace_to: Option<&TraceTo>,
     locked: bool,
+    verifier: &mut ProjectVerifier,
 ) -> Result<(), String> {
     let target = {
         let _phase = VerificationPhase::new("project loading");
@@ -1599,11 +1627,11 @@ fn verify_file_within_limits(
     // resolution of the sources; a traced one summarizes separately.
     let (summary, untraced) = match &trace_unit {
         Some(_) => (
-            sidecar_summary(click_path, &project, &inputs, line_offset)?,
+            sidecar_summary(click_path, &project, &inputs, line_offset, verifier)?,
             None,
         ),
         None => {
-            let summarized = verify_project_with_summary(&project, &inputs.program_inputs());
+            let summarized = verifier.verify_with_summary(&project, &inputs.program_inputs());
             let (summary, verified) = summarized
                 .map_err(|error| located_click_message(error, click_path, &project, line_offset))?;
             (summary, Some(verified))

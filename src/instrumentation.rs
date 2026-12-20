@@ -611,6 +611,15 @@ pub(crate) fn charging_work() -> bool {
     !UNCHARGED_WORK.with(Cell::get)
 }
 
+/// Setup work can be replayed as a single charge only outside a tactic,
+/// with normal accounting and the default numeric-operation allowance.
+/// An uncharged observation must never seed a later budgeted check.
+pub fn can_reuse_setup_work() -> bool {
+    charging_work()
+        && ACTIVE_TACTICS.with(|active| active.borrow().is_empty())
+        && TACTIC_WORK_LIMITS.with(|limits| limits.borrow().is_empty())
+}
+
 /// Records `units` of deterministic verifier work.
 ///
 /// This is the common accounting path for deterministic work, whether it

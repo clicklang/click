@@ -153,3 +153,34 @@ int32 f(int32 x) {
 
     directory.verify().unwrap();
 }
+
+/// No explicit extern appears in either entry. Even the first proof (which
+/// would fail) must wait until the imported interface is reconciled.
+#[test]
+fn sibling_interface_conflicts_precede_proof_execution() {
+    let directory = Directory::new();
+    fs::create_dir(directory.0.join(".contracts")).unwrap();
+    directory.write("a.c", "int32 g(int32 x) { return x; }");
+    directory.write(
+        "a.click",
+        r#"verifying "a.c"; int32 g(int32 x) { ensures result == 0; }"#,
+    );
+    directory.write(
+        ".contracts/g.interface.click",
+        "int32 g(int32 x) { ensures result == 42; }",
+    );
+    directory.write(".contracts/helpers.click", r#"import "g.interface.click";"#);
+    directory.write("caller.c", CALLER_C);
+    directory.write(
+        "caller.click",
+        r#"import ".contracts/helpers.click";
+        verifying "caller.c";
+        int32 f(int32 x) { ensures result == 42; }"#,
+    );
+    let error = directory.verify().unwrap_err();
+    assert!(error.contains("declares `extern g`"), "{error}");
+    assert!(
+        error.contains("a.click") && error.contains("caller.click"),
+        "{error}"
+    );
+}
