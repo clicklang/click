@@ -1155,24 +1155,22 @@ impl LoweringContext<'_> {
                 )),
             },
             CppStatement::Assign { target, value, .. } => {
-                let target_is_local = matches!(
-                    self.place(target)?.value_type,
-                    CppType::Integer { .. } | CppType::Enumeration { .. } | CppType::Pointer { .. }
-                );
                 let evaluation = self.normalize_scalar(ScalarInput::Value(value))?;
-                let assignment = if target_is_local {
-                    program_assign(target.name.clone(), evaluation.value)
-                } else {
-                    // A reference to a value of an abstract type stores a
-                    // value of that type.
-                    let element = match scalar::reference_element(&self.place(target)?.value_type) {
-                        Some(Scalar {
-                            kind: kind @ ScalarKind::Parameter(_),
-                            ..
-                        }) => kind.kernel_type(),
-                        _ => ProgramType::Int32,
-                    };
-                    program_typed_store(self.lower_place(target)?, evaluation.value, element)
+                let assignment = match &self.place(target)?.value_type {
+                    CppType::Integer { .. }
+                    | CppType::Enumeration { .. }
+                    | CppType::Pointer { .. } => {
+                        program_assign(target.name.clone(), evaluation.value)
+                    }
+                    reference => {
+                        let element = scalar::reference_element(reference)
+                            .ok_or("C++ assignment requires a scalar reference or local")?;
+                        program_typed_store(
+                            self.lower_place(target)?,
+                            evaluation.value,
+                            element.kind.kernel_type(),
+                        )
+                    }
                 };
                 Ok(evaluate_then(evaluation.prefix, assignment))
             }

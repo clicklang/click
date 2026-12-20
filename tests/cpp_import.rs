@@ -17908,6 +17908,37 @@ fn cpp_reference_results_bind_live_pointer_referents_without_loading() {
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: live byte reference stores and offline certificate replay"]
+fn cpp_reference_assignments_use_the_declared_element_type() {
+    for body in ["dst = src;", "unsigned char& alias = dst; alias = src;"] {
+        let project = Project::with_fixture(
+            "assign.cpp",
+            "assign",
+            &format!("void assign(unsigned char& dst, unsigned char src) noexcept {{ {body} }}"),
+        );
+        refresh_import(&project.config()).unwrap();
+        fs::remove_file(&project.exporter).unwrap();
+        let import = load_import(&project.config()).unwrap();
+        let source = r#"verifying "assign.cpp";
+void assign(uint8& dst, uint8 src) { owns dst; ensures dst == src; }
+"#;
+        check_first_claim_certificate(&project, &import, source);
+
+        let read_only = source.replace("owns dst;", "views dst;");
+        let path = project.directory.join("read_only.click");
+        fs::write(&path, &read_only).unwrap();
+        assert!(
+            verify_program_prepared_project(
+                &read_click_project(&path, &read_only).unwrap(),
+                &import
+            )
+            .is_err()
+        );
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn cpp_reference_locals_preserve_aliases_and_modular_call_results_offline() {
     let project = Project::with_fixture(
